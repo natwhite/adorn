@@ -577,6 +577,9 @@ describe('DEC-097 surface curation: the subpaths carry exactly what the root she
             'evaluateEnabledness',
             'getContractsForClass',
             'getEffectiveContract',
+            // DEC-105: the relational-clause normal form is tooling, so it joins this subpath, not the root.
+            'normalise',
+            'sameNormalForm',
         ]) {
             expect(typeof (introspection as Record<string, unknown>)[name]).toBe('function');
             notOnRoot(name);

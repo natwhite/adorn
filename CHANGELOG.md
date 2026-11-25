@@ -14,6 +14,10 @@ All notable changes to this project are documented here. The format is based on
   and the same in `contract({requires, ensures})`. It is enforced exactly as a closure is, and it also names
   itself in the violation message and facts, appears in generated docs, and round-trips through JSON. Any
   descriptor over the call's bindings works, so a consumer can bring its own rule language.
+- **A normal form for relational clauses** (`normalise`, `sameNormalForm` in `adorn/introspection`). Two clauses
+  with the same normal form hold on the same bindings, so a reworded clause (De Morgan, a mirrored comparison,
+  reordered operands, `Implies` written out) can be told from a changed one. It keeps adorn's own semantics:
+  `Not(LessThan(a, b))` is not `GreaterThanEqual(a, b)`, because incomparable operands fail every ordering.
 - `adorn/package.json` is now in the exports map, so a consumer can read the installed version
   (`require('adorn/package.json').version`) to record which adorn it ran, without asking git. The
   executable-docs check reads it from the packed artifact under both `require` and `import`.
