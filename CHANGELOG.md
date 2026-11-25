@@ -17,6 +17,25 @@ All notable changes to this project are documented here. The format is based on
 - `adorn/package.json` is now in the exports map, so a consumer can read the installed version
   (`require('adorn/package.json').version`) to record which adorn it ran, without asking git. The
   executable-docs check reads it from the packed artifact under both `require` and `import`.
+- **Literal-text string descriptors**: `StringContracts.StartsWith(prefix)`, `EndsWith(suffix)` and
+  `Contains(part)` (also `Contracts.string.startsWith`/`endsWith`/`contains`). They compare UTF-16 code units
+  (case-sensitive, no normalisation or trimming) and project to an escaped, anchored `pattern`.
+- **Named string formats**: `Format(name)` now also takes `hex`, `lowercase-hex`, `digits`, `ascii-letters`,
+  `iso-date`, `iso-datetime`, `email`, `e164-phone` and `url-http`, with the same definitions as Axiform's
+  rule language and checked against its shared vectors. `Format('iso-datetime')` is `DateTime()` and
+  `Format('email')` is `Email()`, so each format has one definition.
+
+### Changed (behaviour)
+
+- `MinLength`, `MaxLength` and `NotEmpty` count Unicode code points, not UTF-16 code units, so they agree with
+  the `minLength`/`maxLength` they emit. Only strings with characters outside the Basic Multilingual Plane
+  are affected. For example, `MinLength(2)` now refuses `'😀'` (one code point) and `MaxLength(1)` now
+  accepts it.
+- `Email` enforces a stated simple shape: dot-atom local part of at most 64 characters, two or more domain
+  labels with an all-letter last label of 2 to 63 letters, at most 254 characters in all, ASCII only. It
+  replaces "something, an `@`, something with a dot", so `a@b.c`, `..@..x` and non-ASCII addresses are now
+  refused. Its schema fragment is now `{type: 'string', format: 'email'}` instead of the old `pattern`.
+- `Ipv4` refuses an octet with a leading zero (`010.0.0.1`), as the JSON Schema `ipv4` format does.
 
 ## [0.1.1] — 2026-10-22
 
