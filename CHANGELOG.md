@@ -8,6 +8,12 @@ All notable changes to this project are documented here. The format is based on
 
 ### Added
 
+- **Relational pre- and postconditions as data** (`RelationContracts`, also `Contracts.relation`). A clause that
+  relates arguments to each other, or the result to the inputs, can now be a descriptor instead of a closure:
+  `@Requires(R.LessThan(R.Arg(0), R.Arg(1)))`, `@Ensures(R.LessThanEqual(R.Result('total'), R.Arg(0, 'limit')))`,
+  and the same in `contract({requires, ensures})`. It is enforced exactly as a closure is, and it also names
+  itself in the violation message and facts, appears in generated docs, and round-trips through JSON. Any
+  descriptor over the call's bindings works, so a consumer can bring its own rule language.
 - `adorn/package.json` is now in the exports map, so a consumer can read the installed version
   (`require('adorn/package.json').version`) to record which adorn it ran, without asking git. The
   executable-docs check reads it from the packed artifact under both `require` and `import`.

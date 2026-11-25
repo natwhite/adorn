@@ -83,6 +83,7 @@ import {detectUnsatisfiableStack} from '../../Core/unsatisfiable';
 import {shouldDiscloseValue} from '../../Core/redaction';
 import {evaluatePostconditions, postconditionMessage} from '../../Core/Postconditions';
 import {captureOldState} from '../../Core/prestate';
+import {clauseIdentity} from '../../Core/relations';
 import {evaluatePreconditions, preconditionMessage} from '../../Core/Preconditions';
 import {evaluateEnabledness, enablednessMessage} from '../../Core/Enabledness';
 import {
@@ -662,15 +663,12 @@ function checkPreconditions(
 
     const message = preconditionMessage(site.owner, site.member, outcome.failed);
     const error = new Error(message);
-    // Low-fidelity by nature: a `@Requires` closure carries no identity or params (Q-3, SMELL-14), so it
-    // degrades to the `_OTHER` fallback — no `constraint` dimension. Stated, not hidden.
+    // A `@Requires` closure carries no identity or params (Q-3, SMELL-14), so it degrades to the `_OTHER`
+    // fallback; a reified one (DEC-098) reports its relation's identity and params.
     if (observe) {
         observe(
             {
-                constraint: OTHER_CONSTRAINT,
-                kind: 'generic',
-                params: {},
-                expectation: outcome.failed.description || '',
+                ...clauseIdentity(outcome.failed),
                 parameterIndex: RETURN_INDEX,
                 trust: site.trust,
                 blame: site.blame,
@@ -756,16 +754,13 @@ function checkPostconditions(
 
     const message = postconditionMessage(site.owner, site.member, outcome.failed, result);
     const error = new Error(message);
-    // Low-fidelity by nature: an `@Ensures` closure carries no identity or serialisable params (Q-3,
-    // SMELL-14), so it degrades to the `_OTHER` semconv fallback — no `constraint` dimension. Stated,
-    // not hidden. `error.type` becomes `_OTHER` from the sentinel constraint below.
+    // An `@Ensures` closure carries no identity or serialisable params (Q-3, SMELL-14), so it degrades to the
+    // `_OTHER` semconv fallback and `error.type` becomes `_OTHER`; a reified one (DEC-098) reports its
+    // relation's identity, so `error.type` is `adorn.<constraint>`.
     if (observe) {
         observe(
             {
-                constraint: OTHER_CONSTRAINT,
-                kind: 'generic',
-                params: {},
-                expectation: outcome.failed.description || '',
+                ...clauseIdentity(outcome.failed),
                 parameterIndex: RETURN_INDEX,
                 trust: site.trust,
                 blame: site.blame,

@@ -45,6 +45,12 @@ import type {CheckFailure} from '../Validation/Verify';
 import {evaluatePreconditions} from '../Core/Preconditions';
 import {evaluatePostconditions} from '../Core/Postconditions';
 import {captureOldState} from '../Core/prestate';
+import {
+    clauseIdentity,
+    isDescriptor,
+    relationalPostcondition,
+    relationalPrecondition,
+} from '../Core/relations';
 import {applyViolationPolicy, DEFAULT_TRUST, type ViolationSite} from '../Core/Configuration';
 import type {Precondition, Postcondition} from '../Core/ContractRegistry';
 import {settle, Settlement} from '../Core/settle';
@@ -93,6 +99,22 @@ interface CapturingPostcondition {
 }
 
 /**
+ * A REIFIED clause (DEC-098): a descriptor checked against the call's bindings — `{args}` in `requires`,
+ * `{result, args, old?}` in `ensures` — instead of a closure. Passed bare, or in this form to add an `id`, a
+ * `description` (defaulting to the relation's own `describe()`), or, in `ensures`, a `capture` whose snapshot
+ * the relation reads as `old`.
+ */
+interface RelationClause {
+    readonly relation: AnyDescriptor;
+    readonly description?: string;
+    readonly id?: string;
+}
+
+interface CapturingRelationClause extends RelationClause {
+    readonly capture?: (...args: any[]) => any;
+}
+
+/**
  * The declarative contract for {@link contract}. Every field is optional — an all-empty spec is a no-op
  * wrapper. `params` is **positional** (a `null` slot is an argument with nothing to say about it, so it is
  * skipped), mirroring a decorated signature where an undecorated parameter is simply unconstrained.
@@ -100,9 +122,15 @@ interface CapturingPostcondition {
 export interface ContractSpec {
     /** Per-parameter descriptors, positional. `null` = an unconstrained argument (a hole). */
     readonly params?: ReadonlyArray<AnyDescriptor | null>;
-    /** Cross-parameter preconditions, `@Requires`-shaped: `(...args) => boolean`, or `{predicate, description?, id?}`. */
+    /**
+     * Cross-parameter preconditions, `@Requires`-shaped: `(...args) => boolean`, `{predicate, description?, id?}`,
+     * or a relation over `{args}` — bare or as `{relation, description?, id?}` (DEC-098).
+     */
     readonly requires?: ReadonlyArray<
-        ((...args: any[]) => boolean) | SpecClause<(...args: any[]) => boolean>
+        | ((...args: any[]) => boolean)
+        | SpecClause<(...args: any[]) => boolean>
+        | AnyDescriptor
+        | RelationClause
     >;
     /**
      * Postconditions, `@Ensures`-shaped: `(result, ...args) => boolean`, or `{predicate, description?, id?}`.
@@ -110,11 +138,15 @@ export interface ContractSpec {
      * — `(r: Foo) => …` or `{predicate: (r: Foo) => …}` — without a cast (axiform feedback 2026-10-18 §7: the
      * object form formerly reused `Postcondition`'s `result: unknown`, so an annotated predicate that
      * type-checked as a bare function failed to type-check as `{predicate}`). The runtime check is unchanged.
+     * A relation over `{result, args, old?}` is accepted too — bare or as `{relation, capture?, description?, id?}`
+     * (DEC-098).
      */
     readonly ensures?: ReadonlyArray<
         | ((result: any, ...args: any[]) => boolean)
         | SpecClause<(result: any, ...args: any[]) => boolean>
         | CapturingPostcondition
+        | AnyDescriptor
+        | CapturingRelationClause
     >;
     /** Reified return descriptor, `@Returns`-shaped — checked before the closure `ensures`. */
     readonly returns?: AnyDescriptor;
@@ -216,20 +248,30 @@ export function contractSpecOf(fn: unknown): ContractSpec | undefined {
     return contractMetaOf(fn)?.spec;
 }
 
-const toPrecondition = (
-    entry: ((...args: any[]) => boolean) | SpecClause<(...args: any[]) => boolean>,
-): Precondition =>
-    typeof entry === 'function'
-        ? {predicate: entry}
-        : {predicate: entry.predicate, description: entry.description, id: entry.id};
-
-const toPostcondition = (
-    entry:
-        | ((result: any, ...args: any[]) => boolean)
-        | SpecClause<(result: any, ...args: any[]) => boolean>
-        | CapturingPostcondition,
-): Postcondition => {
+const toPrecondition = (entry: NonNullable<ContractSpec['requires']>[number]): Precondition => {
     if (typeof entry === 'function') return {predicate: entry};
+    // A descriptor also has a `predicate`, so it is told apart from a `{predicate}` clause first.
+    if (isDescriptor(entry)) return relationalPrecondition(entry, {}, 'contract() requires');
+    if ('relation' in entry) {
+        return relationalPrecondition(
+            entry.relation,
+            {description: entry.description, id: entry.id},
+            'contract() requires',
+        );
+    }
+    return {predicate: entry.predicate, description: entry.description, id: entry.id};
+};
+
+const toPostcondition = (entry: NonNullable<ContractSpec['ensures']>[number]): Postcondition => {
+    if (typeof entry === 'function') return {predicate: entry};
+    if (isDescriptor(entry)) return relationalPostcondition(entry, {}, 'contract() ensures');
+    if ('relation' in entry) {
+        return relationalPostcondition(
+            entry.relation,
+            {description: entry.description, id: entry.id, capture: entry.capture},
+            'contract() ensures',
+        );
+    }
     const capture = 'capture' in entry ? entry.capture : undefined;
     return {
         predicate: entry.predicate,
@@ -253,13 +295,13 @@ function makeObservation(observe: {kind?: SpanKind; name?: string}, fn: AnyFn): 
     };
 }
 
-/** Synthesise value-free facts for a CLOSURE (`requires`/`ensures`) failure — no descriptor, so `_OTHER`. */
-function closureViolation(description: string | undefined, blame: 'caller' | 'callee'): ViolationFacts {
+/**
+ * Synthesise value-free facts for a `requires`/`ensures` failure: the relation's identity for a reified clause
+ * (DEC-098), the `_OTHER` sentinel for a closure, which has no descriptor.
+ */
+function clauseViolation(clause: Precondition | Postcondition, blame: 'caller' | 'callee'): ViolationFacts {
     return {
-        constraint: '_OTHER',
-        kind: 'generic',
-        params: {},
-        expectation: description || '',
+        ...clauseIdentity(clause),
         parameterIndex: blame === 'callee' ? RETURN_INDEX : 0,
         trust: 'guard',
         blame,
@@ -298,7 +340,7 @@ const requiresFailure = (index: number, failed: Precondition, error: unknown): V
     band: 'requires',
     index,
     ...(failed.id !== undefined ? {id: failed.id} : {}),
-    facts: closureViolation(failed.description, 'caller'),
+    facts: clauseViolation(failed, 'caller'),
     message: closureMessage('Precondition', failed.description, error),
 });
 
@@ -313,7 +355,7 @@ const ensuresFailure = (index: number, failed: Postcondition, error: unknown): V
     band: 'ensures',
     index,
     ...(failed.id !== undefined ? {id: failed.id} : {}),
-    facts: closureViolation(failed.description, 'callee'),
+    facts: clauseViolation(failed, 'callee'),
     message: closureMessage('Postcondition', failed.description, error),
 });
 

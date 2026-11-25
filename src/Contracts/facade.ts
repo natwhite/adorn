@@ -18,6 +18,7 @@ import * as EnumContracts from './enum';
 import * as ArrayContracts from './array';
 import * as ObjectContracts from './object';
 import * as NullableContracts from './nullable';
+import * as RelationContracts from './relation';
 
 /**
  * One fluent entry point onto the descriptor factories — the same descriptors the `*Contracts` namespaces
@@ -76,4 +77,25 @@ export const Contracts = {
     object: ObjectContracts.Fields,
     /** Closed object from a contracted field class — {@link ObjectContracts.Shape}. */
     shape: ObjectContracts.Shape,
+    /**
+     * Relational pre/postcondition clauses over a call's bindings — {@link RelationContracts} (DEC-098):
+     * `Contracts.relation.lessThan(Contracts.relation.arg(0), Contracts.relation.arg(1))`.
+     */
+    relation: {
+        equal: RelationContracts.Equal,
+        notEqual: RelationContracts.NotEqual,
+        lessThan: RelationContracts.LessThan,
+        lessThanEqual: RelationContracts.LessThanEqual,
+        greaterThan: RelationContracts.GreaterThan,
+        greaterThanEqual: RelationContracts.GreaterThanEqual,
+        satisfies: RelationContracts.Satisfies,
+        all: RelationContracts.All,
+        any: RelationContracts.Any,
+        not: RelationContracts.Not,
+        implies: RelationContracts.Implies,
+        result: RelationContracts.Result,
+        arg: RelationContracts.Arg,
+        old: RelationContracts.Old,
+        value: RelationContracts.Value,
+    },
 };

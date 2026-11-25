@@ -227,7 +227,12 @@ describe('Q-6: the whole value-export surface is pinned', () => {
     // createConsoleObservationSink / violationFromCheck). The root keeps the authoring surface (decorators,
     // descriptor factories + Contracts, contract / Verify, config setters); `setObservationSink` stays on root
     // (a configuration verb). The per-subpath surfaces are pinned in their own block below.
-    const PINNED_VALUE_EXPORT_COUNT = 69;
+    //
+    // 69 → 70: reified relational clauses (DEC-098, axiform GAP-002) add ONE value export — the
+    // `RelationContracts` namespace. `@Requires`/`@Ensures`/`contract()` accept its descriptors without a new
+    // export; the `Contracts.relation` facade group rides the existing `Contracts` object; `RequiresBindings`
+    // / `EnsuresBindings` / `EnsuresRelationOptions` are type-only.
+    const PINNED_VALUE_EXPORT_COUNT = 70;
 
     it('the root index exposes exactly the frozen number of value exports', () => {
         expect(Object.keys(adorn)).toHaveLength(PINNED_VALUE_EXPORT_COUNT);

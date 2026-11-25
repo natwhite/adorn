@@ -96,8 +96,12 @@ import {
     getContractsForClass,
     getEffectiveMethodDescription,
     getEffectiveParameterDescription,
+    getEffectivePostconditions,
+    getEffectivePreconditions,
     getFieldContractsForClass,
     MethodKey,
+    Postcondition,
+    Precondition,
 } from '../Core/ContractRegistry';
 
 // ---------------------------------------------------------------------------
@@ -175,11 +179,18 @@ export interface MethodDoc {
     /** Ordered by parameter index. Only positions with a registry entry appear. */
     readonly parameters: ReadonlyArray<ParameterDoc>;
     /**
-     * The reserved cross-parameter precondition band (registry P1.1). Still empty — no writer exists
-     * for it yet — and carried, unrendered, so a future writer extends the renderer rather than the
-     * model, exactly as `post` was carried before `@Returns` gave it one.
+     * The cross-parameter preconditions that are REIFIED (DEC-098): each `@Requires`/`requires` relation, in
+     * enforcement order, rendered as the "Requires" list. A `@Requires` *closure* is absent — it has no
+     * identity to project (SMELL-14) — so it stays enforced-but-unprojectable, as before.
      */
     readonly pre: ReadonlyArray<ConstraintDoc>;
+    /**
+     * The postconditions that are REIFIED relations over the result and the arguments (DEC-098), in
+     * enforcement order, rendered as the "Ensures" list. `@Returns` (the return value alone) stays in
+     * {@link post}; an `@Ensures` closure stays absent. Optional so a hand-built model (which
+     * {@link renderMarkdown} accepts) from before DEC-098 still type-checks; {@link documentClass} always sets it.
+     */
+    readonly ensures?: ReadonlyArray<ConstraintDoc>;
     /**
      * The reified `@Returns` band (DEC-033) — descriptor-shaped return-value postconditions. Populated
      * from `entry.contract.post` and **rendered** as the "Returns" table (see `renderReturns`). A
@@ -295,8 +306,9 @@ function toMethodDoc(className: string, entry: ClassMethodContract): MethodDoc {
         signature: buildSignature(className, name, parameters),
         installed: entry.contract.installed,
         parameters,
-        pre: entry.contract.pre.map(toConstraintDoc),
+        pre: relationDocs(getEffectivePreconditions(entry.target, entry.key)),
         post: entry.contract.post.map(toConstraintDoc),
+        ensures: relationDocs(getEffectivePostconditions(entry.target, entry.key)),
     };
 
     // `@Tool('…')` (Q-30): the tool-level description, read off the same target the contract resolved
@@ -379,6 +391,24 @@ function toConstraintDoc(descriptor: ConstraintDescriptor): ConstraintDoc {
         params: descriptor.params,
         expectation: descriptor.describe(),
     };
+}
+
+/**
+ * The reified clauses of a pre/postcondition band (DEC-098). The expectation is the clause's `description`,
+ * which is the relation's own `describe()` unless the author gave one, so the document says what the violation
+ * message says.
+ */
+function relationDocs(clauses: ReadonlyArray<Precondition | Postcondition>): ConstraintDoc[] {
+    return clauses.flatMap(clause =>
+        clause.relation
+            ? [
+                  {
+                      ...toConstraintDoc(clause.relation),
+                      expectation: clause.description ?? clause.relation.describe(),
+                  },
+              ]
+            : [],
+    );
 }
 
 function buildSignature(
@@ -509,14 +539,28 @@ function renderMethod(method: MethodDoc, lines: string[]): void {
         });
 
         lines.push('');
-    } else if (method.post.length === 0) {
-        // No parameter constraints AND no reified return contract — say so plainly. A method that
-        // carries only a `@Returns` (post non-empty) skips this line and renders the Returns table
-        // below instead, so a `@Returns`-only method is never reported as having no contracts.
+    } else if (method.post.length === 0 && method.pre.length === 0 && !method.ensures?.length) {
+        // No parameter constraints AND no reified pre/postcondition — say so plainly. A method that carries
+        // only a `@Returns` or a reified `@Requires`/`@Ensures` skips this line and renders those below
+        // instead, so it is never reported as having no contracts.
         lines.push('_No parameter constraints recorded._', '');
     }
 
+    renderClauses('Requires', method.pre, lines);
     renderReturns(method.post, lines);
+    renderClauses('Ensures', method.ensures ?? [], lines);
+}
+
+/**
+ * Render a band of reified relational clauses (DEC-098) as a short list under a bold label. A list rather
+ * than a table: a clause relates several values, so there is no single parameter or return column to key a
+ * row on. Emitted only when the band is non-empty.
+ */
+function renderClauses(label: string, clauses: ReadonlyArray<ConstraintDoc>, lines: string[]): void {
+    if (clauses.length === 0) return;
+    lines.push(`**${label}**`, '');
+    clauses.forEach(clause => lines.push(`- ${clause.expectation}`));
+    lines.push('');
 }
 
 /**

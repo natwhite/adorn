@@ -38,8 +38,12 @@
  *   stream are rarely what you want; real settling is deferred (plan B §5).
  */
 
-import {MethodKey, recordPostcondition} from '../Core/ContractRegistry';
+import {ConstraintDescriptor, ConstraintParams} from '../Core/Descriptor';
+import {MethodKey, Postcondition, recordPostcondition} from '../Core/ContractRegistry';
+import {isDescriptor, relationalPostcondition} from '../Core/relations';
 import {notePendingContract} from '../Adapters/legacy/ContractDiagnostics';
+
+type Relation = ConstraintDescriptor<ConstraintParams, unknown>;
 
 /**
  * The options form of {@link Ensures}, for a postcondition that needs more than a bare predicate:
@@ -65,32 +69,38 @@ export interface EnsuresOptions {
 }
 
 /**
- * Record a postcondition on the decorated method. Two forms:
+ * The options form of {@link Ensures} for a **relation** (DEC-098): a descriptor checked against
+ * `{result, args, old?}` instead of a closure. With `capture`, the relation may read `Old(...)`, the snapshot
+ * `capture(...args)` returned at call entry.
+ */
+export interface EnsuresRelationOptions {
+    readonly relation: Relation;
+    readonly description?: string;
+    readonly id?: string;
+    readonly capture?: (...args: any[]) => unknown;
+}
+
+/**
+ * Record a postcondition on the decorated method. Four forms:
  *
  * - `@Ensures((result, ...args) => boolean, description?)` — the common closure form.
  * - `@Ensures({predicate, capture?, description?, id?})` — the options form, for a pre-state `capture` (§9)
  *   or a stable `id` (§5). With `capture`, the predicate reads `(result, old, ...args)`.
+ * - `@Ensures(relation, description?)` — a reified clause over `{result, args}` (DEC-098), e.g.
+ *   `RelationContracts.GreaterThanEqual(RelationContracts.Result(), RelationContracts.Arg(0))`.
+ * - `@Ensures({relation, capture?, description?, id?})` — a relation that reads captured pre-state.
  */
 export function Ensures(
-    predicate: (result: any, ...args: any[]) => boolean,
+    predicate: ((result: any, ...args: any[]) => boolean) | Relation,
     description?: string,
 ): MethodDecorator;
-export function Ensures(options: EnsuresOptions): MethodDecorator;
+export function Ensures(options: EnsuresOptions | EnsuresRelationOptions): MethodDecorator;
 export function Ensures(
-    predicateOrOptions: ((result: any, ...args: any[]) => boolean) | EnsuresOptions,
+    predicateOrOptions:
+        ((result: any, ...args: any[]) => boolean) | Relation | EnsuresOptions | EnsuresRelationOptions,
     description?: string,
 ): MethodDecorator {
-    const options: EnsuresOptions =
-        typeof predicateOrOptions === 'function'
-            ? {predicate: predicateOrOptions, description}
-            : predicateOrOptions;
-
-    if (typeof options.predicate !== 'function') {
-        throw new TypeError('@Ensures: expected a (result, ...args) => boolean predicate');
-    }
-    if (options.capture !== undefined && typeof options.capture !== 'function') {
-        throw new TypeError('@Ensures: `capture` must be a (...args) => value function when provided');
-    }
+    const clause = toPostcondition(predicateOrOptions, description);
 
     return function (target: object, propertyKey: MethodKey, descriptor: PropertyDescriptor) {
         if (!descriptor || typeof descriptor.value !== 'function') {
@@ -99,19 +109,40 @@ export function Ensures(
 
         // 'prepend' — method decorators stack bottom-up under __decorate, so prepending lands multiple
         // @Ensures on one method in declaration order (DEC-015/DEC-017), matching stageCheck's unshift.
-        recordPostcondition(
-            target,
-            propertyKey,
-            {
-                predicate: options.predicate,
-                description: options.description,
-                id: options.id,
-                ...(options.capture ? {capture: options.capture} : {}),
-            },
-            'prepend',
-        );
+        recordPostcondition(target, propertyKey, clause, 'prepend');
         notePendingContract(target, propertyKey);
 
         return descriptor; // unchanged — recording only, no wrapper installed here
     } as MethodDecorator;
+}
+
+/** Normalise any {@link Ensures} form to the registry record, validating at the decoration site. */
+function toPostcondition(
+    input: ((result: any, ...args: any[]) => boolean) | Relation | EnsuresOptions | EnsuresRelationOptions,
+    description: string | undefined,
+): Postcondition {
+    if (typeof input === 'function') return {predicate: input, description};
+    if (isDescriptor(input)) return relationalPostcondition(input, {description}, '@Ensures');
+    if (input && 'relation' in input) {
+        return relationalPostcondition(
+            input.relation,
+            {description: input.description, id: input.id, capture: input.capture},
+            '@Ensures',
+        );
+    }
+    const options = input as EnsuresOptions;
+    if (!options || typeof options.predicate !== 'function') {
+        throw new TypeError(
+            '@Ensures: expected a (result, ...args) => boolean predicate or a relation descriptor',
+        );
+    }
+    if (options.capture !== undefined && typeof options.capture !== 'function') {
+        throw new TypeError('@Ensures: `capture` must be a (...args) => value function when provided');
+    }
+    return {
+        predicate: options.predicate,
+        description: options.description,
+        id: options.id,
+        ...(options.capture ? {capture: options.capture} : {}),
+    };
 }

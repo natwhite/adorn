@@ -58,7 +58,7 @@
  * plumbing before; it is a published surface now.
  */
 
-import {ConstraintDescriptor, JsonValue} from './Descriptor';
+import {ConstraintDescriptor, ConstraintParams, JsonValue} from './Descriptor';
 import {globalSlot} from './singletons';
 
 /** A prototype or constructor. Deliberately not a decorator-specific type. */
@@ -146,6 +146,10 @@ export type PostconditionPredicate = (result: unknown, ...args: any[]) => boolea
  * *descriptor-shaped* postcondition (the reified `Returns(<descriptor>)` tier, deferred), and
  * `recordParameterConstraint`/`recordFieldConstraint` throw on bare predicates by design — a closure
  * does not live in the registry as a descriptor.
+ *
+ * Since DEC-098 a postcondition may also be REIFIED: built from a descriptor over the call's bindings
+ * (`Contracts/relation`), which it keeps on {@link relation} and derives its predicate from. It stays in this
+ * band, so it is ordered, captured, and evaluated exactly like a closure, and it is also projectable.
  */
 export interface Postcondition {
     readonly predicate: PostconditionPredicate;
@@ -169,6 +173,12 @@ export interface Postcondition {
      * concern, deferred).
      */
     readonly capture?: (...args: any[]) => unknown;
+    /**
+     * The descriptor this clause was built from, when it is REIFIED (DEC-098) rather than a closure. The
+     * {@link predicate} is then derived from it (checked against `{result, args, old?}`, `Core/relations`), and
+     * projections and violation facts read it to say what the clause checks. Absent for an `@Ensures` closure.
+     */
+    readonly relation?: ConstraintDescriptor<ConstraintParams, unknown>;
 }
 
 /**
@@ -197,6 +207,11 @@ export interface Precondition {
      * `description`. Surfaced on `contract.checked`'s verdict; unused by the `@Requires` decorator path.
      */
     readonly id?: string;
+    /**
+     * The descriptor this clause was built from, when it is REIFIED (DEC-098): the {@link predicate} is derived
+     * from it (checked against `{args}`, `Core/relations`). Absent for a `@Requires` closure.
+     */
+    readonly relation?: ConstraintDescriptor<ConstraintParams, unknown>;
 }
 
 /**
@@ -1015,6 +1030,10 @@ export function recordPrecondition(
     const list = preconditionEntry(target, key);
     if (position === 'prepend') list.unshift(precondition);
     else list.push(precondition);
+    // A REIFIED clause (DEC-098) is a contract the registry can represent, so the method gets an entry and is
+    // enumerated like a constrained one (documented, flagged "not enforced" until installed). A closure still
+    // creates none: an entry would render as "contracted, no constraints" for something no projection can show.
+    if (precondition.relation) methodEntry(target, key);
 }
 
 function preconditionEntry(target: ContractTarget, key: MethodKey): Precondition[] {
@@ -1604,6 +1623,8 @@ export function recordPostcondition(
     const list = postconditionEntry(target, key);
     if (position === 'prepend') list.unshift(postcondition);
     else list.push(postcondition);
+    // A reified clause gets the method an entry, as in recordPrecondition (DEC-098).
+    if (postcondition.relation) methodEntry(target, key);
 }
 
 function postconditionEntry(target: ContractTarget, key: MethodKey): Postcondition[] {

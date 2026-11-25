@@ -59,6 +59,9 @@ export type {
 // and the shape `Verify.that`/`check` narrow from. Type-only; carries the phantom output param (DEC-059),
 // so `ConstraintDescriptor<ConstraintParams, string>` names a string-producing constraint.
 export type {ConstraintDescriptor, ConstraintParams, Localization} from './src/Core/Descriptor';
+// The value a relational clause (DEC-098) is checked against — what a consumer-defined relation's predicate reads.
+export type {RequiresBindings, EnsuresBindings} from './src/Core/relations';
+export type {EnsuresOptions, EnsuresRelationOptions} from './src/MethodDecorators/Ensures';
 
 // The custom-constraint authoring surface (round-4 §2.3). `ConstraintDescriptor` shipped as a TYPE (GAP-22),
 // but not the factory that builds one — so a consumer could name a custom constraint but not make it. Export
@@ -167,6 +170,9 @@ import * as ObjectContracts from './src/Contracts/object';
 // `@Nullable` (DEC-056) — the compositional null-widening combinator. `NullableContracts.Nullable(inner)`
 // yields a descriptor usable directly (`Verify.that`, `CreateFieldDecorator`, an `@ArrayOf` item).
 import * as NullableContracts from './src/Contracts/nullable';
+// Relational clauses (DEC-098) — descriptors over a call's bindings (`{args}` before it, `{result, args, old?}`
+// after), accepted by `@Requires`/`@Ensures` and `contract({requires, ensures})` in place of a closure.
+import * as RelationContracts from './src/Contracts/relation';
 
 // `Contracts` (DEC-094) — the fluent facade: the SAME descriptor factories as the `*Contracts` namespaces,
 // re-grouped under one entry object with lowercase, type-grouped names (`Contracts.number.between(1, 10)`,
@@ -268,8 +274,9 @@ export {
     // writer/reader (recordReturnConstraint / getEffectiveReturnConstraints) stay internal (Q-6).
     Returns,
     // `@Requires((...args)=>bool)` (DEC-057) — cross-parameter preconditions, the `pre` closure band's
-    // first writer. Enforced before the call (caller-blamed), consumed by a fuzzer as an argument filter;
-    // like `@Ensures` it is a closure, so it is enforced-but-UNPROJECTABLE (emits nothing to docs/schema).
+    // first writer. Enforced before the call (caller-blamed), consumed by a fuzzer as an argument filter.
+    // A closure is enforced-but-UNPROJECTABLE; a `RelationContracts` relation (DEC-098) is enforced the same
+    // way AND rendered into docs, as is a relation passed to `@Ensures`.
     Requires,
     // `@EnabledWhen((self,...args)=>bool)` (DEC-089) — state-reading enabledness guards, the receiver-aware
     // sibling of @Requires. Enforced before the call (caller-blamed when the guard returns false; a guard
@@ -321,6 +328,8 @@ export {
     // bare boolean primitive type; `NumberContracts.Finite`/`StringContracts.Str` are its number/string twins
     // (added to the existing namespaces, so only `BooleanContracts` moves the surface count).
     NumberContracts, StringContracts, BooleanContracts, EnumContracts, ArrayContracts, ObjectContracts, NullableContracts,
+    // Relational clauses over a call's bindings (DEC-098) — the pre/postcondition vocabulary as data.
+    RelationContracts,
 
     // The fluent facade over all of the above (DEC-094) — one entry object, lowercase/type-grouped, no stutter.
     Contracts,

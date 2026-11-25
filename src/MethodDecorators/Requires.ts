@@ -21,20 +21,40 @@
  * with the per-method `@Validate()`, `@Requires` must sit **below** it (applied first) to be seen; the
  * class-level `@Contract()` runs last and is order-safe. Forgetting `@Contract()`/`@Validate()` leaves
  * the precondition recorded-but-unenforced and fires the standard development-mode warning.
+ *
+ * The clause may instead be a **relation** (DEC-098) — a descriptor checked against `{args}` — which is
+ * enforced the same way and, unlike a closure, appears in generated docs and in violation facts:
+ *
+ * ```ts
+ * @Requires(RelationContracts.LessThan(RelationContracts.Arg(0), RelationContracts.Arg(1)))
+ * reserve(start: number, end: number) { ... }
+ * ```
  */
 
-import {MethodKey, PreconditionPredicate, recordPrecondition} from '../Core/ContractRegistry';
+import {ConstraintDescriptor, ConstraintParams} from '../Core/Descriptor';
+import {MethodKey, Precondition, PreconditionPredicate, recordPrecondition} from '../Core/ContractRegistry';
+import {isDescriptor, relationalPrecondition} from '../Core/relations';
 import {notePendingContract} from '../Adapters/legacy/ContractDiagnostics';
 
 /**
  * Record a cross-parameter precondition on the decorated method.
  *
- * @param predicate   `(...args) => boolean` — returns `true` when the call's arguments are acceptable.
- * @param description optional human phrase used in the violation message, e.g. "start is before end".
+ * @param predicate   `(...args) => boolean` returning `true` when the call's arguments are acceptable, or a
+ *                    relation descriptor over `{args}` (DEC-098).
+ * @param description optional human phrase used in the violation message, e.g. "start is before end". A
+ *                    relation defaults to its own `describe()`.
  */
-export function Requires(predicate: PreconditionPredicate, description?: string): MethodDecorator {
-    if (typeof predicate !== 'function') {
-        throw new TypeError('@Requires: expected a (...args) => boolean predicate');
+export function Requires(
+    predicate: PreconditionPredicate | ConstraintDescriptor<ConstraintParams, unknown>,
+    description?: string,
+): MethodDecorator {
+    let clause: Precondition;
+    if (isDescriptor(predicate)) {
+        clause = relationalPrecondition(predicate, {description}, '@Requires');
+    } else if (typeof predicate === 'function') {
+        clause = {predicate, description};
+    } else {
+        throw new TypeError('@Requires: expected a (...args) => boolean predicate or a relation descriptor');
     }
 
     return function (target: object, propertyKey: MethodKey, descriptor: PropertyDescriptor) {
@@ -44,7 +64,7 @@ export function Requires(predicate: PreconditionPredicate, description?: string)
 
         // 'prepend' — method decorators stack bottom-up under __decorate, so prepending lands multiple
         // @Requires on one method in declaration order (DEC-015/DEC-017), matching @Ensures.
-        recordPrecondition(target, propertyKey, {predicate, description}, 'prepend');
+        recordPrecondition(target, propertyKey, clause, 'prepend');
         notePendingContract(target, propertyKey);
 
         return descriptor; // unchanged — recording only, no wrapper installed here
