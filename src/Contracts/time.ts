@@ -394,11 +394,11 @@ const HOLDS: Readonly<Record<TimeCompareOp, (a: number, b: number) => boolean>> 
  */
 export const timeCompareRelation = defineConstraint<TimeCompareParams>({
     kind: 'generic',
-    constraint: 'time.compare',
+    constraint: 'relation.time',
     derive: ({type, op, left, right}) => {
-        const read = readerFor(type, 'time.compare');
+        const read = readerFor(type, 'relation.time');
         if (!Object.prototype.hasOwnProperty.call(HOLDS, op)) {
-            throw new TypeError(`time.compare: unknown operator ${String(op)}`);
+            throw new TypeError(`relation.time: unknown operator ${String(op)}`);
         }
         const holds = HOLDS[op];
         return bindings => {

@@ -38,9 +38,10 @@ export function isDescriptor(value: unknown): value is ConstraintDescriptor<Cons
 }
 
 /**
- * A descriptor from the built-in relation vocabulary (`Contracts/relation`): its `constraint` starts with
- * `relation.`. Only these are taken as a clause when passed BARE in `requires`/`ensures`; any other
- * descriptor keeps its pre-DEC-098 meaning there, and is a relation only when passed as `{relation: d}`.
+ * A descriptor adorn owns as a relation: its `constraint` starts with `relation.` (the `Contracts/relation`
+ * vocabulary, and the time comparison `relation.time` of DEC-104). Only these are taken as a clause when
+ * passed BARE in `requires`/`ensures`; any other descriptor keeps its pre-DEC-098 meaning there, and is a
+ * relation only when passed as `{relation: d}`.
  */
 export function isBuiltInRelation(value: unknown): value is ConstraintDescriptor<ConstraintParams, unknown> {
     return isDescriptor(value) && value.constraint.startsWith('relation.');
@@ -59,7 +60,7 @@ function operandRoot(operand: JsonValue | undefined, found: Set<string>): void {
 
 /**
  * The binding roots a serialised clause refers to. Only the operand and child-clause positions of the
- * built-in constraints are walked (`relation.compare` left/right, `relation.satisfies` operand,
+ * built-in constraints are walked (`relation.compare` and `relation.time` left/right, `relation.satisfies` operand,
  * `relation.all`/`any` clauses, `relation.not` clause, `relation.implies` if/then), recursing through
  * serialised children. A `{value}` literal is data, never a reference, and a constraint adorn does not own
  * (a consumer's, or the value descriptor inside `Satisfies`) reports none: its params are its own.
@@ -70,6 +71,7 @@ function rootsReferenced(clause: JsonValue | undefined, found: Set<string>): Set
     if (!node || !params) return found;
     switch (node.constraint) {
         case 'relation.compare':
+        case 'relation.time':
             operandRoot(params.left, found);
             operandRoot(params.right, found);
             break;
