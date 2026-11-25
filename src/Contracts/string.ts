@@ -279,6 +279,11 @@ const EMAIL_PATTERN: PatternSpec = {
     flags: '',
 };
 
+/** Whether `pattern` is exactly {@link EMAIL_PATTERN}, the shape `format: 'email'` under-claims. */
+function isCanonicalEmailPattern(pattern: Readonly<PatternSpec>): boolean {
+    return pattern.source === EMAIL_PATTERN.source && (pattern.flags ?? '') === EMAIL_PATTERN.flags;
+}
+
 /** Web URLs only. `javascript:` and `data:` are excluded by default, which is usually the point. */
 const DEFAULT_URL_PROTOCOLS = ['http:', 'https:'];
 
@@ -488,9 +493,26 @@ const NAMED_FORMATS: {
 /** The names the `format` identity takes, in Axiform's order. */
 const NAMED_FORMAT_NAMES = Object.keys(NAMED_FORMATS) as NamedFormat[];
 
+/**
+ * The named format `params` names, by an own-property lookup, so a prototype name (`constructor`,
+ * `toString`) is unknown rather than a function the predicate would call. An unknown name throws, at
+ * construction and at rehydration alike, as {@link Format} does: a `format` descriptor that never holds, or
+ * one whose predicate throws, would not state what it enforces.
+ */
+function namedFormat(params: Readonly<FormatParams>): (typeof NAMED_FORMATS)[NamedFormat] {
+    const name: unknown = params.format;
+    if (typeof name !== 'string' || !Object.prototype.hasOwnProperty.call(NAMED_FORMATS, name)) {
+        throw new TypeError(
+            `Constraint 'format': unknown format ${JSON.stringify(name)}. ` +
+                `Named formats are ${NAMED_FORMAT_NAMES.join(', ')}.`,
+        );
+    }
+    return NAMED_FORMATS[name as NamedFormat];
+}
+
 const isNamedFormat = (params: Readonly<FormatParams>): Predicate => {
-    const format = NAMED_FORMATS[params.format];
-    return (value: unknown) => isText(value) && format !== undefined && format.test(value);
+    const format = namedFormat(params);
+    return (value: unknown) => isText(value) && format.test(value);
 };
 
 // ---------------------------------------------------------------------------
@@ -584,8 +606,18 @@ export const emailConstraint = defineConstraint<PatternParams, string>({
      * ({@link EMAIL_PATTERN}) only accepts RFC 5321 mailboxes, so `format: 'email'` now under-claims —
      * the safe direction — and it is the keyword LLM providers' strict schemas support, where the
      * pattern's lookaheads are not.
+     *
+     * Only for that pattern. The schema is derived from params (DEC-010) like the predicate, so an `email`
+     * descriptor holding any other pattern — one serialised by 0.1.x with the old loose pattern, or built by
+     * `emailConstraint({pattern})` — emits that pattern, as `matches` does (`{type: 'string'}` when it has
+     * flags). `format: 'email'` would reject `a@b.c`, which the old pattern accepts: the DEC-029 over-claim.
      */
-    schema: () => ({type: 'string', format: 'email'}),
+    schema: params =>
+        isCanonicalEmailPattern(params.pattern)
+            ? {type: 'string', format: 'email'}
+            : (params.pattern.flags ?? '') === ''
+              ? {type: 'string', pattern: params.pattern.source}
+              : {type: 'string'},
 });
 
 /** A string that begins with `prefix`, by UTF-16 code units — see {@link startsWithText}. */
@@ -623,14 +655,9 @@ export const formatConstraint = defineConstraint<FormatParams, string>({
     kind: 'string',
     constraint: 'format',
     derive: isNamedFormat,
-    describe: params => {
-        const format = NAMED_FORMATS[params.format];
-        return format ? format.describe : `a string in the unknown format ${JSON.stringify(params.format)}`;
-    },
-    schema: params => {
-        const format = NAMED_FORMATS[params.format];
-        return format ? {type: 'string', ...format.schema} : {type: 'string'};
-    },
+    // `derive` has already refused an unknown name, so these lookups always find one.
+    describe: params => namedFormat(params).describe,
+    schema: params => ({type: 'string', ...namedFormat(params).schema}),
 });
 
 export const urlConstraint = defineConstraint<UrlParams, string>({
@@ -901,7 +928,11 @@ export const SUPPORTED_FORMATS: ReadonlyArray<string> = Object.keys(FORMAT_ALIAS
  * annotate-only / unbacked format is deferred, not silently produced.
  */
 export function Format(name: string): ConstraintDescriptor {
-    const factory = typeof name === 'string' ? FORMAT_ALIASES[name] : undefined;
+    // Own property only: `Format('constructor')` must throw, not return `Object()`.
+    const factory =
+        typeof name === 'string' && Object.prototype.hasOwnProperty.call(FORMAT_ALIASES, name)
+            ? FORMAT_ALIASES[name]
+            : undefined;
     if (!factory) {
         throw new TypeError(
             `Format: unknown format '${String(name)}'. Supported formats are ${SUPPORTED_FORMATS.join(', ')}.`,
