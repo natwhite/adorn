@@ -198,7 +198,8 @@ public surface is pinned by a test, and the suite is green.
 - The parameter-constraint decorators (numeric, string, `@OneOf`/`@Const`, `@ArrayOf`, `@Dictionary`, `@Shape`,
   `@Nullable`, string formats), the reified descriptor model, and the `@Contract()` / `@Validate()` installer.
 - Field decorators and method-parameter inheritance (a subclass strengthens, never weakens).
-- Pre-/postconditions — `@Requires`, `@EnabledWhen`, `@Ensures` (closure), `@Returns` (reified + projectable).
+- Pre-/postconditions — `@Requires` / `@Ensures` (a closure, or a [relation](docs/decorators.md#relational-clauses)
+  that is also documented), `@EnabledWhen`, `@Returns` (reified + projectable).
 - Five in-core projections, including the prescriptive tool schema with OpenAI strict mode.
 - `@Sensitive` / `@Telemetry` plus safe-by-default redaction, the sensitive-flow detector, and the CLI.
 - The co-equal descriptor-first path — `Verify`, `contract()`, `toolSchemaFrom`, `defineConstraint`, the

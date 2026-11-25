@@ -21,7 +21,8 @@ projections with no decorators and no compiler flags.
   `@Observe`: wrap a plain function with `{params, requires, ensures, returns, observe}` from descriptors, no
   class or decoration point. It runs the *same* precondition/postcondition oracles the decorators do (no drift),
   settles an async result before the return band, and — with `observe` set — emits `completed` / `violation`
-  events to the installed sink. A zero-class codebase can adopt the enforcement layer whole.
+  events to the installed sink. A zero-class codebase can adopt the enforcement layer whole. A `requires` or
+  `ensures` entry may be a closure or a [relation](#relational-clauses-as-values), a clause written as data.
 - **`contract.checked(spec, fn)`** — the non-throwing twin: each call returns a `ContractVerdict` — the per-call
   outcome *as data* (`{ok, value}` on success; `{ok:false, band, index, id?, facts, value?, message}` for a
   contract failure; `{ok:false, band:'body', error}` for a thrown body) — with no global state (never the
@@ -64,6 +65,81 @@ if (!verdict.ok) return http400({ path: verdict.path, expected: verdict.expected
 doBooking(verdict.value);   // `value` is narrowed, not `unknown`
 ```
 
+## Relational clauses as values
+
+A `requires` or `ensures` entry can be a **relation** instead of a closure: a descriptor from
+`RelationContracts` checked against the call's bindings, `{args}` for `requires` and `{result, args, old?}` for
+`ensures`. The vocabulary (operands, clauses, and their exact semantics) is described under
+[Relational clauses](decorators.md#relational-clauses); it is the same descriptor on both paths.
+
+Pass a relation bare, or as `{relation, id?, description?}` (plus `capture?` in `ensures`, which the relation
+reads with `Old(...)`). With `contract.checked`, the verdict's facts carry the relation itself rather than an
+anonymous `_OTHER`:
+
+```ts
+import {contract, RelationContracts as R} from 'adorn';
+
+const transfer = contract.checked(
+    {requires: [{relation: R.LessThanEqual(R.Arg(1), R.Arg(0, 'balance')), id: 'covers'}]},
+    (account: {balance: number}, amount: number) => account.balance - amount,
+);
+
+transfer({balance: 10}, 5);    // {ok: true, value: 5, ...}
+transfer({balance: 10}, 50);
+// {
+//   ok: false, band: 'requires', index: 0, id: 'covers',
+//   facts: {
+//     constraint: 'relation.compare',
+//     params: {op: 'le', left: {ref: ['args', 1]}, right: {ref: ['args', 0, 'balance']}},
+//     expectation: 'args[1] <= args[0].balance',
+//     blame: 'caller', ...
+//   },
+//   message: 'Precondition not met (args[1] <= args[0].balance)',
+// }
+```
+
+Because a relation is a descriptor, it serialises and revives like any other, and enforces the same thing after:
+
+```ts
+import {constraintFromJSON, RelationContracts as R} from 'adorn';
+
+const inRange = R.All(R.GreaterThanEqual(R.Arg(0), 0), R.LessThan(R.Arg(0), R.Arg(1)));
+inRange.describe();                                   // 'args[0] >= 0 and args[0] < args[1]'
+
+const revived = constraintFromJSON(JSON.parse(JSON.stringify(inRange)));
+revived.describe();                                   // 'args[0] >= 0 and args[0] < args[1]'
+revived.predicate({args: [1, 2]});                    // true
+revived.predicate({args: [3, 2]});                    // false
+```
+
+**Bring your own rule language.** The built-in vocabulary is a convenience; any descriptor is a clause. Define
+one with `defineConstraint` whose predicate reads `RequiresBindings` or `EnsuresBindings`, and adorn holds it as
+data on every path, with your `constraint` name and `describe()` in the facts. This also covers what the
+built-in vocabulary does not, such as arithmetic:
+
+```ts
+import {contract, defineConstraint} from 'adorn';
+import type {EnsuresBindings} from 'adorn';
+
+const scaledBy = defineConstraint<{factor: number}>({
+    kind: 'generic',
+    constraint: 'myapp.scaledBy',
+    derive:
+        ({factor}) =>
+        bindings => {
+            const {result, args} = bindings as EnsuresBindings;
+            return result === (args[0] as number) * factor;
+        },
+    describe: ({factor}) => `result is ${factor} times args[0]`,
+});
+
+const triple = contract.checked({ensures: [scaledBy({factor: 3})]}, (n: number) => n * 2);
+triple(4);
+// {ok: false, band: 'ensures', value: 8,
+//  facts: {constraint: 'myapp.scaledBy', params: {factor: 3}, expectation: 'result is 3 times args[0]', blame: 'callee', ...},
+//  message: 'Postcondition not met (result is 3 times args[0])', ...}
+```
+
 ## Two authoring paths
 
 adorn has **one semantic core — the reified descriptor — and two syntaxes that produce it.** Choose either, per
@@ -75,6 +151,7 @@ file; they interoperate and project identically.
 | `@NotEmpty() name: string` | `StringContracts.NotEmpty()` |
 | `@Between(1, 7) days: number` | `NumberContracts.Between(1, 7)` |
 | `@OneOf(['a', 'b']) unit: string` | `EnumContracts.OneOf(['a', 'b'])` |
+| `@Requires(R.LessThan(R.Arg(0), R.Arg(1)))` | `contract({ requires: [R.LessThan(R.Arg(0), R.Arg(1))] }, fn)` |
 | `toolSchemaForMethod(C, 'm')` | `toolSchemaFrom({ params: { … } })` |
 | validation via the installed `@Contract` wrapper | `Verify.check(descriptor, name, value)` |
 

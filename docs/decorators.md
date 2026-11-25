@@ -133,12 +133,13 @@ every declaration on its prototype chain, and may only *strengthen*, never weake
   **`@Ensures({predicate, capture?, description?, id?})`** adds pre-state: `capture(...args)` runs at call entry
   and its deep-cloned, frozen result is passed to the predicate as `old` (`(result, old, ...args)`), so a body
   that mutates an argument can't mask its own violation. The same `capture` form is available on `contract()` /
-  `contract.checked`'s `ensures`.
+  `contract.checked`'s `ensures`. `@Ensures` also takes a **relation** in place of the closure (see
+  [Relational clauses](#relational-clauses)), which is enforced the same way and also documented.
 - **`@Returns(<descriptor>)`** — a **reified** postcondition: checked by the same predicate machinery
   preconditions use *and* emitted into docs and schema. Coexists with `@Ensures`.
 - **`@Requires((...args) => boolean, description?)`** — the input-side twin: a **closure** cross-parameter
   precondition (`start < end`) checked before the call, blaming the caller. Like `@Ensures`,
-  enforced-but-unprojectable.
+  enforced-but-unprojectable as a closure, and like `@Ensures` it also takes a relation.
 - **`@EnabledWhen((self, ...args) => boolean, description?)`** — a **state-reading** precondition: the
   receiver-aware sibling of `@Requires`, for "`withdraw` is enabled only while `balance >= amount`".
   Caller-blamed ("not enabled in this state"), never projected into a schema (no argument choice satisfies it),
@@ -171,9 +172,122 @@ bank.withdraw(0, 100);     // throws @GreaterThanEqual(1) on `amount` (a paramet
 ```
 
 `@Requires` runs before the call (caller-blamed); `@Returns` / `@Ensures` run on the settled result
-(callee-blamed). Only `@Returns` is reified, so only it projects into the generated docs and schema (as the
-return type). Runnable as [`examples/05-pre-post-conditions.ts`](../examples/05-pre-post-conditions.ts), which
-also shows `@Returns` catching a buggy return value.
+(callee-blamed). In this example only `@Returns` is reified, so only it projects into the generated docs and
+schema (as the return type); the two closures are enforced but invisible to every projection. Runnable as
+[`examples/05-pre-post-conditions.ts`](../examples/05-pre-post-conditions.ts), which also shows `@Returns`
+catching a buggy return value.
+
+### Relational clauses
+
+A closure can relate arguments to each other or the result to the inputs, but it cannot say what it checks. A
+**relation** is the same clause written as a descriptor: `@Requires` checks it against `{args}` before the call,
+and `@Ensures` checks it against `{result, args, old?}` after it. It is enforced exactly like a closure (same
+band, same order, same blame), and because it is data it also shows up in messages, violation facts, and
+generated docs.
+
+```ts
+import {Contract, Requires, Ensures, RelationContracts as R} from 'adorn';
+
+interface Account {
+    balance: number;
+}
+
+@Contract()
+class Ledger {
+    @Requires(R.GreaterThan(R.Arg(1), 0))
+    @Requires(R.LessThanEqual(R.Arg(1), R.Arg(0, 'balance')), 'cannot overdraw')
+    @Ensures({
+        relation: R.LessThan(R.Result(), R.Old('balance')),
+        capture: (account: Account) => ({balance: account.balance}),
+        description: 'the balance went down',
+    })
+    withdraw(account: Account, amount: number): number {
+        account.balance -= amount;
+        return account.balance;
+    }
+}
+
+const ledger = new Ledger();
+ledger.withdraw({balance: 100}, 30);    // → 70
+ledger.withdraw({balance: 100}, 150);   // throws: Ledger.withdraw did not satisfy the precondition "cannot overdraw"
+ledger.withdraw({balance: 100}, 0);     // throws: Ledger.withdraw did not satisfy the precondition "args[1] > 0"
+```
+
+The vocabulary is `RelationContracts`, also reachable as `Contracts.relation` with lowercase names
+(`Contracts.relation.lessThan(Contracts.relation.arg(0), Contracts.relation.arg(1))`).
+
+**Operands** say where a value comes from:
+
+- `Arg(i, ...path)` — argument `i`, or a path into it: `Arg(0, 'balance')` reads `args[0].balance`.
+- `Result(...path)` — the return value (the settled value for an async method). Postconditions only.
+- `Old(...path)` — what the clause's `capture` returned at call entry. Postconditions with a `capture` only.
+- `Value(json)` — a literal object or array. A primitive (`0`, `'strict'`, `null`) can be passed as is.
+
+**Clauses** combine them:
+
+- `Equal`, `NotEqual`, `LessThan`, `LessThanEqual`, `GreaterThan`, `GreaterThanEqual` compare two operands.
+- `Satisfies(operand, descriptor)` applies any single-value descriptor to one operand:
+  `Satisfies(Result('id'), StringContracts.Uuid())`.
+- `All(...)`, `Any(...)`, `Not(clause)`, `Implies(if, then)` are the boolean connectives. `Implies` holds
+  vacuously when its condition is false, which is how a conditional rule is written:
+  `Implies(Equal(Arg(1), 'strict'), Satisfies(Result(), NumberContracts.Integer()))`.
+
+**Semantics.** Every clause is true or false; none is undefined.
+
+- A path reads own properties only, and a path that does not exist reads `undefined` (so two missing paths are
+  `Equal`).
+- `Equal` is structural: primitives by `===` (so `NaN` equals nothing), arrays element by element, plain
+  objects key by key. `NotEqual` is exactly `Not(Equal)`.
+- The orderings hold only between two numbers (neither `NaN`) or two strings (JavaScript's own string order).
+  Any other pair, a missing value included, satisfies no ordering. So `Not(LessThan(a, b))` is **not** the same
+  as `GreaterThanEqual(a, b)`: for `1` and `'2'` the first is true and the second is false.
+- A clause that throws fails, as every pre/postcondition predicate does.
+
+**Pre-state.** Without a `capture`, a postcondition reads the arguments as they are *after* the call. In the
+example, `withdraw` mutates `account`, so `LessThan(Result(), Arg(0, 'balance'))` would compare the new balance
+with itself and fail on a correct body. `capture` snapshots what the clause needs at call entry (deep-cloned and
+frozen) and `Old(...)` reads that snapshot. A relation that reads `Old(...)` without a `capture`, or reads
+`Result(...)` in a precondition, is refused where it is declared:
+
+```text
+@Ensures: the clause reads Old(...), so it needs a `capture` to say what to snapshot at call entry (DEC-092)
+```
+
+**What a relation gives you over a closure.**
+
+- The message names the clause: `did not satisfy the precondition "args[1] > 0"`, or your `description` when
+  you give one.
+- Violation facts carry the relation's `constraint`, `params`, and `expectation` instead of `_OTHER`, so the
+  violation event's `error.type` is `adorn.relation.compare` rather than an anonymous failure.
+- The docs projection lists it. `renderMarkdown([documentClass(Ledger)])` (from `adorn/schema`) renders the
+  example as:
+
+  ```text
+  ### Ledger.withdraw()
+
+  **Requires**
+
+  - args[1] > 0
+  - cannot overdraw
+
+  **Ensures**
+
+  - the balance went down
+  ```
+
+  A method whose only contracts are relations is still documented, and is flagged **Not enforced** if its class
+  has no `@Contract()`.
+- It round-trips through `toJSON()` / `constraintFromJSON` like any descriptor.
+
+A relation is not projected into a JSON Schema: schema keywords cannot express a relation between properties.
+
+**Your own rule language.** Any descriptor works as a clause, not only the built-in vocabulary. Define one with
+`defineConstraint` whose predicate reads the bindings (`RequiresBindings` / `EnsuresBindings` are exported types)
+and pass it to `@Requires` / `@Ensures` or to `contract()`; see the
+[functional API](functional-api.md#relational-clauses-as-values) for an example.
+
+**Not built: arithmetic.** There is no `result == args[0] * 2`; that needs a stated overflow and rounding model.
+Write it as a closure, or as your own descriptor over the bindings.
 
 `evaluatePostconditions` / `evaluatePreconditions` are exported (from [`adorn/introspection`](schemas.md#registry-introspection)) because they are the *same* oracles the runtime wrapper
 runs — a fuzzer checking them checks exactly what enforcement enforces, with no drift.
