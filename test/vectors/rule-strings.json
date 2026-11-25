@@ -1,0 +1,1393 @@
+{
+  "schema": "axiform.test-vectors/0",
+  "subject": "rule-strings",
+  "description": "The rule language's string operations. LANG-STRINGS (DEC-1335 to DEC-1338) added len, endsWith, contains and isFormat: len is the number of Unicode code points (a surrogate pair is one, a lone surrogate is one); endsWith and contains compare UTF-16 code units as startsWith does (case-sensitive, no normalization; the empty string ends and occurs in every string); isFormat(s, format) is true when s has the named format (src/contracts/rule-language.json formats, src/contracts/formats.ts). The CEL-named endsWith cases follow the shape of CEL's ends_with conformance section but were not compared with that file here. Each array is read by the TypeScript evaluator and by the C# kernel's RuleStrings (Length, EndsWith, Contains, IsFormat). The prefix test (STARTS-WITH, DEC-1161 to DEC-1163, following CEL's startsWith as DEC-1176 asks; the seven CEL conformance cases come first, named by their CEL case; docs/architecture/core/04-rule-language.md). startsWith: startsWith(s, prefix) is true exactly when the UTF-16 code units of prefix are the first code units of s, in order: case-sensitive, no Unicode normalization, no locale, no ignorable characters; the empty prefix begins every string. A port whose strings are not UTF-16 compares their UTF-16 code units (so a lone high surrogate begins the astral character it starts; CEL compares code points and says false there, the one place Axiform differs from CEL). expressions: the clause text, its stored JSON expression as canonical JSON (DEC-318, DEC-470, as canonical-json.json) and that text's content hash, sha256: and the SHA-256 of the canonical text. startsWith in src/contracts/evaluate.ts and RuleStrings.StartsWith in dotnet/Axiform.Core are both checked against this file; the TypeScript reader also parses each text (src/contracts/clause-text.ts) and renders it back (src/contracts/inspect.ts).",
+  "startsWith": [
+    {
+      "s": "foobar",
+      "prefix": "foo",
+      "startsWith": true,
+      "why": "CEL string.textproto starts_with basic_true"
+    },
+    {
+      "s": "foobar",
+      "prefix": "bar",
+      "startsWith": false,
+      "why": "CEL string.textproto starts_with basic_false"
+    },
+    {
+      "s": "",
+      "prefix": "foo",
+      "startsWith": false,
+      "why": "CEL string.textproto starts_with empty_target"
+    },
+    {
+      "s": "foobar",
+      "prefix": "",
+      "startsWith": true,
+      "why": "CEL string.textproto starts_with empty_arg"
+    },
+    {
+      "s": "",
+      "prefix": "",
+      "startsWith": true,
+      "why": "CEL string.textproto starts_with empty_empty"
+    },
+    {
+      "s": "завтра",
+      "prefix": "за",
+      "startsWith": true,
+      "why": "CEL string.textproto starts_with unicode"
+    },
+    {
+      "s": "🐱😀😛",
+      "prefix": "🐱",
+      "startsWith": true,
+      "why": "CEL string.textproto starts_with unicode_smp"
+    },
+    {
+      "s": "https://example.test/a",
+      "prefix": "https://",
+      "startsWith": true,
+      "why": "a URL scheme"
+    },
+    {
+      "s": "http://example.test/a",
+      "prefix": "https://",
+      "startsWith": false,
+      "why": "http is not https"
+    },
+    {
+      "s": "https://example.test/a",
+      "prefix": "http",
+      "startsWith": true,
+      "why": "a shorter prefix of the same text"
+    },
+    {
+      "s": "HTTPS://example.test/a",
+      "prefix": "https://",
+      "startsWith": false,
+      "why": "case-sensitive: upper-case text"
+    },
+    {
+      "s": "https://example.test/a",
+      "prefix": "HTTPS://",
+      "startsWith": false,
+      "why": "case-sensitive: upper-case prefix"
+    },
+    {
+      "s": "",
+      "prefix": "",
+      "startsWith": true,
+      "why": "the empty prefix begins the empty string"
+    },
+    {
+      "s": "abc",
+      "prefix": "",
+      "startsWith": true,
+      "why": "the empty prefix begins every string"
+    },
+    {
+      "s": "",
+      "prefix": "a",
+      "startsWith": false,
+      "why": "a non-empty prefix of the empty string"
+    },
+    {
+      "s": "http",
+      "prefix": "http://",
+      "startsWith": false,
+      "why": "the prefix is longer than the text"
+    },
+    {
+      "s": "abc",
+      "prefix": "abc",
+      "startsWith": true,
+      "why": "a text begins with itself"
+    },
+    {
+      "s": "abc",
+      "prefix": "abd",
+      "startsWith": false,
+      "why": "the last code unit differs"
+    },
+    {
+      "s": "abc",
+      "prefix": "bc",
+      "startsWith": false,
+      "why": "a suffix is not a prefix"
+    },
+    {
+      "s": "café au lait",
+      "prefix": "café",
+      "startsWith": true,
+      "why": "non-ASCII, precomposed in both"
+    },
+    {
+      "s": "café au lait",
+      "prefix": "cafe",
+      "startsWith": false,
+      "why": "é is not e"
+    },
+    {
+      "s": "café au lait",
+      "prefix": "café",
+      "startsWith": false,
+      "why": "no normalization: decomposed text, precomposed prefix"
+    },
+    {
+      "s": "café au lait",
+      "prefix": "cafe",
+      "startsWith": true,
+      "why": "no normalization: the base letter alone is a prefix of the decomposed text"
+    },
+    {
+      "s": "straße",
+      "prefix": "STRASSE",
+      "startsWith": false,
+      "why": "no case folding beyond ASCII either"
+    },
+    {
+      "s": "İstanbul",
+      "prefix": "i",
+      "startsWith": false,
+      "why": "no locale: dotted capital I is not i"
+    },
+    {
+      "s": "ﬁle",
+      "prefix": "fi",
+      "startsWith": false,
+      "why": "a ligature is not its letters"
+    },
+    {
+      "s": "😀 smile",
+      "prefix": "😀",
+      "startsWith": true,
+      "why": "an astral character, a surrogate pair in both"
+    },
+    {
+      "s": "😀",
+      "prefix": "\ud83d",
+      "startsWith": true,
+      "why": "UTF-16 code units: the lone high surrogate is the first code unit of the pair (a code-point reading says false)"
+    },
+    {
+      "s": "😀",
+      "prefix": "\ude00",
+      "startsWith": false,
+      "why": "the low surrogate is the second code unit, not the first"
+    },
+    {
+      "s": "abc",
+      "prefix": "­",
+      "startsWith": false,
+      "why": "a soft hyphen is a character, not ignorable"
+    },
+    {
+      "s": "abc",
+      "prefix": "\u0000",
+      "startsWith": false,
+      "why": "NUL is a character, not ignorable"
+    },
+    {
+      "s": "a\u0000b",
+      "prefix": "a\u0000",
+      "startsWith": true,
+      "why": "NUL inside the text"
+    },
+    {
+      "s": " https://example.test",
+      "prefix": "https://",
+      "startsWith": false,
+      "why": "no trimming"
+    }
+  ],
+  "expressions": [
+    {
+      "text": "startsWith(in.typed, \"http://\")",
+      "canonical": "{\"op\":\"startsWith\",\"args\":[{\"in\":\"typed\"},{\"lit\":\"http://\"}]}",
+      "hash": "sha256:11d4ca27e530771035d1c603afc8498a0a36c1d2bff284fff17048e5708c530b",
+      "why": "a port and a literal prefix"
+    },
+    {
+      "text": "in.typedIsUrl == (startsWith(in.typed, \"http://\") || startsWith(in.typed, \"https://\"))",
+      "canonical": "{\"op\":\"eq\",\"args\":[{\"in\":\"typedIsUrl\"},{\"op\":\"or\",\"args\":[{\"op\":\"startsWith\",\"args\":[{\"in\":\"typed\"},{\"lit\":\"http://\"}]},{\"op\":\"startsWith\",\"args\":[{\"in\":\"typed\"},{\"lit\":\"https://\"}]}]}]}",
+      "hash": "sha256:6893648bebef48c4959c5956233bd31e1253f1b7880333753af907414f956827",
+      "why": "reason.citation's typed-is-url-is-prefix (DEC-1166)"
+    },
+    {
+      "text": "startsWith(in.s, in.p)",
+      "canonical": "{\"op\":\"startsWith\",\"args\":[{\"in\":\"s\"},{\"in\":\"p\"}]}",
+      "hash": "sha256:ed8ab62c2c2af0fff4a91e72b5ad73c88194bf4f8ff15f0c01c6c98d53777819",
+      "why": "the prefix is a port, not a literal (DEC-1161)"
+    },
+    {
+      "text": "!startsWith(in.s, \"\")",
+      "canonical": "{\"op\":\"not\",\"args\":[{\"op\":\"startsWith\",\"args\":[{\"in\":\"s\"},{\"lit\":\"\"}]}]}",
+      "hash": "sha256:e4930240aa7afb9ccdcc2a9173ba970ed7b933b442fd7777f290464d45dc8ea6",
+      "why": "the empty prefix, negated (never holds)"
+    },
+    {
+      "text": "startsWith(in.name, \"Zoë\")",
+      "canonical": "{\"op\":\"startsWith\",\"args\":[{\"in\":\"name\"},{\"lit\":\"Zoë\"}]}",
+      "hash": "sha256:d31f7cfb8e7f3367caf56389cf470494b180a4769dc2440118f973b85f4e7f1e",
+      "why": "a non-ASCII literal is written as it is"
+    },
+    {
+      "text": "startsWith(in.s, \"\\ud83d\")",
+      "canonical": "{\"op\":\"startsWith\",\"args\":[{\"in\":\"s\"},{\"lit\":\"\\ud83d\"}]}",
+      "hash": "sha256:8e2adf57cef5f3622b814840899605a13e2fb611b84d4f9d735d940c28bbfad5",
+      "why": "a lone surrogate literal is escaped, lower-case (DEC-470 item 3)"
+    },
+    {
+      "text": "(len(out.sha256) == 64) && isFormat(out.sha256, \"lowercase-hex\")",
+      "canonical": "{\"op\":\"and\",\"args\":[{\"op\":\"eq\",\"args\":[{\"op\":\"len\",\"args\":[{\"out\":\"sha256\"}]},{\"lit\":64}]},{\"op\":\"isFormat\",\"args\":[{\"out\":\"sha256\"},{\"lit\":\"lowercase-hex\"}]}]}",
+      "hash": "sha256:a700d822d2750041260c62a0541f0c3fa6c3a2625d516348efd08ef04cbe5ef6",
+      "why": "bai2.hash hash-is-64-hex (DEC-1341)"
+    },
+    {
+      "text": "endsWith(in.name, \".txt\")",
+      "canonical": "{\"op\":\"endsWith\",\"args\":[{\"in\":\"name\"},{\"lit\":\".txt\"}]}",
+      "hash": "sha256:fc433bb5c234cc702ff168f54e5dd6d3a143f11c16833a11b844fd037cb997c2",
+      "why": "a literal suffix"
+    },
+    {
+      "text": "contains(out.message, in.say)",
+      "canonical": "{\"op\":\"contains\",\"args\":[{\"out\":\"message\"},{\"in\":\"say\"}]}",
+      "hash": "sha256:c4e788f9041b705edae9947b1e113abef89390aec4f6435c4c3316ad720be729",
+      "why": "voice.note-wording message-carries-the-note: the part is a port"
+    },
+    {
+      "text": "in.renderedLength == len(in.rendered)",
+      "canonical": "{\"op\":\"eq\",\"args\":[{\"in\":\"renderedLength\"},{\"op\":\"len\",\"args\":[{\"in\":\"rendered\"}]}]}",
+      "hash": "sha256:499a7478468df9d74f0857cedd872b95db8920a735700ee0b7367a43b77d3d53",
+      "why": "voice.tool-line length-is-the-text-length: len in a comparison"
+    },
+    {
+      "text": "(len(in.s) - 1) >= 0",
+      "canonical": "{\"op\":\"ge\",\"args\":[{\"op\":\"sub\",\"args\":[{\"op\":\"len\",\"args\":[{\"in\":\"s\"}]},{\"lit\":1}]},{\"lit\":0}]}",
+      "hash": "sha256:ce56a684ff05e4f48a33764b3ae25d0edbf052bc0b2f997a93501a35e78458e8",
+      "why": "len is an integer expression: arithmetic over it"
+    },
+    {
+      "text": "isFormat(in.phone, \"e164-phone\")",
+      "canonical": "{\"op\":\"isFormat\",\"args\":[{\"in\":\"phone\"},{\"lit\":\"e164-phone\"}]}",
+      "hash": "sha256:26c31586ef5943c26c7f1eb973b2b2de638c148286c37b8242b08807a9e46de8",
+      "why": "a named format"
+    }
+  ],
+  "len": [
+    {
+      "s": "",
+      "len": 0,
+      "why": "the empty string"
+    },
+    {
+      "s": "abc",
+      "len": 3,
+      "why": "ASCII"
+    },
+    {
+      "s": "200adbab756da445c103043648d105021309cbbe8cd1fedad5595041d424dc87",
+      "len": 64,
+      "why": "a SHA-256 in lower-case hex (bai2.hash)"
+    },
+    {
+      "s": "fiancé",
+      "len": 6,
+      "why": "a precomposed é (U+00E9) is one code point"
+    },
+    {
+      "s": "fiancé",
+      "len": 7,
+      "why": "e and a combining acute (NFD) are two: no normalization"
+    },
+    {
+      "s": "Straße",
+      "len": 6,
+      "why": "ß is one code point"
+    },
+    {
+      "s": "завтра",
+      "len": 6,
+      "why": "Cyrillic"
+    },
+    {
+      "s": "😀",
+      "len": 1,
+      "why": "an astral character is one code point (two UTF-16 code units)"
+    },
+    {
+      "s": "a😀b",
+      "len": 3,
+      "why": "a surrogate pair inside ASCII"
+    },
+    {
+      "s": "🐱😀😛",
+      "len": 3,
+      "why": "three astral characters (UTF-16 length 6)"
+    },
+    {
+      "s": "👍🏽",
+      "len": 2,
+      "why": "an emoji and a skin-tone modifier: two code points, one grapheme (not graphemes)"
+    },
+    {
+      "s": "🇺🇸",
+      "len": 2,
+      "why": "a flag is two regional-indicator code points"
+    },
+    {
+      "s": "\ud83d",
+      "len": 1,
+      "why": "a lone high surrogate counts as one"
+    },
+    {
+      "s": "\ude00",
+      "len": 1,
+      "why": "a lone low surrogate counts as one"
+    },
+    {
+      "s": "\ude00\ud83d",
+      "len": 2,
+      "why": "a low then a high surrogate are not a pair"
+    },
+    {
+      "s": "\ud83d😀",
+      "len": 2,
+      "why": "a lone high surrogate, then a pair"
+    },
+    {
+      "s": "ﬁ",
+      "len": 1,
+      "why": "the ligature ﬁ (U+FB01) is one code point"
+    },
+    {
+      "s": "İ",
+      "len": 1,
+      "why": "dotted capital I is one code point"
+    },
+    {
+      "s": "\u0000",
+      "len": 1,
+      "why": "NUL is a character"
+    },
+    {
+      "s": "e­",
+      "len": 2,
+      "why": "a soft hyphen is a character"
+    },
+    {
+      "s": "\r\n",
+      "len": 2,
+      "why": "CR LF are two"
+    },
+    {
+      "s": " a ",
+      "len": 3,
+      "why": "no trimming"
+    }
+  ],
+  "endsWith": [
+    {
+      "s": "foobar",
+      "suffix": "bar",
+      "endsWith": true,
+      "why": "after CEL's ends_with basic_true"
+    },
+    {
+      "s": "foobar",
+      "suffix": "foo",
+      "endsWith": false,
+      "why": "after CEL's ends_with basic_false"
+    },
+    {
+      "s": "",
+      "suffix": "foo",
+      "endsWith": false,
+      "why": "after CEL's ends_with empty_target"
+    },
+    {
+      "s": "foobar",
+      "suffix": "",
+      "endsWith": true,
+      "why": "after CEL's ends_with empty_arg"
+    },
+    {
+      "s": "",
+      "suffix": "",
+      "endsWith": true,
+      "why": "after CEL's ends_with empty_empty"
+    },
+    {
+      "s": "forté",
+      "suffix": "té",
+      "endsWith": true,
+      "why": "non-ASCII (CEL langdef example)"
+    },
+    {
+      "s": "🐱😀😛",
+      "suffix": "😛",
+      "endsWith": true,
+      "why": "an astral suffix"
+    },
+    {
+      "s": "report.txt",
+      "suffix": ".txt",
+      "endsWith": true,
+      "why": "a file extension"
+    },
+    {
+      "s": "report.TXT",
+      "suffix": ".txt",
+      "endsWith": false,
+      "why": "case-sensitive"
+    },
+    {
+      "s": "report.txt\n",
+      "suffix": ".txt",
+      "endsWith": false,
+      "why": "a trailing newline is a character"
+    },
+    {
+      "s": "report.txt ",
+      "suffix": ".txt",
+      "endsWith": false,
+      "why": "no trimming"
+    },
+    {
+      "s": "abc",
+      "suffix": "abc",
+      "endsWith": true,
+      "why": "the whole string"
+    },
+    {
+      "s": "abc",
+      "suffix": "zabc",
+      "endsWith": false,
+      "why": "a suffix longer than the string"
+    },
+    {
+      "s": "forté",
+      "suffix": "té",
+      "endsWith": false,
+      "why": "NFD text, NFC suffix: no normalization"
+    },
+    {
+      "s": "Straße",
+      "suffix": "SSE",
+      "endsWith": false,
+      "why": "no case folding: ß is not SS"
+    },
+    {
+      "s": "😀",
+      "suffix": "\ude00",
+      "endsWith": true,
+      "why": "a lone low surrogate ends the pair it closes (UTF-16; CEL says false)"
+    },
+    {
+      "s": "😀",
+      "suffix": "\ud83d",
+      "endsWith": false,
+      "why": "the high surrogate is not the last code unit"
+    },
+    {
+      "s": "a\u0000",
+      "suffix": "\u0000",
+      "endsWith": true,
+      "why": "NUL is a character"
+    }
+  ],
+  "contains": [
+    {
+      "s": "Straße",
+      "part": "aß",
+      "contains": true,
+      "why": "non-ASCII (CEL langdef example)"
+    },
+    {
+      "s": "hello",
+      "part": "ell",
+      "contains": true,
+      "why": "in the middle"
+    },
+    {
+      "s": "hello",
+      "part": "he",
+      "contains": true,
+      "why": "at the start"
+    },
+    {
+      "s": "hello",
+      "part": "lo",
+      "contains": true,
+      "why": "at the end"
+    },
+    {
+      "s": "hello",
+      "part": "elo",
+      "contains": false,
+      "why": "the characters must be adjacent"
+    },
+    {
+      "s": "hello",
+      "part": "",
+      "contains": true,
+      "why": "the empty string occurs in every string"
+    },
+    {
+      "s": "",
+      "part": "",
+      "contains": true,
+      "why": "the empty string occurs in the empty string"
+    },
+    {
+      "s": "",
+      "part": "a",
+      "contains": false,
+      "why": "nothing occurs in the empty string but the empty string"
+    },
+    {
+      "s": "Hello",
+      "part": "hello",
+      "contains": false,
+      "why": "case-sensitive"
+    },
+    {
+      "s": "abc",
+      "part": "abcd",
+      "contains": false,
+      "why": "a part longer than the string"
+    },
+    {
+      "s": "aaab",
+      "part": "aab",
+      "contains": true,
+      "why": "a match that begins inside a partial match"
+    },
+    {
+      "s": "café",
+      "part": "é",
+      "contains": false,
+      "why": "NFC text, NFD part: no normalization"
+    },
+    {
+      "s": "a😀b",
+      "part": "😀",
+      "contains": true,
+      "why": "an astral part"
+    },
+    {
+      "s": "a😀b",
+      "part": "\ud83d",
+      "contains": true,
+      "why": "a lone high surrogate occurs in the pair (UTF-16; CEL says false)"
+    },
+    {
+      "s": "a😀b",
+      "part": "\ude00b",
+      "contains": true,
+      "why": "a part beginning with a lone low surrogate (UTF-16)"
+    },
+    {
+      "s": "a\u0000b",
+      "part": "\u0000",
+      "contains": true,
+      "why": "NUL is a character"
+    },
+    {
+      "s": "a b",
+      "part": "ab",
+      "contains": false,
+      "why": "a space is a character"
+    }
+  ],
+  "isFormat": [
+    {
+      "s": "0",
+      "format": "hex",
+      "isFormat": true,
+      "why": "one digit"
+    },
+    {
+      "s": "deadBEEF",
+      "format": "hex",
+      "isFormat": true,
+      "why": "mixed case"
+    },
+    {
+      "s": "200adbab756da445c103043648d105021309cbbe8cd1fedad5595041d424dc87",
+      "format": "hex",
+      "isFormat": true,
+      "why": "a SHA-256"
+    },
+    {
+      "s": "",
+      "format": "hex",
+      "isFormat": false,
+      "why": "empty: one or more digits"
+    },
+    {
+      "s": "0x1f",
+      "format": "hex",
+      "isFormat": false,
+      "why": "no 0x prefix"
+    },
+    {
+      "s": "g",
+      "format": "hex",
+      "isFormat": false,
+      "why": "g is not a hex digit"
+    },
+    {
+      "s": "abc\n",
+      "format": "hex",
+      "isFormat": false,
+      "why": "a trailing newline is not ignored"
+    },
+    {
+      "s": " ab",
+      "format": "hex",
+      "isFormat": false,
+      "why": "no trimming"
+    },
+    {
+      "s": "١٢",
+      "format": "hex",
+      "isFormat": false,
+      "why": "Arabic-Indic digits are not ASCII"
+    },
+    {
+      "s": "ａ",
+      "format": "hex",
+      "isFormat": false,
+      "why": "a fullwidth a is not ASCII"
+    },
+    {
+      "s": "200adbab756da445c103043648d105021309cbbe8cd1fedad5595041d424dc87",
+      "format": "lowercase-hex",
+      "isFormat": true,
+      "why": "bai2.hash: a SHA-256 in lower-case hex"
+    },
+    {
+      "s": "deadbeef",
+      "format": "lowercase-hex",
+      "isFormat": true,
+      "why": "lower case"
+    },
+    {
+      "s": "deadBEEF",
+      "format": "lowercase-hex",
+      "isFormat": false,
+      "why": "upper-case digits"
+    },
+    {
+      "s": "",
+      "format": "lowercase-hex",
+      "isFormat": false,
+      "why": "empty"
+    },
+    {
+      "s": "200adbab756da445c103043648d105021309cbbe8cd1fedad5595041d424dc8G",
+      "format": "lowercase-hex",
+      "isFormat": false,
+      "why": "one upper-case non-hex letter at the end"
+    },
+    {
+      "s": "200adbab756da445c103043648d105021309cbbe8cd1fedad5595041d424dc87\n",
+      "format": "lowercase-hex",
+      "isFormat": false,
+      "why": "a trailing newline"
+    },
+    {
+      "s": "0123456789",
+      "format": "digits",
+      "isFormat": true,
+      "why": "every digit"
+    },
+    {
+      "s": "0",
+      "format": "digits",
+      "isFormat": true,
+      "why": "one digit"
+    },
+    {
+      "s": "",
+      "format": "digits",
+      "isFormat": false,
+      "why": "empty"
+    },
+    {
+      "s": "-1",
+      "format": "digits",
+      "isFormat": false,
+      "why": "a sign is not a digit"
+    },
+    {
+      "s": "1.5",
+      "format": "digits",
+      "isFormat": false,
+      "why": "a point is not a digit"
+    },
+    {
+      "s": "١",
+      "format": "digits",
+      "isFormat": false,
+      "why": "an Arabic-Indic digit is not ASCII"
+    },
+    {
+      "s": "１",
+      "format": "digits",
+      "isFormat": false,
+      "why": "a fullwidth digit is not ASCII"
+    },
+    {
+      "s": "12\n",
+      "format": "digits",
+      "isFormat": false,
+      "why": "a trailing newline"
+    },
+    {
+      "s": "abcXYZ",
+      "format": "ascii-letters",
+      "isFormat": true,
+      "why": "both cases"
+    },
+    {
+      "s": "",
+      "format": "ascii-letters",
+      "isFormat": false,
+      "why": "empty"
+    },
+    {
+      "s": "é",
+      "format": "ascii-letters",
+      "isFormat": false,
+      "why": "not ASCII"
+    },
+    {
+      "s": "a b",
+      "format": "ascii-letters",
+      "isFormat": false,
+      "why": "a space"
+    },
+    {
+      "s": "\u212a",
+      "format": "ascii-letters",
+      "isFormat": false,
+      "why": "the Kelvin sign (U+212A) is not K"
+    },
+    {
+      "s": "ı",
+      "format": "ascii-letters",
+      "isFormat": false,
+      "why": "dotless i is not ASCII"
+    },
+    {
+      "s": "a1",
+      "format": "ascii-letters",
+      "isFormat": false,
+      "why": "a digit"
+    },
+    {
+      "s": "123e4567-e89b-12d3-a456-426614174000",
+      "format": "uuid",
+      "isFormat": true,
+      "why": "RFC 9562 example form, lower case"
+    },
+    {
+      "s": "123E4567-E89B-12D3-A456-426614174000",
+      "format": "uuid",
+      "isFormat": true,
+      "why": "upper case"
+    },
+    {
+      "s": "00000000-0000-0000-0000-000000000000",
+      "format": "uuid",
+      "isFormat": true,
+      "why": "the nil UUID"
+    },
+    {
+      "s": "ffffffff-ffff-ffff-ffff-ffffffffffff",
+      "format": "uuid",
+      "isFormat": true,
+      "why": "the max UUID"
+    },
+    {
+      "s": "123e4567e89b12d3a456426614174000",
+      "format": "uuid",
+      "isFormat": false,
+      "why": "no hyphens"
+    },
+    {
+      "s": "{123e4567-e89b-12d3-a456-426614174000}",
+      "format": "uuid",
+      "isFormat": false,
+      "why": "braces"
+    },
+    {
+      "s": "urn:uuid:123e4567-e89b-12d3-a456-426614174000",
+      "format": "uuid",
+      "isFormat": false,
+      "why": "a URN prefix"
+    },
+    {
+      "s": "123e4567-e89b-12d3-a456-42661417400",
+      "format": "uuid",
+      "isFormat": false,
+      "why": "one digit short"
+    },
+    {
+      "s": "123e4567-e89b-12d3-a456-42661417400g",
+      "format": "uuid",
+      "isFormat": false,
+      "why": "a non-hex letter"
+    },
+    {
+      "s": "123e4567-e89b-12d3-a456_426614174000",
+      "format": "uuid",
+      "isFormat": false,
+      "why": "an underscore for a hyphen"
+    },
+    {
+      "s": "2024-02-29",
+      "format": "iso-date",
+      "isFormat": true,
+      "why": "a leap day"
+    },
+    {
+      "s": "2023-02-29",
+      "format": "iso-date",
+      "isFormat": false,
+      "why": "not a leap year"
+    },
+    {
+      "s": "1900-02-29",
+      "format": "iso-date",
+      "isFormat": false,
+      "why": "a century not divisible by 400"
+    },
+    {
+      "s": "2000-02-29",
+      "format": "iso-date",
+      "isFormat": true,
+      "why": "a century divisible by 400"
+    },
+    {
+      "s": "0000-02-29",
+      "format": "iso-date",
+      "isFormat": true,
+      "why": "year 0000 is a leap year (proleptic Gregorian)"
+    },
+    {
+      "s": "2024-04-31",
+      "format": "iso-date",
+      "isFormat": false,
+      "why": "April has 30 days"
+    },
+    {
+      "s": "2024-12-31",
+      "format": "iso-date",
+      "isFormat": true,
+      "why": "the last day of the year"
+    },
+    {
+      "s": "2024-13-01",
+      "format": "iso-date",
+      "isFormat": false,
+      "why": "month 13"
+    },
+    {
+      "s": "2024-00-10",
+      "format": "iso-date",
+      "isFormat": false,
+      "why": "month 00"
+    },
+    {
+      "s": "2024-01-00",
+      "format": "iso-date",
+      "isFormat": false,
+      "why": "day 00"
+    },
+    {
+      "s": "2024-1-01",
+      "format": "iso-date",
+      "isFormat": false,
+      "why": "a one-digit month"
+    },
+    {
+      "s": "20240101",
+      "format": "iso-date",
+      "isFormat": false,
+      "why": "no hyphens"
+    },
+    {
+      "s": "2024-01-01T00:00:00Z",
+      "format": "iso-date",
+      "isFormat": false,
+      "why": "a date-time is not a date"
+    },
+    {
+      "s": "+12024-01-01",
+      "format": "iso-date",
+      "isFormat": false,
+      "why": "an expanded year"
+    },
+    {
+      "s": "2024-01-01\n",
+      "format": "iso-date",
+      "isFormat": false,
+      "why": "a trailing newline"
+    },
+    {
+      "s": "２０２４-01-01",
+      "format": "iso-date",
+      "isFormat": false,
+      "why": "fullwidth digits"
+    },
+    {
+      "s": "2024-02-29T23:59:59Z",
+      "format": "iso-datetime",
+      "isFormat": true,
+      "why": "UTC"
+    },
+    {
+      "s": "2024-02-29t23:59:59z",
+      "format": "iso-datetime",
+      "isFormat": true,
+      "why": "lower-case t and z (RFC 3339 5.6 note)"
+    },
+    {
+      "s": "2016-12-31T23:59:60Z",
+      "format": "iso-datetime",
+      "isFormat": true,
+      "why": "a leap second"
+    },
+    {
+      "s": "2024-02-29T23:59:59.123456789+05:30",
+      "format": "iso-datetime",
+      "isFormat": true,
+      "why": "a fraction and an offset"
+    },
+    {
+      "s": "2024-02-29T23:59:59-00:00",
+      "format": "iso-datetime",
+      "isFormat": true,
+      "why": "the unknown-offset form"
+    },
+    {
+      "s": "2024-02-29 23:59:59Z",
+      "format": "iso-datetime",
+      "isFormat": false,
+      "why": "a space for T"
+    },
+    {
+      "s": "2024-02-29T23:59Z",
+      "format": "iso-datetime",
+      "isFormat": false,
+      "why": "no seconds"
+    },
+    {
+      "s": "2024-02-29T23:59:59",
+      "format": "iso-datetime",
+      "isFormat": false,
+      "why": "no offset"
+    },
+    {
+      "s": "2024-02-29T24:00:00Z",
+      "format": "iso-datetime",
+      "isFormat": false,
+      "why": "hour 24"
+    },
+    {
+      "s": "2024-02-29T23:60:00Z",
+      "format": "iso-datetime",
+      "isFormat": false,
+      "why": "minute 60"
+    },
+    {
+      "s": "2024-02-29T23:59:61Z",
+      "format": "iso-datetime",
+      "isFormat": false,
+      "why": "second 61"
+    },
+    {
+      "s": "2024-02-29T23:59:59+24:00",
+      "format": "iso-datetime",
+      "isFormat": false,
+      "why": "offset hour 24"
+    },
+    {
+      "s": "2024-02-29T23:59:59+05:60",
+      "format": "iso-datetime",
+      "isFormat": false,
+      "why": "offset minute 60"
+    },
+    {
+      "s": "2023-02-29T00:00:00Z",
+      "format": "iso-datetime",
+      "isFormat": false,
+      "why": "the date does not exist"
+    },
+    {
+      "s": "2024-02-29T23:59:59.Z",
+      "format": "iso-datetime",
+      "isFormat": false,
+      "why": "a point with no digits"
+    },
+    {
+      "s": "2024-02-29T23:59:59+0530",
+      "format": "iso-datetime",
+      "isFormat": false,
+      "why": "an offset without a colon"
+    },
+    {
+      "s": "a@example.test",
+      "format": "email",
+      "isFormat": true,
+      "why": "the simplest"
+    },
+    {
+      "s": "first.last+tag@sub.example.co",
+      "format": "email",
+      "isFormat": true,
+      "why": "dots, plus and a subdomain"
+    },
+    {
+      "s": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.test",
+      "format": "email",
+      "isFormat": true,
+      "why": "a 64-character local part"
+    },
+    {
+      "s": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.test",
+      "format": "email",
+      "isFormat": false,
+      "why": "a 65-character local part"
+    },
+    {
+      "s": "a@localhost",
+      "format": "email",
+      "isFormat": false,
+      "why": "a domain of one label"
+    },
+    {
+      "s": ".a@example.test",
+      "format": "email",
+      "isFormat": false,
+      "why": "a leading dot"
+    },
+    {
+      "s": "a.@example.test",
+      "format": "email",
+      "isFormat": false,
+      "why": "a trailing dot in the local part"
+    },
+    {
+      "s": "a..b@example.test",
+      "format": "email",
+      "isFormat": false,
+      "why": "two dots in a row"
+    },
+    {
+      "s": "a@@example.test",
+      "format": "email",
+      "isFormat": false,
+      "why": "two @"
+    },
+    {
+      "s": "a@b@example.test",
+      "format": "email",
+      "isFormat": false,
+      "why": "an @ in the local part"
+    },
+    {
+      "s": "a@-x.test",
+      "format": "email",
+      "isFormat": false,
+      "why": "a label beginning with -"
+    },
+    {
+      "s": "a@x-.test",
+      "format": "email",
+      "isFormat": false,
+      "why": "a label ending with -"
+    },
+    {
+      "s": "a@example.t",
+      "format": "email",
+      "isFormat": false,
+      "why": "a one-letter last label"
+    },
+    {
+      "s": "a@example.123",
+      "format": "email",
+      "isFormat": false,
+      "why": "a numeric last label"
+    },
+    {
+      "s": "a@example.test.",
+      "format": "email",
+      "isFormat": false,
+      "why": "a trailing dot in the domain"
+    },
+    {
+      "s": "\"a\"@example.test",
+      "format": "email",
+      "isFormat": false,
+      "why": "a quoted local part"
+    },
+    {
+      "s": "a@[127.0.0.1]",
+      "format": "email",
+      "isFormat": false,
+      "why": "an IP-address domain"
+    },
+    {
+      "s": "ü@example.test",
+      "format": "email",
+      "isFormat": false,
+      "why": "non-ASCII"
+    },
+    {
+      "s": "a b@example.test",
+      "format": "email",
+      "isFormat": false,
+      "why": "a space"
+    },
+    {
+      "s": "",
+      "format": "email",
+      "isFormat": false,
+      "why": "empty"
+    },
+    {
+      "s": "+15551234567",
+      "format": "e164-phone",
+      "isFormat": true,
+      "why": "a NANP number"
+    },
+    {
+      "s": "+447911123456",
+      "format": "e164-phone",
+      "isFormat": true,
+      "why": "a UK mobile"
+    },
+    {
+      "s": "+12",
+      "format": "e164-phone",
+      "isFormat": true,
+      "why": "two digits, the fewest"
+    },
+    {
+      "s": "+123456789012345",
+      "format": "e164-phone",
+      "isFormat": true,
+      "why": "fifteen digits, the most"
+    },
+    {
+      "s": "+1",
+      "format": "e164-phone",
+      "isFormat": false,
+      "why": "one digit"
+    },
+    {
+      "s": "+1234567890123456",
+      "format": "e164-phone",
+      "isFormat": false,
+      "why": "sixteen digits"
+    },
+    {
+      "s": "+05551234567",
+      "format": "e164-phone",
+      "isFormat": false,
+      "why": "a country code cannot begin with 0"
+    },
+    {
+      "s": "15551234567",
+      "format": "e164-phone",
+      "isFormat": false,
+      "why": "no +"
+    },
+    {
+      "s": "+1 555 123 4567",
+      "format": "e164-phone",
+      "isFormat": false,
+      "why": "spaces"
+    },
+    {
+      "s": "+1-555-123-4567",
+      "format": "e164-phone",
+      "isFormat": false,
+      "why": "hyphens"
+    },
+    {
+      "s": "+١٥٥٥١٢٣",
+      "format": "e164-phone",
+      "isFormat": false,
+      "why": "Arabic-Indic digits"
+    },
+    {
+      "s": "+15551234567\n",
+      "format": "e164-phone",
+      "isFormat": false,
+      "why": "a trailing newline"
+    },
+    {
+      "s": "https://example.test",
+      "format": "url-http",
+      "isFormat": true,
+      "why": "a host alone"
+    },
+    {
+      "s": "http://example.test/a/b?c=d#e",
+      "format": "url-http",
+      "isFormat": true,
+      "why": "a path, a query and a fragment"
+    },
+    {
+      "s": "https://10.0.0.1:8080/",
+      "format": "url-http",
+      "isFormat": true,
+      "why": "an IPv4 host and a port"
+    },
+    {
+      "s": "http://localhost:3000",
+      "format": "url-http",
+      "isFormat": true,
+      "why": "a single-label host"
+    },
+    {
+      "s": "https://123.example",
+      "format": "url-http",
+      "isFormat": true,
+      "why": "a label of digits beside letters"
+    },
+    {
+      "s": "https://example.test/%7E",
+      "format": "url-http",
+      "isFormat": true,
+      "why": "a percent escape is left as it is"
+    },
+    {
+      "s": "https://example.test?q",
+      "format": "url-http",
+      "isFormat": true,
+      "why": "a query with no path"
+    },
+    {
+      "s": "https://example.test#frag",
+      "format": "url-http",
+      "isFormat": true,
+      "why": "a fragment with no path"
+    },
+    {
+      "s": "HTTPS://example.test",
+      "format": "url-http",
+      "isFormat": false,
+      "why": "an upper-case scheme"
+    },
+    {
+      "s": "ftp://example.test",
+      "format": "url-http",
+      "isFormat": false,
+      "why": "another scheme"
+    },
+    {
+      "s": "https://",
+      "format": "url-http",
+      "isFormat": false,
+      "why": "no host"
+    },
+    {
+      "s": "https://exa mple.test",
+      "format": "url-http",
+      "isFormat": false,
+      "why": "a space in the host"
+    },
+    {
+      "s": "https://example.test/a b",
+      "format": "url-http",
+      "isFormat": false,
+      "why": "a space in the path"
+    },
+    {
+      "s": "https://example.test/<x>",
+      "format": "url-http",
+      "isFormat": false,
+      "why": "angle brackets"
+    },
+    {
+      "s": "https://user@example.test",
+      "format": "url-http",
+      "isFormat": false,
+      "why": "user info"
+    },
+    {
+      "s": "https://[::1]/",
+      "format": "url-http",
+      "isFormat": false,
+      "why": "an IPv6 literal"
+    },
+    {
+      "s": "https://256.0.0.1",
+      "format": "url-http",
+      "isFormat": false,
+      "why": "an octet over 255"
+    },
+    {
+      "s": "https://010.0.0.1",
+      "format": "url-http",
+      "isFormat": false,
+      "why": "a leading zero"
+    },
+    {
+      "s": "https://1.2.3",
+      "format": "url-http",
+      "isFormat": false,
+      "why": "digits and dots that are not four octets"
+    },
+    {
+      "s": "https://example.test:65536",
+      "format": "url-http",
+      "isFormat": false,
+      "why": "a port over 65535"
+    },
+    {
+      "s": "https://example.test:",
+      "format": "url-http",
+      "isFormat": false,
+      "why": "an empty port"
+    },
+    {
+      "s": "https://-a.test",
+      "format": "url-http",
+      "isFormat": false,
+      "why": "a label beginning with -"
+    },
+    {
+      "s": "https://a..b",
+      "format": "url-http",
+      "isFormat": false,
+      "why": "an empty label"
+    },
+    {
+      "s": "https://ex_ample.test",
+      "format": "url-http",
+      "isFormat": false,
+      "why": "an underscore in the host"
+    },
+    {
+      "s": "https://example.test/ü",
+      "format": "url-http",
+      "isFormat": false,
+      "why": "non-ASCII in the path"
+    },
+    {
+      "s": "https://example.test\n",
+      "format": "url-http",
+      "isFormat": false,
+      "why": "a trailing newline"
+    }
+  ]
+}

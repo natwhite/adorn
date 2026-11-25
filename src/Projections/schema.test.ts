@@ -92,14 +92,13 @@ describe('surfacing each built-in descriptor schema()', () => {
         });
     });
 
-    it('emits email as a pattern, not format: email (the descriptor under-claims deliberately)', () => {
+    it('emits email as format: email, which its stated shape under-claims (DEC-102)', () => {
+        // The shape only accepts RFC 5321 mailboxes, so an asserting `format` validator accepts a
+        // superset. The lookahead pattern is not emitted: providers' strict schemas reject lookaheads.
         class Model {}
         recordFieldConstraint(Model.prototype, 'contact', Email());
 
-        const schema = fieldSchema(Model, 'contact');
-        expect(schema.type).toBe('string');
-        expect(typeof schema.pattern).toBe('string');
-        expect(schema.format).toBeUndefined();
+        expect(fieldSchema(Model, 'contact')).toEqual({type: 'string', format: 'email'});
     });
 });
 

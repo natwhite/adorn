@@ -553,13 +553,23 @@ describe('Email', () => {
         ].forEach(value => expect(descriptor.predicate(value)).toBe(false));
     });
 
-    it('is documented as approximate, and behaves that way', () => {
-        // Deliberately permissive: P3.3 prefers an approximate pattern over a baroque one that
-        // rejects valid addresses. This asserts the limit rather than pretending it is absent —
-        // the only way to know an address is deliverable is to send to it.
-        expect(descriptor.predicate('not really@an.address')).toBe(false); // whitespace still fails
-        expect(descriptor.predicate('a@b.c')).toBe(true); // no TLD check
-        expect(descriptor.predicate('..@..x')).toBe(true); // no structural check
+    it('enforces the stated simple shape, not RFC 5322 (DEC-102, Axiform DEC-1338)', () => {
+        // The shape is stated exactly (see EMAIL_PATTERN); Axiform's shared vectors pin the rest
+        // (test/string-vectors.test.ts). The old loose pattern accepted the last two.
+        expect(descriptor.predicate('not really@an.address')).toBe(false); // whitespace
+        expect(descriptor.predicate('a@b.c')).toBe(false); // the last label is 2-63 letters
+        expect(descriptor.predicate('..@..x')).toBe(false); // dot-atom: no leading or doubled dot
+        expect(descriptor.predicate('a@localhost')).toBe(false); // two or more labels
+        expect(descriptor.predicate('ü@example.test')).toBe(false); // ASCII only
+        expect(descriptor.predicate('"a"@example.test')).toBe(false); // no quoted local part
+        expect(descriptor.predicate(`${'a'.repeat(64)}@example.test`)).toBe(true);
+        expect(descriptor.predicate(`${'a'.repeat(65)}@example.test`)).toBe(false); // local part <= 64
+        expect(descriptor.predicate(`a@${'b'.repeat(63)}.test`)).toBe(true);
+        expect(descriptor.predicate(`a@${'b'.repeat(64)}.test`)).toBe(false); // label <= 63
+        // The whole address is at most 254 characters: 'a@' + 248 + 4 is 254, one more letter is 255.
+        const labels = `${'b'.repeat(61)}.`.repeat(4);
+        expect(descriptor.predicate(`a@${labels}cccc`)).toBe(true);
+        expect(descriptor.predicate(`a@${labels}ccccc`)).toBe(false);
     });
 
     it('shares its derivation with Matches', () => {
