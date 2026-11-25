@@ -63,4 +63,24 @@ describe('relational postconditions as the fuzz oracle', () => {
         expect(span?.declined).toBe(true);
         expect(span?.reason).toMatch(/no per-position constraint, so its argument arity cannot be recovered/);
     });
+
+    it('declines an @Ensures-only relation method rather than reporting a violation on zero arguments', () => {
+        // RELEASE-REVIEW finding 2: the decline checked preconditions only, so this method was fuzzed with `[]`,
+        // `Math.abs(undefined)` is NaN, and the run blamed the callee with counterexample [].
+        @Contract()
+        class Reified {
+            @Ensures(GreaterThanEqual(Result(), 0))
+            abs(a: number): number {
+                return Math.abs(a);
+            }
+        }
+
+        const abs = fuzzClass(Reified, {subject: () => new Reified(), numRuns: 50}).find(
+            r => r.method === 'abs',
+        );
+
+        expect(abs?.declined).toBe(true);
+        expect(abs?.finding).toBeUndefined();
+        expect(abs?.reason).toMatch(/no per-position constraint, so its argument arity cannot be recovered/);
+    });
 });
