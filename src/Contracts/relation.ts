@@ -50,45 +50,27 @@ import {
     constraintFromJSON,
     defineConstraint,
     JsonObject,
-    JsonPrimitive,
     JsonValue,
     Predicate,
     SerializedConstraint,
 } from '../Core/Descriptor';
+import {
+    checkPath,
+    evaluate,
+    isIndex,
+    Operand,
+    OperandInput,
+    ReferenceOperand,
+    render,
+    toOperand,
+    ValueOperand,
+} from './operand';
+
+export type {BindingRoot, ReferenceOperand, ValueOperand, Operand, OperandInput} from './operand';
 
 // ---------------------------------------------------------------------------
-// Operands
+// Operands (the shapes and the reading rule live in `./operand`, shared with `TimeContracts`)
 // ---------------------------------------------------------------------------
-
-/** The roots a reference may start from. `old` exists only for a postcondition with a `capture`. */
-export type BindingRoot = 'result' | 'args' | 'old';
-
-/**
- * A path into the call's bindings, root first: `['args', 0, 'limit']`. Type aliases with mutable members, so
- * an operand is assignable to `JsonValue` and can ride in params (the `SerializedConstraint` precedent).
- */
-export type ReferenceOperand = {ref: Array<string | number>};
-/** A literal JSON value. */
-export type ValueOperand = {value: JsonValue};
-/** One side of a comparison, as stored in params. */
-export type Operand = ReferenceOperand | ValueOperand;
-/** What a comparison accepts: an operand, or a JSON primitive used as a literal. */
-export type OperandInput = Operand | JsonPrimitive;
-
-const ROOTS: ReadonlyArray<BindingRoot> = ['result', 'args', 'old'];
-
-const isIndex = (segment: unknown): segment is number =>
-    typeof segment === 'number' && Number.isInteger(segment) && segment >= 0;
-
-function checkPath(path: ReadonlyArray<unknown>, where: string): void {
-    path.forEach((segment, i) => {
-        if (typeof segment !== 'string' && !isIndex(segment)) {
-            throw new TypeError(
-                `${where}: path segment ${i} must be a property name or a non-negative integer index`,
-            );
-        }
-    });
-}
 
 /** The call's return value, or a path into it: `Result('total')` reads `result.total`. */
 export function Result(...path: Array<string | number>): ReferenceOperand {
@@ -115,59 +97,6 @@ export function Old(...path: Array<string | number>): ReferenceOperand {
 /** A literal value. Needed only for an object or array; a primitive can be passed to a comparison as is. */
 export function Value(value: JsonValue): ValueOperand {
     return {value};
-}
-
-function toOperand(input: OperandInput, where: string): Operand {
-    if (input === null || typeof input !== 'object') {
-        if (typeof input === 'function' || typeof input === 'symbol' || typeof input === 'bigint') {
-            throw new TypeError(`${where}: an operand must be a reference, Value(...), or a JSON primitive`);
-        }
-        return {value: input};
-    }
-    if (Array.isArray((input as ReferenceOperand).ref)) {
-        const ref = (input as ReferenceOperand).ref;
-        if (!ROOTS.includes(ref[0] as BindingRoot)) {
-            throw new TypeError(`${where}: a reference must start at one of ${ROOTS.join(', ')}`);
-        }
-        checkPath(ref.slice(1), where);
-        if (ref[0] === 'args' && !isIndex(ref[1])) {
-            throw new TypeError(`${where}: an args reference needs an argument index, e.g. Arg(0)`);
-        }
-        return {ref: [...ref]};
-    }
-    if ('value' in input) return {value: (input as ValueOperand).value};
-    throw new TypeError(
-        `${where}: an operand must be Result(...), Arg(...), Old(...), Value(...), or a JSON primitive`,
-    );
-}
-
-/** Read a reference from the bindings; own properties only, `undefined` for a path that does not exist. */
-function read(bindings: unknown, path: ReadonlyArray<string | number>): unknown {
-    let current: unknown = bindings;
-    for (const segment of path) {
-        if (current === null || typeof current !== 'object') return undefined;
-        if (!Object.prototype.hasOwnProperty.call(current, segment)) return undefined;
-        current = (current as Record<string | number, unknown>)[segment];
-    }
-    return current;
-}
-
-const evaluate = (operand: Operand, bindings: unknown): unknown =>
-    'ref' in operand ? read(bindings, operand.ref) : operand.value;
-
-const IDENTIFIER = /^[A-Za-z_$][\w$]*$/;
-
-function render(operand: Operand): string {
-    if (!('ref' in operand)) return JSON.stringify(operand.value);
-    const [root, ...path] = operand.ref;
-    return (
-        String(root) +
-        path
-            .map(s =>
-                typeof s === 'number' ? `[${s}]` : IDENTIFIER.test(s) ? `.${s}` : `[${JSON.stringify(s)}]`,
-            )
-            .join('')
-    );
 }
 
 // ---------------------------------------------------------------------------

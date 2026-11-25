@@ -1,0 +1,679 @@
+{
+  "schema": "axiform.test-vectors/0",
+  "subject": "rule-time",
+  "description": "The rule language's dates, timestamps and durations (LANG-TIME, DEC-1415 to DEC-1418; src/contracts/rule-language.json timeTypes, src/contracts/time.ts). Every value is a whole number of milliseconds: date the instant 00:00:00 UTC of the day, timestamp an instant, both from 1970-01-01T00:00:00Z in the proleptic Gregorian calendar with no leap seconds; duration a signed length. date, timestamp, duration: the string s and either its milliseconds ms or the fault it raises (not-a-time, or out-of-safe-range past ±(2^53−1) ms). fields: an instant's UTC year, month (1-12) and day (1-31), as year, month and day give them. units: days, hours, minutes and seconds of the integer n, and inDays and inSeconds of the duration ms (toward zero). expressions: a clause text, its stored JSON as canonical JSON (DEC-318, DEC-470) and that text's content hash. The expected values were computed with JavaScript's Date (setUTCFullYear, so years 0-99 are not moved to 19xx) and by hand for durations, not with time.ts; the faults are stated by hand. Each array is read by the TypeScript evaluator (test/contracts/time.test.ts) and by the C# kernel's RuleTime (dotnet/Axiform.Core.Tests/RuleTimeTests.cs).",
+  "date": [
+    {
+      "s": "1970-01-01",
+      "ms": 0,
+      "why": "the epoch"
+    },
+    {
+      "s": "1969-12-31",
+      "ms": -86400000,
+      "why": "the day before the epoch is negative"
+    },
+    {
+      "s": "2026-11-24",
+      "ms": 1795478400000,
+      "why": "an ordinary day"
+    },
+    {
+      "s": "2024-02-29",
+      "ms": 1709164800000,
+      "why": "29 February in a leap year (divisible by 4)"
+    },
+    {
+      "s": "2000-02-29",
+      "ms": 951782400000,
+      "why": "29 February in 2000 (divisible by 400)"
+    },
+    {
+      "s": "0000-01-01",
+      "ms": -62167219200000,
+      "why": "the first date of the form: year 0 (1 BC), proleptic"
+    },
+    {
+      "s": "0000-02-29",
+      "ms": -62162121600000,
+      "why": "year 0 is a leap year (divisible by 400)"
+    },
+    {
+      "s": "9999-12-31",
+      "ms": 253402214400000,
+      "why": "the last date of the form"
+    },
+    {
+      "s": "2023-02-29",
+      "fault": "not-a-time",
+      "why": "29 February in a common year"
+    },
+    {
+      "s": "1900-02-29",
+      "fault": "not-a-time",
+      "why": "29 February in 1900 (divisible by 100, not 400)"
+    },
+    {
+      "s": "2024-04-31",
+      "fault": "not-a-time",
+      "why": "April has 30 days"
+    },
+    {
+      "s": "2024-01-00",
+      "fault": "not-a-time",
+      "why": "day 00"
+    },
+    {
+      "s": "2024-13-01",
+      "fault": "not-a-time",
+      "why": "month 13"
+    },
+    {
+      "s": "2024-00-10",
+      "fault": "not-a-time",
+      "why": "month 00"
+    },
+    {
+      "s": "2024-2-29",
+      "fault": "not-a-time",
+      "why": "a one-digit month"
+    },
+    {
+      "s": "20240229",
+      "fault": "not-a-time",
+      "why": "no hyphens"
+    },
+    {
+      "s": "",
+      "fault": "not-a-time",
+      "why": "the empty string"
+    },
+    {
+      "s": " 2024-02-29",
+      "fault": "not-a-time",
+      "why": "a leading space"
+    },
+    {
+      "s": "2024-02-29\n",
+      "fault": "not-a-time",
+      "why": "a trailing newline"
+    },
+    {
+      "s": "+2024-02-29",
+      "fault": "not-a-time",
+      "why": "a signed year"
+    },
+    {
+      "s": "10000-01-01",
+      "fault": "not-a-time",
+      "why": "a five-digit year"
+    },
+    {
+      "s": "2024-02-29T00:00:00Z",
+      "fault": "not-a-time",
+      "why": "a date-time is not a date"
+    },
+    {
+      "s": "２０２４-02-29",
+      "fault": "not-a-time",
+      "why": "full-width digits"
+    }
+  ],
+  "timestamp": [
+    {
+      "s": "1970-01-01T00:00:00Z",
+      "ms": 0,
+      "why": "the epoch"
+    },
+    {
+      "s": "1970-01-01t00:00:00z",
+      "ms": 0,
+      "why": "lower-case t and z (RFC 3339 allows them)"
+    },
+    {
+      "s": "2026-11-24T12:00:00Z",
+      "ms": 1795521600000,
+      "why": "an ordinary instant"
+    },
+    {
+      "s": "2026-11-24T12:00:00+00:00",
+      "ms": 1795521600000,
+      "why": "+00:00 is UTC"
+    },
+    {
+      "s": "2026-11-24T12:00:00-00:00",
+      "ms": 1795521600000,
+      "why": "-00:00 (unknown local offset) is the same instant"
+    },
+    {
+      "s": "2026-11-24T07:00:00-05:00",
+      "ms": 1795521600000,
+      "why": "a negative offset is added back"
+    },
+    {
+      "s": "2026-11-24T17:30:00+05:30",
+      "ms": 1795521600000,
+      "why": "a positive offset with minutes is taken off"
+    },
+    {
+      "s": "2026-11-24T00:30:00+01:00",
+      "ms": 1795476600000,
+      "why": "an offset that crosses back into the day before"
+    },
+    {
+      "s": "2026-11-24T23:30:00-01:00",
+      "ms": 1795566600000,
+      "why": "an offset that crosses into the day after"
+    },
+    {
+      "s": "2026-11-24T12:00:00.5Z",
+      "ms": 1795521600500,
+      "why": "one fraction digit is tenths"
+    },
+    {
+      "s": "2026-11-24T12:00:00.123Z",
+      "ms": 1795521600123,
+      "why": "three fraction digits are milliseconds"
+    },
+    {
+      "s": "2026-11-24T12:00:00.123000000Z",
+      "ms": 1795521600123,
+      "why": "zeros past the third digit add nothing"
+    },
+    {
+      "s": "1969-12-31T23:59:59.999Z",
+      "ms": -1,
+      "why": "one millisecond before the epoch"
+    },
+    {
+      "s": "2024-02-29T23:59:59.999Z",
+      "ms": 1709251199999,
+      "why": "the last millisecond of a leap day"
+    },
+    {
+      "s": "0000-01-01T00:00:00+01:00",
+      "ms": -62167222800000,
+      "why": "an offset may take the instant before year 0"
+    },
+    {
+      "s": "9999-12-31T23:59:59.999-23:59",
+      "ms": 253402387139999,
+      "why": "the latest instant of the form"
+    },
+    {
+      "s": "2026-11-24T12:00:00.1234Z",
+      "fault": "not-a-time",
+      "why": "a fourth non-zero fraction digit is finer than a millisecond (never rounded)"
+    },
+    {
+      "s": "2026-11-24T12:00:00.1230001Z",
+      "fault": "not-a-time",
+      "why": "a non-zero digit far past the third"
+    },
+    {
+      "s": "2026-11-24T23:59:60Z",
+      "fault": "not-a-time",
+      "why": "second 60: a leap second has no instant in this calendar"
+    },
+    {
+      "s": "2026-11-24T24:00:00Z",
+      "fault": "not-a-time",
+      "why": "hour 24"
+    },
+    {
+      "s": "2026-11-24T12:60:00Z",
+      "fault": "not-a-time",
+      "why": "minute 60"
+    },
+    {
+      "s": "2026-11-24T12:00:61Z",
+      "fault": "not-a-time",
+      "why": "second 61"
+    },
+    {
+      "s": "2026-11-24T12:00Z",
+      "fault": "not-a-time",
+      "why": "no seconds"
+    },
+    {
+      "s": "2026-11-24 12:00:00Z",
+      "fault": "not-a-time",
+      "why": "a space for T"
+    },
+    {
+      "s": "2026-11-24T12:00:00",
+      "fault": "not-a-time",
+      "why": "no offset"
+    },
+    {
+      "s": "2026-11-24T12:00:00+24:00",
+      "fault": "not-a-time",
+      "why": "offset hour 24"
+    },
+    {
+      "s": "2026-11-24T12:00:00+05:60",
+      "fault": "not-a-time",
+      "why": "offset minute 60"
+    },
+    {
+      "s": "2026-11-24T12:00:00+0530",
+      "fault": "not-a-time",
+      "why": "an offset without its colon"
+    },
+    {
+      "s": "2026-11-24T12:00:00.Z",
+      "fault": "not-a-time",
+      "why": "a point with no fraction digits"
+    },
+    {
+      "s": "2026-11-24T12:00:00,5Z",
+      "fault": "not-a-time",
+      "why": "a comma for the decimal point"
+    },
+    {
+      "s": "2023-02-29T00:00:00Z",
+      "fault": "not-a-time",
+      "why": "a date that does not exist"
+    },
+    {
+      "s": "2026-11-24",
+      "fault": "not-a-time",
+      "why": "a date is not a date-time"
+    },
+    {
+      "s": "",
+      "fault": "not-a-time",
+      "why": "the empty string"
+    }
+  ],
+  "duration": [
+    {
+      "s": "PT0S",
+      "ms": 0,
+      "why": "zero"
+    },
+    {
+      "s": "P0D",
+      "ms": 0,
+      "why": "zero days"
+    },
+    {
+      "s": "PT15M",
+      "ms": 900000,
+      "why": "fifteen minutes"
+    },
+    {
+      "s": "PT1H",
+      "ms": 3600000,
+      "why": "an hour"
+    },
+    {
+      "s": "P1D",
+      "ms": 86400000,
+      "why": "a day is exactly 24 hours"
+    },
+    {
+      "s": "P1W",
+      "ms": 604800000,
+      "why": "a week is 7 days"
+    },
+    {
+      "s": "PT36H",
+      "ms": 129600000,
+      "why": "hours past 24 are not carried, only added"
+    },
+    {
+      "s": "PT90M",
+      "ms": 5400000,
+      "why": "minutes past 60 likewise"
+    },
+    {
+      "s": "P2DT3H4M5.006S",
+      "ms": 183845006,
+      "why": "every part at once"
+    },
+    {
+      "s": "PT0.001S",
+      "ms": 1,
+      "why": "one millisecond"
+    },
+    {
+      "s": "PT1.5S",
+      "ms": 1500,
+      "why": "a fraction of a second"
+    },
+    {
+      "s": "PT1.0000S",
+      "ms": 1000,
+      "why": "zeros past the third fraction digit"
+    },
+    {
+      "s": "PT9007199254740.991S",
+      "ms": 9007199254740991,
+      "why": "the longest duration: 2^53−1 ms"
+    },
+    {
+      "s": "P00010D",
+      "ms": 864000000,
+      "why": "leading zeros"
+    },
+    {
+      "s": "PT9007199254740.992S",
+      "fault": "out-of-safe-range",
+      "why": "one millisecond past 2^53−1"
+    },
+    {
+      "s": "P99999999999999999999D",
+      "fault": "out-of-safe-range",
+      "why": "far past 2^53−1 ms"
+    },
+    {
+      "s": "PT1.0001S",
+      "fault": "not-a-time",
+      "why": "finer than a millisecond"
+    },
+    {
+      "s": "P1M",
+      "fault": "not-a-time",
+      "why": "a month has no fixed length"
+    },
+    {
+      "s": "P1Y",
+      "fault": "not-a-time",
+      "why": "a year has no fixed length"
+    },
+    {
+      "s": "P1Y2M3D",
+      "fault": "not-a-time",
+      "why": "years and months with days"
+    },
+    {
+      "s": "P",
+      "fault": "not-a-time",
+      "why": "no part"
+    },
+    {
+      "s": "PT",
+      "fault": "not-a-time",
+      "why": "T with no part after it"
+    },
+    {
+      "s": "P1DT",
+      "fault": "not-a-time",
+      "why": "a trailing T"
+    },
+    {
+      "s": "pt15m",
+      "fault": "not-a-time",
+      "why": "lower-case designators"
+    },
+    {
+      "s": "-PT15M",
+      "fault": "not-a-time",
+      "why": "a sign (write -(duration(\"PT15M\")))"
+    },
+    {
+      "s": "PT-15M",
+      "fault": "not-a-time",
+      "why": "a negative part"
+    },
+    {
+      "s": "P1W1D",
+      "fault": "not-a-time",
+      "why": "weeks only on their own"
+    },
+    {
+      "s": "PT1.5M",
+      "fault": "not-a-time",
+      "why": "a fraction on minutes"
+    },
+    {
+      "s": "P1.5D",
+      "fault": "not-a-time",
+      "why": "a fraction on days"
+    },
+    {
+      "s": "PT1,5S",
+      "fault": "not-a-time",
+      "why": "a comma for the decimal point"
+    },
+    {
+      "s": "PT15M30",
+      "fault": "not-a-time",
+      "why": "a number with no designator"
+    },
+    {
+      "s": "PT1S1M",
+      "fault": "not-a-time",
+      "why": "parts out of order"
+    },
+    {
+      "s": "15M",
+      "fault": "not-a-time",
+      "why": "no P"
+    },
+    {
+      "s": "PT15M ",
+      "fault": "not-a-time",
+      "why": "a trailing space"
+    },
+    {
+      "s": "1h30m",
+      "fault": "not-a-time",
+      "why": "CEL's and Go's form is not ISO 8601"
+    },
+    {
+      "s": "",
+      "fault": "not-a-time",
+      "why": "the empty string"
+    }
+  ],
+  "fields": [
+    {
+      "ms": 0,
+      "year": 1970,
+      "month": 1,
+      "day": 1,
+      "why": "the epoch"
+    },
+    {
+      "ms": -1,
+      "year": 1969,
+      "month": 12,
+      "day": 31,
+      "why": "one millisecond before the epoch is the last day of 1969"
+    },
+    {
+      "ms": 1709164800000,
+      "year": 2024,
+      "month": 2,
+      "day": 29,
+      "why": "a leap day"
+    },
+    {
+      "ms": 1709251199999,
+      "year": 2024,
+      "month": 2,
+      "day": 29,
+      "why": "the last millisecond of a leap day"
+    },
+    {
+      "ms": 1709251200000,
+      "year": 2024,
+      "month": 3,
+      "day": 1,
+      "why": "the day after a leap day"
+    },
+    {
+      "ms": -62167219200000,
+      "year": 0,
+      "month": 1,
+      "day": 1,
+      "why": "year 0"
+    },
+    {
+      "ms": -62167219200001,
+      "year": -1,
+      "month": 12,
+      "day": 31,
+      "why": "the millisecond before year 0 is in year -1 (astronomical numbering)"
+    },
+    {
+      "ms": 253402300799999,
+      "year": 9999,
+      "month": 12,
+      "day": 31,
+      "why": "the last millisecond of 9999"
+    },
+    {
+      "ms": -2203891200000,
+      "year": 1900,
+      "month": 3,
+      "day": 1,
+      "why": "1900 is not a leap year"
+    },
+    {
+      "ms": 1795521600000,
+      "year": 2026,
+      "month": 11,
+      "day": 24,
+      "why": "an ordinary instant"
+    }
+  ],
+  "units": [
+    {
+      "op": "days",
+      "n": 1,
+      "ms": 86400000,
+      "why": "a day"
+    },
+    {
+      "op": "days",
+      "n": -2,
+      "ms": -172800000,
+      "why": "a negative count"
+    },
+    {
+      "op": "hours",
+      "n": 48,
+      "ms": 172800000,
+      "why": "the Overjet port's default threshold"
+    },
+    {
+      "op": "minutes",
+      "n": -15,
+      "ms": -900000,
+      "why": "negative minutes"
+    },
+    {
+      "op": "seconds",
+      "n": 0,
+      "ms": 0,
+      "why": "zero"
+    },
+    {
+      "op": "seconds",
+      "n": 9007199254740,
+      "ms": 9007199254740000,
+      "why": "seconds near the end of the range"
+    },
+    {
+      "op": "days",
+      "n": 104249991,
+      "ms": 9007199222400000,
+      "why": "the most whole days within 2^53−1 ms"
+    },
+    {
+      "op": "days",
+      "n": 104249992,
+      "fault": "out-of-safe-range",
+      "why": "one day more"
+    },
+    {
+      "op": "inDays",
+      "ms": 86399999,
+      "n": 0,
+      "why": "a part of a day is dropped"
+    },
+    {
+      "op": "inDays",
+      "ms": -86399999,
+      "n": 0,
+      "why": "toward zero, not down"
+    },
+    {
+      "op": "inDays",
+      "ms": -86400000,
+      "n": -1,
+      "why": "a whole negative day"
+    },
+    {
+      "op": "inDays",
+      "ms": 604800001,
+      "n": 7,
+      "why": "a week and a millisecond"
+    },
+    {
+      "op": "inSeconds",
+      "ms": 1999,
+      "n": 1,
+      "why": "toward zero"
+    },
+    {
+      "op": "inSeconds",
+      "ms": -1999,
+      "n": -1,
+      "why": "toward zero, negative"
+    },
+    {
+      "op": "inSeconds",
+      "ms": 0,
+      "n": 0,
+      "why": "zero"
+    }
+  ],
+  "expressions": [
+    {
+      "text": "timestamp(out.cutoffTime) == (timestamp(in.now) - hours(in.thresholdHours))",
+      "canonical": "{\"op\":\"eq\",\"args\":[{\"op\":\"timestamp\",\"args\":[{\"out\":\"cutoffTime\"}]},{\"op\":\"sub\",\"args\":[{\"op\":\"timestamp\",\"args\":[{\"in\":\"now\"}]},{\"op\":\"hours\",\"args\":[{\"in\":\"thresholdHours\"}]}]}]}",
+      "hash": "sha256:f72cb075f7d6da20c2293a88221b5ffd89740e4eaf21e8ce830141c82e095834",
+      "why": "overjet.resend-stale-invites' cutoff-is-the-threshold-before-now"
+    },
+    {
+      "text": "timestamp(in.sentAt) < (timestamp(in.now) - duration(\"P7D\"))",
+      "canonical": "{\"op\":\"lt\",\"args\":[{\"op\":\"timestamp\",\"args\":[{\"in\":\"sentAt\"}]},{\"op\":\"sub\",\"args\":[{\"op\":\"timestamp\",\"args\":[{\"in\":\"now\"}]},{\"op\":\"duration\",\"args\":[{\"lit\":\"P7D\"}]}]}]}",
+      "hash": "sha256:e614d04ee6affd053e63d8f184d334d43a3fffec5e3fb5653d2cbdea814975f8",
+      "why": "staleness against a literal duration"
+    },
+    {
+      "text": "abs(timestamp(in.a) - timestamp(in.b)) <= duration(\"PT5M\")",
+      "canonical": "{\"op\":\"le\",\"args\":[{\"op\":\"abs\",\"args\":[{\"op\":\"sub\",\"args\":[{\"op\":\"timestamp\",\"args\":[{\"in\":\"a\"}]},{\"op\":\"timestamp\",\"args\":[{\"in\":\"b\"}]}]}]},{\"op\":\"duration\",\"args\":[{\"lit\":\"PT5M\"}]}]}",
+      "hash": "sha256:cb81772015922773e11f99a9890e8317e1af63eea37d39fb254b05b74437d67c",
+      "why": "a window: two instants at most five minutes apart"
+    },
+    {
+      "text": "out.hasFromDay => (out.fromDay == inDays(date(in.fromDate) - date(\"1970-01-01\")))",
+      "canonical": "{\"op\":\"implies\",\"args\":[{\"out\":\"hasFromDay\"},{\"op\":\"eq\",\"args\":[{\"out\":\"fromDay\"},{\"op\":\"inDays\",\"args\":[{\"op\":\"sub\",\"args\":[{\"op\":\"date\",\"args\":[{\"in\":\"fromDate\"}]},{\"op\":\"date\",\"args\":[{\"lit\":\"1970-01-01\"}]}]}]}]}]}",
+      "hash": "sha256:e40c002642a2bb3c0f6b6b0b270c80ac667309a6cc1ee32af242b73a8a5d0eae",
+      "why": "voice.find-times-args' from-day-is-the-date"
+    },
+    {
+      "text": "(year(date(in.d)) >= 2000) && (month(timestamp(in.t)) == 2)",
+      "canonical": "{\"op\":\"and\",\"args\":[{\"op\":\"ge\",\"args\":[{\"op\":\"year\",\"args\":[{\"op\":\"date\",\"args\":[{\"in\":\"d\"}]}]},{\"lit\":2000}]},{\"op\":\"eq\",\"args\":[{\"op\":\"month\",\"args\":[{\"op\":\"timestamp\",\"args\":[{\"in\":\"t\"}]}]},{\"lit\":2}]}]}",
+      "hash": "sha256:94d4db229b9b2ed85339c9f83071f2d242e097bc7a0c87e7a9b2245347e728e0",
+      "why": "calendar fields of a date and a timestamp"
+    },
+    {
+      "text": "-(duration(\"PT1H\")) < duration(\"PT0S\")",
+      "canonical": "{\"op\":\"lt\",\"args\":[{\"op\":\"neg\",\"args\":[{\"op\":\"duration\",\"args\":[{\"lit\":\"PT1H\"}]}]},{\"op\":\"duration\",\"args\":[{\"lit\":\"PT0S\"}]}]}",
+      "hash": "sha256:62b31f9652e7c787d4c971e48ed8c74d1e7d75d4bb87616d3c75d28b4aa427e7",
+      "why": "a negative duration"
+    },
+    {
+      "text": "max(timestamp(in.a), timestamp(in.b)) == (timestamp(in.a) + seconds(in.n))",
+      "canonical": "{\"op\":\"eq\",\"args\":[{\"op\":\"max\",\"args\":[{\"op\":\"timestamp\",\"args\":[{\"in\":\"a\"}]},{\"op\":\"timestamp\",\"args\":[{\"in\":\"b\"}]}]},{\"op\":\"add\",\"args\":[{\"op\":\"timestamp\",\"args\":[{\"in\":\"a\"}]},{\"op\":\"seconds\",\"args\":[{\"in\":\"n\"}]}]}]}",
+      "hash": "sha256:838425d72cd690f8cb58d2460f5f2fcc0ee4e0d1c8a84c8e1a9c6338877b08d1",
+      "why": "max over timestamps, a timestamp plus seconds"
+    }
+  ]
+}

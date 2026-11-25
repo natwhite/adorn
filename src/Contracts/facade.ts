@@ -19,6 +19,7 @@ import * as ArrayContracts from './array';
 import * as ObjectContracts from './object';
 import * as NullableContracts from './nullable';
 import * as RelationContracts from './relation';
+import * as TimeContracts from './time';
 
 /**
  * One fluent entry point onto the descriptor factories — the same descriptors the `*Contracts` namespaces
@@ -100,5 +101,20 @@ export const Contracts = {
         arg: RelationContracts.Arg,
         old: RelationContracts.Old,
         value: RelationContracts.Value,
+    },
+    /**
+     * Dates, timestamps and durations read as exact instants and lengths — {@link TimeContracts} (DEC-103/104):
+     * `Contracts.time.timestamp({min: '2026-01-01T00:00:00Z'})`, `Contracts.time.lessThan('timestamp', a, b)`.
+     */
+    time: {
+        date: TimeContracts.Date,
+        timestamp: TimeContracts.Timestamp,
+        duration: TimeContracts.Duration,
+        equal: TimeContracts.Equal,
+        notEqual: TimeContracts.NotEqual,
+        lessThan: TimeContracts.LessThan,
+        lessThanEqual: TimeContracts.LessThanEqual,
+        greaterThan: TimeContracts.GreaterThan,
+        greaterThanEqual: TimeContracts.GreaterThanEqual,
     },
 };
