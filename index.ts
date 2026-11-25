@@ -173,6 +173,8 @@ import * as NullableContracts from './src/Contracts/nullable';
 // Relational clauses (DEC-098) — descriptors over a call's bindings (`{args}` before it, `{result, args, old?}`
 // after), accepted by `@Requires`/`@Ensures` and `contract({requires, ensures})` in place of a closure.
 import * as RelationContracts from './src/Contracts/relation';
+// Dates, timestamps and durations (DEC-103/104) — read as exact instants and lengths, never compared as strings.
+import * as TimeContracts from './src/Contracts/time';
 
 // `Contracts` (DEC-094) — the fluent facade: the SAME descriptor factories as the `*Contracts` namespaces,
 // re-grouped under one entry object with lowercase, type-grouped names (`Contracts.number.between(1, 10)`,
@@ -330,6 +332,8 @@ export {
     NumberContracts, StringContracts, BooleanContracts, EnumContracts, ArrayContracts, ObjectContracts, NullableContracts,
     // Relational clauses over a call's bindings (DEC-098) — the pre/postcondition vocabulary as data.
     RelationContracts,
+    // Dates, timestamps and durations as exact instants/lengths (DEC-103), and clauses comparing them (DEC-104).
+    TimeContracts,
 
     // The fluent facade over all of the above (DEC-094) — one entry object, lowercase/type-grouped, no stutter.
     Contracts,

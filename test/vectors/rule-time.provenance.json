@@ -1,0 +1,9 @@
+{
+  "file": "rule-time.json",
+  "copiedFrom": "Axiform test/vectors/rule-time.json",
+  "axiformCommit": "1ca82d2a947c8552625e27d3864c449573e2e723",
+  "axiformHeadWhenCopied": "497c26f1b21a45773760b59699487bdf380e23c8",
+  "copied": "2026-11-24",
+  "sha256": "73409572a1c26c66b1e3b36441bb4cb1d8dc953dfe6c3977221dd7f651c86aff",
+  "note": "A byte-for-byte copy; never edit it here. To update, copy the file again and change this record. test/time.test.ts checks the hash and says which groups adorn takes (DEC-103)."
+}

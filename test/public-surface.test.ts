@@ -232,7 +232,11 @@ describe('Q-6: the whole value-export surface is pinned', () => {
     // `RelationContracts` namespace. `@Requires`/`@Ensures`/`contract()` accept its descriptors without a new
     // export; the `Contracts.relation` facade group rides the existing `Contracts` object; `RequiresBindings`
     // / `EnsuresBindings` / `EnsuresRelationOptions` are type-only.
-    const PINNED_VALUE_EXPORT_COUNT = 70;
+    //
+    // 70 → 71: time-valued contracts (DEC-103/104) add ONE value export — the `TimeContracts` namespace (dates,
+    // timestamps, durations, and the time comparison clauses). The `Contracts.time` facade group rides the
+    // existing `Contracts` object; `TimeType`/`TimeRead`/`TimeBounds` are type-only.
+    const PINNED_VALUE_EXPORT_COUNT = 71;
 
     it('the root index exposes exactly the frozen number of value exports', () => {
         expect(Object.keys(adorn)).toHaveLength(PINNED_VALUE_EXPORT_COUNT);
