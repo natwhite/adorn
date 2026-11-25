@@ -36,6 +36,10 @@ All notable changes to this project are documented here. The format is based on
   replaces "something, an `@`, something with a dot", so `a@b.c`, `..@..x` and non-ASCII addresses are now
   refused. Its schema fragment is now `{type: 'string', format: 'email'}` instead of the old `pattern`.
 - `Ipv4` refuses an octet with a leading zero (`010.0.0.1`), as the JSON Schema `ipv4` format does.
+- `DateTime` (and so `Format('date-time')` and `Format('iso-datetime')`) accepts a leap second only when the
+  time, converted to UTC by applying its offset, is 23:59:60, as the JSON Schema `date-time` format does. Any
+  date qualifies. `2016-12-31T18:59:60-05:00` and `2016-12-31T23:59:60.5Z` pass. `2020-06-15T12:30:60Z` and
+  `2016-12-31T23:59:60+01:00` are now refused. Axiform's `iso-datetime` changes the same way.
 
 ## [0.1.1] — 2026-10-22
 
