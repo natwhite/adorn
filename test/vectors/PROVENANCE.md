@@ -3,18 +3,22 @@
 Files here are copied byte for byte from another project and must not be edited in place. To update one, copy
 it again and update its row.
 
-| File                | Source                                                                       | Copied     | Source commit                              | SHA-256 of the copy                                                |
-| ------------------- | ---------------------------------------------------------------------------- | ---------- | ------------------------------------------ | ------------------------------------------------------------------ |
-| `rule-strings.json` | Axiform `test/vectors/rule-strings.json` (`C:\Users\Aeon\WebstormProjects\Axiform`, branch `main`, clean) | 2026-11-24 | `d2f1a086dc5ff63bdbea329fac5e0081acb2b323` | `75e299777887fdece5fb2199204896ac69c6267a803f70c99c33f093dfec29e6` |
+| File                | Source                                                                                                     | Copied     | Source commit                              | SHA-256 of the copy                                                |
+| ------------------- | ---------------------------------------------------------------------------------------------------------- | ---------- | ------------------------------------------ | ------------------------------------------------------------------ |
+| `rule-strings.json` | Axiform `test/vectors/rule-strings.json` (`C:\Users\Aeon\WebstormProjects\Axiform`, read with `git show`) | 2026-11-25 | `cd71801` (git blob `fe141f1055ca5c8704d892501cb67195fdae88ae`) | `746e7b578028753db8f69aca3e6a50a908bcd94e706666ccaa43f70a12ba221d` |
 
-`test/string-vectors.test.ts` reads `rule-strings.json` against adorn's string descriptors (DEC-101, DEC-102).
-Its `expressions` array is Axiform rule-language text (canonical JSON and hashes) and has no adorn
-counterpart, so that test skips it and says so.
+`test/string-vectors.test.ts` reads `rule-strings.json` against adorn's string descriptors (DEC-101, DEC-102)
+and checks the copy's SHA-256 against this row. Its `expressions` array is Axiform rule-language text
+(canonical JSON and hashes) and has no adorn counterpart, so that test skips it and says so.
 
-## Written here, for Axiform
+## Merged upstream: the leap-second cases
 
-`rule-strings-leap.json` is not a copy. It originates in adorn (lane LEAP, 2026-11-24, DEC-102) for Axiform
-to adopt: 38 `iso-datetime` cases in the shape of `rule-strings.json`'s `isFormat` array, pinning the leap-second
-rule both projects agreed (second 60 only at 23:59:60 UTC after applying the offset, any date, no table).
-Edit it here; once Axiform has merged the cases into its `rule-strings.json` and that file is copied again,
-this file can be retired.
+`rule-strings-leap.json` (retired) originated in adorn (lane LEAP, 2026-11-24, DEC-102) for Axiform to adopt: 38
+`iso-datetime` cases pinning the leap-second rule both projects agreed (second 60 only at 23:59:60 UTC after
+applying the offset, any date, no table). Axiform merged them unchanged into its `rule-strings.json` at `cd71801`
+(its `isFormat` array grew from 131 to 169 cases; they are the 38 after the first 16 `iso-datetime` cases), so the
+separate file was removed when that commit was copied. The retired file's SHA-256 was
+`8b4ddc195d81ce0dad505ca2e2ea98443ff4741e5ec08b91eeac0f2ddb2c725e`; the test pins the merged slice by the SHA-256
+of `JSON.stringify` of its `isFormat` array (`12e1beb54f6e49b48ce4f6bad03d03f098d1f53df4be74242434c423c1166d31`).
+Axiform's older case `2016-12-31T23:59:60Z` ("a leap second") remains beside adorn's, so that string appears twice
+with different `why`; the test allows the repeat only because both entries expect `isFormat` true.

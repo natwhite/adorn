@@ -11,14 +11,16 @@
  * The `expressions` array is Axiform rule-language text (canonical JSON and content hashes); adorn has no
  * rule language, so it is skipped here, explicitly.
  *
- * `test/vectors/rule-strings-leap.json` goes the other way: it is written here, in the same `isFormat`
- * shape, for Axiform to adopt (where a leap second may fall in `iso-datetime`, DEC-102).
+ * The 38 leap-second `iso-datetime` cases (DEC-102) went the other way: adorn wrote them as
+ * `test/vectors/rule-strings-leap.json` for Axiform to adopt, Axiform merged them unchanged into its
+ * `rule-strings.json` at cd71801, and the separate file was retired. They are read from the copy below.
  *
  * Beyond the verdicts, the same vectors check the DEC-029 rule on every emitted fragment: a `pattern` or
  * `minLength`/`maxLength` must accept every value the predicate accepts (never over-claim), and where the
  * fragment is documented as exact it must agree on rejection too.
  */
 
+import {createHash} from 'crypto';
 import {readFileSync} from 'fs';
 import {join} from 'path';
 import * as StringContracts from '../src/Contracts/string';
@@ -37,7 +39,11 @@ interface Vectors {
     expressions: unknown[];
 }
 
-const vectors: Vectors = JSON.parse(readFileSync(join(__dirname, 'vectors', 'rule-strings.json'), 'utf8'));
+const vectorBytes = readFileSync(join(__dirname, 'vectors', 'rule-strings.json'));
+const vectors: Vectors = JSON.parse(vectorBytes.toString('utf8'));
+
+/** SHA-256 of Axiform's `test/vectors/rule-strings.json` at cd71801, as recorded in PROVENANCE.md. */
+const RULE_STRINGS_SHA256 = '746e7b578028753db8f69aca3e6a50a908bcd94e706666ccaa43f70a12ba221d';
 
 /** Axiform's format list (its `FORMAT_NAMES`, DEC-1337). */
 const AXIFORM_FORMATS = [
@@ -65,6 +71,10 @@ function patternAccepts(descriptor: ConstraintDescriptor, s: string, flags: '' |
 const label = (s: string) => JSON.stringify(s);
 
 describe('the copied fixture', () => {
+    it('is byte for byte the copy PROVENANCE.md records', () => {
+        expect(createHash('sha256').update(vectorBytes).digest('hex')).toBe(RULE_STRINGS_SHA256);
+    });
+
     it('is the rule-strings vector file, with every array adorn reads', () => {
         expect(vectors.schema).toBe('axiform.test-vectors/0');
         expect(vectors.subject).toBe('rule-strings');
@@ -371,43 +381,47 @@ describe('the existing string constraints, stated', () => {
 });
 
 // ---------------------------------------------------------------------------
-// Where a leap second may fall (DEC-102): rule-strings-leap.json, written here for Axiform to adopt
+// Where a leap second may fall (DEC-102): adorn's 38 cases, merged into Axiform's rule-strings.json
 // ---------------------------------------------------------------------------
 
-interface LeapVectors {
-    schema: string;
-    subject: string;
-    description: string;
-    isFormat: Array<{s: string; format: string; isFormat: boolean; why: string}>;
-}
+/**
+ * Axiform's file describes them as "the 38 isFormat cases after the first 16 iso-datetime ones". Before the
+ * separate `rule-strings-leap.json` was retired, the SHA-256 of `JSON.stringify` of its `isFormat` array was
+ * taken: the slice below must reproduce it, so the cases are adorn's, in order, unchanged.
+ */
+const LEAP_FIRST = 16;
+const LEAP_COUNT = 38;
+const LEAP_CASES_SHA256 = '12e1beb54f6e49b48ce4f6bad03d03f098d1f53df4be74242434c423c1166d31';
+const leapCases = vectors.isFormat
+    .filter(v => v.format === 'iso-datetime')
+    .slice(LEAP_FIRST, LEAP_FIRST + LEAP_COUNT);
 
-const leapVectors: LeapVectors = JSON.parse(
-    readFileSync(join(__dirname, 'vectors', 'rule-strings-leap.json'), 'utf8'),
-);
+describe("leap-second vectors (adorn's 38 cases in rule-strings.json) through DateTime and Format(name)", () => {
+    it('are the 38 cases adorn wrote, unchanged and in order', () => {
+        expect(leapCases).toHaveLength(LEAP_COUNT);
+        expect(createHash('sha256').update(JSON.stringify(leapCases)).digest('hex')).toBe(LEAP_CASES_SHA256);
+        expect(leapCases.some(v => v.isFormat)).toBe(true);
+        expect(leapCases.some(v => !v.isFormat)).toBe(true);
+    });
 
-describe('leap-second vectors (rule-strings-leap.json) through DateTime and Format(name)', () => {
-    it("is in Axiform's vector shape: an isFormat array of {s, format, isFormat, why}, iso-datetime only", () => {
-        expect(leapVectors.schema).toBe(vectors.schema);
-        expect(leapVectors.subject).toBe('rule-strings-leap');
-        expect(typeof leapVectors.description).toBe('string');
-        expect(leapVectors.isFormat.length).toBeGreaterThan(0);
-        for (const v of leapVectors.isFormat) {
-            expect(Object.keys(v)).toEqual(Object.keys(vectors.isFormat[0]!));
-            expect(v.format).toBe('iso-datetime');
+    it('repeat a string only where both entries agree on the verdict: 2016-12-31T23:59:60Z, once each side', () => {
+        const byKey = new Map<string, Array<(typeof vectors.isFormat)[number]>>();
+        for (const v of vectors.isFormat) {
+            const key = `${v.format} ${v.s}`;
+            byKey.set(key, [...(byKey.get(key) ?? []), v]);
         }
-        expect(leapVectors.isFormat.some(v => v.isFormat)).toBe(true);
-        expect(leapVectors.isFormat.some(v => !v.isFormat)).toBe(true);
-        // No vector repeats one already in rule-strings.json with a different verdict.
-        for (const v of leapVectors.isFormat) {
-            const same = vectors.isFormat.find(x => x.format === v.format && x.s === v.s);
-            if (same) expect(same.isFormat).toBe(v.isFormat);
+        const repeated = [...byKey].filter(([, cases]) => cases.length > 1);
+        expect(repeated.map(([key]) => key)).toEqual(['iso-datetime 2016-12-31T23:59:60Z']);
+        for (const [, cases] of repeated) {
+            expect(new Set(cases.map(v => v.isFormat)).size).toBe(1);
+            expect(new Set(cases.map(v => v.why)).size).toBe(cases.length);
         }
     });
 
-    it.each(leapVectors.isFormat.map((v, i) => [i, label(v.s), v.isFormat, v.why] as const))(
+    it.each(leapCases.map((v, i) => [i, label(v.s), v.isFormat, v.why] as const))(
         '#%i DateTime / Format(iso-datetime / date-time) on %s is %s: %s',
         i => {
-            const v = leapVectors.isFormat[i]!;
+            const v = leapCases[i]!;
             expect(StringContracts.DateTime().predicate(v.s)).toBe(v.isFormat);
             expect(StringContracts.Format('iso-datetime').predicate(v.s)).toBe(v.isFormat);
             expect(StringContracts.Format('date-time').predicate(v.s)).toBe(v.isFormat);
