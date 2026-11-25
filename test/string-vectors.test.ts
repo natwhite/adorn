@@ -11,6 +11,9 @@
  * The `expressions` array is Axiform rule-language text (canonical JSON and content hashes); adorn has no
  * rule language, so it is skipped here, explicitly.
  *
+ * `test/vectors/rule-strings-leap.json` goes the other way: it is written here, in the same `isFormat`
+ * shape, for Axiform to adopt (where a leap second may fall in `iso-datetime`, DEC-102).
+ *
  * Beyond the verdicts, the same vectors check the DEC-029 rule on every emitted fragment: a `pattern` or
  * `minLength`/`maxLength` must accept every value the predicate accepts (never over-claim), and where the
  * fragment is documented as exact it must agree on rejection too.
@@ -358,9 +361,119 @@ describe('the existing string constraints, stated', () => {
         }
     });
 
-    it('DateTime does not check where a leap second falls (as Axiform states); pinned so a change is deliberate', () => {
-        // The JSON Schema test suite refuses a leap second outside 23:59:60 UTC, so format: 'date-time'
-        // over-claims for this value. Recorded in DEC-102 as an open question for the owner.
-        expect(StringContracts.DateTime().predicate('2020-06-15T12:30:60Z')).toBe(true);
+    it('DateTime accepts a leap second only at 23:59:60 UTC, so format: date-time no longer over-claims', () => {
+        // Updated (DEC-102, decided with Axiform). This test used to pin the opposite: DateTime did not
+        // check where a leap second fell, so it accepted '2020-06-15T12:30:60Z', which the JSON Schema
+        // test suite's date-time refuses. Both projects now accept :60 only at 23:59:60 UTC.
+        expect(StringContracts.DateTime().predicate('2020-06-15T12:30:60Z')).toBe(false);
+        expect(StringContracts.DateTime().predicate('2016-12-31T23:59:60Z')).toBe(true);
+    });
+});
+
+// ---------------------------------------------------------------------------
+// Where a leap second may fall (DEC-102): rule-strings-leap.json, written here for Axiform to adopt
+// ---------------------------------------------------------------------------
+
+interface LeapVectors {
+    schema: string;
+    subject: string;
+    description: string;
+    isFormat: Array<{s: string; format: string; isFormat: boolean; why: string}>;
+}
+
+const leapVectors: LeapVectors = JSON.parse(
+    readFileSync(join(__dirname, 'vectors', 'rule-strings-leap.json'), 'utf8'),
+);
+
+describe('leap-second vectors (rule-strings-leap.json) through DateTime and Format(name)', () => {
+    it("is in Axiform's vector shape: an isFormat array of {s, format, isFormat, why}, iso-datetime only", () => {
+        expect(leapVectors.schema).toBe(vectors.schema);
+        expect(leapVectors.subject).toBe('rule-strings-leap');
+        expect(typeof leapVectors.description).toBe('string');
+        expect(leapVectors.isFormat.length).toBeGreaterThan(0);
+        for (const v of leapVectors.isFormat) {
+            expect(Object.keys(v)).toEqual(Object.keys(vectors.isFormat[0]!));
+            expect(v.format).toBe('iso-datetime');
+        }
+        expect(leapVectors.isFormat.some(v => v.isFormat)).toBe(true);
+        expect(leapVectors.isFormat.some(v => !v.isFormat)).toBe(true);
+        // No vector repeats one already in rule-strings.json with a different verdict.
+        for (const v of leapVectors.isFormat) {
+            const same = vectors.isFormat.find(x => x.format === v.format && x.s === v.s);
+            if (same) expect(same.isFormat).toBe(v.isFormat);
+        }
+    });
+
+    it.each(leapVectors.isFormat.map((v, i) => [i, label(v.s), v.isFormat, v.why] as const))(
+        '#%i DateTime / Format(iso-datetime / date-time) on %s is %s: %s',
+        i => {
+            const v = leapVectors.isFormat[i]!;
+            expect(StringContracts.DateTime().predicate(v.s)).toBe(v.isFormat);
+            expect(StringContracts.Format('iso-datetime').predicate(v.s)).toBe(v.isFormat);
+            expect(StringContracts.Format('date-time').predicate(v.s)).toBe(v.isFormat);
+            const revived = constraintFromJSON(JSON.parse(JSON.stringify(StringContracts.DateTime())));
+            expect(revived.predicate(v.s)).toBe(v.isFormat);
+        },
+    );
+});
+
+describe('DateTime leap seconds at the edges (DEC-102)', () => {
+    const dateTime = StringContracts.DateTime();
+
+    it('accepts 23:59:60Z and refuses 12:30:60Z', () => {
+        expect(dateTime.predicate('2016-12-31T23:59:60Z')).toBe(true);
+        expect(dateTime.predicate('2016-12-31T12:30:60Z')).toBe(false);
+    });
+
+    it('applies the offset first: subtracting it, never adding it', () => {
+        expect(dateTime.predicate('2016-12-31T18:59:60-05:00')).toBe(true); // 23:59:60 UTC
+        expect(dateTime.predicate('2016-12-31T18:59:60+05:00')).toBe(false); // 13:59:60 UTC
+        expect(dateTime.predicate('2016-12-31T23:59:60+01:00')).toBe(false); // 22:59:60 UTC
+        expect(dateTime.predicate('2016-12-31T23:59:60-00:00')).toBe(true); // unknown offset is UTC
+    });
+
+    it('lets the UTC day differ from the written day, at +14:00 and -12:00 too', () => {
+        expect(dateTime.predicate('2017-01-01T00:59:60+01:00')).toBe(true); // the day before
+        expect(dateTime.predicate('2017-01-01T13:59:60+14:00')).toBe(true); // the day before
+        expect(dateTime.predicate('2016-12-31T11:59:60-12:00')).toBe(true);
+        expect(dateTime.predicate('2016-12-31T23:59:60+14:00')).toBe(false); // 09:59:60 UTC
+        expect(dateTime.predicate('2016-12-31T23:59:60-12:00')).toBe(false); // 11:59:60 UTC the day after
+        expect(dateTime.predicate('2016-12-31T23:59:60-01:00')).toBe(false); // 00:59:60 UTC the day after
+    });
+
+    it('counts offset minutes', () => {
+        expect(dateTime.predicate('2017-01-01T05:29:60+05:30')).toBe(true);
+        expect(dateTime.predicate('2017-01-01T00:59:60+01:30')).toBe(false); // 23:29:60 UTC
+        expect(dateTime.predicate('2017-01-01T13:59:60+13:59')).toBe(false); // 00:00:60 UTC
+    });
+
+    it('treats a fraction as part of its second: 23:59:60.5Z is accepted, 23:59:60.5+01:00 is not', () => {
+        expect(dateTime.predicate('2016-12-31T23:59:60.5Z')).toBe(true);
+        expect(dateTime.predicate('2016-12-31T23:59:60.5+01:00')).toBe(false);
+        expect(dateTime.predicate('2016-12-31T12:30:60.5Z')).toBe(false);
+    });
+
+    it('leaves 23:59 with any other second, and second 59 anywhere, unaffected', () => {
+        for (const s of [
+            '2016-12-31T23:59:59Z',
+            '2016-12-31T23:59:00Z',
+            '2016-12-31T23:59:59+01:00',
+            '2016-12-31T23:59:00-05:00',
+            '2020-06-15T12:30:59Z',
+        ]) {
+            expect(dateTime.predicate(s)).toBe(true);
+        }
+        expect(dateTime.predicate('2016-12-31T23:59:61Z')).toBe(false);
+    });
+
+    it('needs no leap-second table: any date qualifies', () => {
+        expect(dateTime.predicate('2020-06-30T23:59:60Z')).toBe(true); // no leap second was inserted here
+        expect(dateTime.predicate('0000-01-01T00:59:60+01:00')).toBe(true); // UTC falls in the year before
+    });
+
+    it('stays one descriptor with an unchanged fragment', () => {
+        expect(dateTime.constraint).toBe('dateTime');
+        expect(dateTime.schema!()).toEqual({type: 'string', format: 'date-time'});
+        expect(StringContracts.Format('date-time').constraint).toBe('dateTime');
     });
 });

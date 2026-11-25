@@ -296,7 +296,8 @@ const DEFAULT_URL_PROTOCOLS = ['http:', 'https:'];
  *
  *  - `date-time` uses a strict **RFC 3339** parse — NOT `Date.parse`, which accepts a superset
  *    (`'2020'`, `'Wed Jul 29 2026'`) and would reopen the over-claim; the components are range- and
- *    calendar-checked (real month/day, leap years).
+ *    calendar-checked (real month/day, leap years), and second `60` (a leap second) only at 23:59:60 UTC
+ *    once the offset is applied, as the `date-time` format requires (DEC-102).
  *  - `uuid` is the canonical 8-4-4-4-12 hex form.
  *  - `ipv4` is a dotted quad with every octet in `0..255`.
  *
@@ -358,9 +359,19 @@ const isRfc3339DateTime: Predicate = (value: unknown) => {
     if (!isRealDate(Number(m[1]), Number(m[2]), Number(m[3]))) return false;
     if (hour > 23) return false;
     if (minute > 59) return false;
-    if (second > 60) return false; // 60 permits a leap second (RFC 3339 §5.6)
+    if (second > 60) return false;
     // A numeric offset (not `Z`) present — validate its own hour/minute ranges too.
     if (m[7] !== undefined && (Number(m[8]) > 23 || Number(m[9]) > 59)) return false;
+    const offsetMinutes =
+        m[7] === undefined ? 0 : (m[7] === '-' ? -1 : 1) * (Number(m[8]) * 60 + Number(m[9]));
+    // Second 60 is a leap second (RFC 3339 §5.6), which only ever falls at 23:59:60 UTC. Accept it only
+    // when the time, moved to UTC by its offset, is 23:59 — on any date (no leap-second table), so
+    // `2017-01-01T00:59:60+01:00` qualifies. A fraction (`23:59:60.5Z`) is within that second, so it
+    // follows the whole second, as fractions do elsewhere. The JSON Schema `date-time` format refuses
+    // a leap second at any other time, so without this check the fragment over-claimed (DEC-029, DEC-102).
+    if (second === 60 && (((hour * 60 + minute - offsetMinutes) % 1440) + 1440) % 1440 !== 23 * 60 + 59) {
+        return false;
+    }
     return true;
 };
 
@@ -812,7 +823,8 @@ export function Uuid() {
 }
 
 /**
- * Rejects any string that is not a strict RFC 3339 `date-time` (e.g. `2020-01-02T03:04:05Z`). Bare
+ * Rejects any string that is not a strict RFC 3339 `date-time` (e.g. `2020-01-02T03:04:05Z`). A leap
+ * second (`:60`) is accepted only at 23:59:60 UTC after applying the offset, on any date (DEC-102). Bare
  * `@Date` is avoided deliberately — it shadows the global `Date`; a date-only variant is deferred.
  */
 export function DateTime() {
