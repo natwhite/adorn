@@ -168,6 +168,7 @@ it uses and a bundler can tree-shake the rest. Each subpath also exports the Typ
 | `adorn/privacy` | The telemetry / privacy-review projection — `telemetryForClass`, `generateTelemetryReport`. |
 | `adorn/otel` | An OpenTelemetry `ObservationSink` (optional peer `@opentelemetry/api`). |
 | `adorn/test` | Property-based testing from descriptors (optional peer `fast-check`). |
+| `adorn/package.json` | The package manifest, so a consumer can record the installed version (`require('adorn/package.json').version`). |
 
 ## Documentation
 

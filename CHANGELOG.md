@@ -4,6 +4,14 @@ All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and adorn follows
 [Semantic Versioning](https://semver.org/). Pre-1.0, minor releases may include breaking changes.
 
+## [Unreleased]
+
+### Added
+
+- `adorn/package.json` is now in the exports map, so a consumer can read the installed version
+  (`require('adorn/package.json').version`) to record which adorn it ran, without asking git. The
+  executable-docs check reads it from the packed artifact under both `require` and `import`.
+
 ## [0.1.1] — 2026-10-22
 
 A documentation release. No runtime or API changes — this patches the docs the npm page serves and the

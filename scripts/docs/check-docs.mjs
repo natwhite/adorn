@@ -17,6 +17,7 @@ import {join, resolve, dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
+const {version} = JSON.parse(readFileSync(join(repo, 'package.json'), 'utf8'));
 const run = (cmd, args, opts = {}) => execFileSync(cmd, args, {encoding: 'utf8', ...opts});
 const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm';
 // npm ships as a .cmd shim on Windows, and Node 22 refuses to spawnSync a .cmd without a shell.
@@ -120,6 +121,29 @@ for (const fx of fixtures) {
         console.log(
             `PASS  ${fx.name.padEnd(12)} — ${imports.length} imports resolve (${fx.moduleResolution})`,
         );
+        // The version is readable through the exports map, so a consumer can record which adorn it ran
+        // without git. Checked at runtime under both the require and the import condition.
+        const cjs = run(
+            process.execPath,
+            ['-e', "process.stdout.write(require('adorn/package.json').version)"],
+            {cwd: dir},
+        );
+        const esm = run(
+            process.execPath,
+            [
+                '--no-warnings',
+                '--input-type=module',
+                '-e',
+                "const {default: p} = await import('adorn/package.json', {with: {type: 'json'}}); process.stdout.write(p.version)",
+            ],
+            {cwd: dir},
+        );
+        if (cjs !== version || esm !== version) {
+            throw Object.assign(new Error('version mismatch'), {
+                stdout: `adorn/package.json read ${cjs} / ${esm}, expected ${version}\n`,
+            });
+        }
+        console.log(`PASS  ${fx.name.padEnd(12)} — adorn/package.json reads ${version} (require + import)`);
     } catch (e) {
         failed = true;
         console.log(`FAIL  ${fx.name} (${fx.moduleResolution})`);

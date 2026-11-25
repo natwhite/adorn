@@ -68,7 +68,8 @@
       "import": "./dist/esm/test/index.mjs",
       "require": "./dist/addons/test/index.js",
       "default": "./dist/addons/test/index.js"
-    }
+    },
+    "./package.json": "./package.json"
   },
   "bin": {
     "adorn": "dist/src/cli/main.js"
