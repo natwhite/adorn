@@ -135,6 +135,33 @@ describe('the vocabulary', () => {
         expect(holds(R.Equal(R.Arg(0), R.Arg(1)), {args: [hidden, {a: 1}]})).toBe(true);
     });
 
+    it('compares array holes, so Equal is symmetric on sparse arrays (RELEASE-REVIEW finding 6)', () => {
+        // eslint-disable-next-line no-sparse-arrays
+        const sparse = [, 1];
+        const dense = [2, 1];
+        const eq = (a: unknown, b: unknown) => holds(R.Equal(R.Arg(0), R.Arg(1)), {args: [a, b]});
+        expect(eq(sparse, dense)).toBe(false);
+        expect(eq(dense, sparse)).toBe(false);
+        expect(holds(R.NotEqual(R.Arg(0), R.Arg(1)), {args: [sparse, dense]})).toBe(true);
+        // A hole reads undefined, as a reference to it does.
+        expect(eq(sparse, [undefined, 1])).toBe(true);
+        expect(eq([undefined, 1], sparse)).toBe(true);
+    });
+
+    it('refuses an unknown or inherited compare operator at rehydration (RELEASE-REVIEW finding 4)', () => {
+        const raw = (op: unknown) => ({
+            kind: 'generic',
+            constraint: 'relation.compare',
+            params: {op, left: {ref: ['args', 0]}, right: {value: 1}},
+        });
+        for (const op of ['constructor', 'toString', 'hasOwnProperty', '__proto__', 'bogus', 3]) {
+            expect(() => constraintFromJSON(raw(op) as never)).toThrow(/relation\.compare: unknown operator/);
+        }
+        // The real operators still rehydrate and hold as built.
+        expect(constraintFromJSON(raw('lt') as never).predicate({args: [0]})).toBe(true);
+        expect(constraintFromJSON(raw('lt') as never).predicate({args: [999]})).toBe(false);
+    });
+
     it('compares cyclic values without overflowing (REVIEW-098 finding 5)', () => {
         const cyclic = (n: number) => {
             const node: {n: number; self?: unknown; list?: unknown[]} = {n};
@@ -352,6 +379,29 @@ describe('contract() and contract.checked', () => {
         ).not.toThrow();
     });
 
+    it('refuses a number or string descriptor passed as {relation} at declaration (RELEASE-REVIEW finding 5)', () => {
+        // It would be checked against the bindings record, which is never a number or a string, so it could
+        // never hold (`{relation: Between(0, 10)}` refused a valid 5) and its facts read like a parameter's.
+        const between = NumberContracts.Between(0, 10);
+        expect(() => contract({requires: [{relation: between}]}, (n: number) => n)).toThrow(
+            /"between" checks a single number.*Satisfies\(RelationContracts\.Arg\(i\), descriptor\)/,
+        );
+        expect(() => contract.checked({ensures: [{relation: between}]}, () => 5)).toThrow(
+            /"between" checks a single number.*Satisfies\(RelationContracts\.Result\(\), descriptor\)/,
+        );
+        expect(() => contract({requires: [{relation: StringContracts.Uuid()}]}, (s: string) => s)).toThrow(
+            /"uuid" checks a single string/,
+        );
+        expect(() => Ensures({relation: between})).toThrow(/@Ensures: "between" checks a single number/);
+        expect(() => Requires({relation: between})).toThrow(/@Requires: "between" checks a single number/);
+        // The recipe holds where the refused form never did.
+        const f = contract.checked({requires: [R.Satisfies(R.Arg(0), between)]}, (n: number) => n);
+        expect(sync(f(5)).ok).toBe(true);
+        expect(sync(f(50)).ok).toBe(false);
+        // A generic descriptor (how a consumer's relation is defined) is still accepted.
+        expect(() => contract({requires: [{relation: Contracts.bool()}]}, () => 1)).not.toThrow();
+    });
+
     it('keeps closures exactly as before: no relation, _OTHER facts', () => {
         const v = sync(contract.checked({requires: [{predicate: () => false, id: 'c'}]}, () => 1)());
         if (!v.ok && v.band !== 'body') expect(v.facts.constraint).toBe('_OTHER');
@@ -406,10 +456,12 @@ describe('@Requires and @Ensures', () => {
         expect(new Signed().value(5)).toBe(5);
         expect(() => new Signed().value(-5)).toThrow(/did not satisfy its postcondition/);
 
-        // @Requires: still refused (it is not a function), now pointing at the {relation} form.
+        // @Requires: still refused (it is not a function). A single-value descriptor is pointed at Satisfies (the
+        // {relation} form would never hold for it); a generic one at the {relation} form.
         expect(() => Requires(NumberContracts.GreaterThan(0))).toThrow(
-            /@Requires\(\{relation: descriptor\}\)/,
+            /Satisfies\(RelationContracts\.Arg\(i\), descriptor\)/,
         );
+        expect(() => Requires(Contracts.bool())).toThrow(/@Requires\(\{relation: descriptor\}\)/);
 
         const before = defineConstraint<{gap: number}>({
             kind: 'generic',

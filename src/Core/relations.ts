@@ -111,6 +111,30 @@ function checkRoots(
     }
 }
 
+/**
+ * Refuse a single-value descriptor of kind `number` or `string` passed as a relation. `kind` is the domain a
+ * descriptor applies to, and a relation is checked against the bindings record, which is always an object, so
+ * such a clause could never hold (`{relation: Between(0, 10)}` refuses every call), and its facts would read
+ * like a parameter's (RELEASE-REVIEW finding 5). A consumer's relation is defined over that record, so it is
+ * kind `generic` and never refused here. A `generic` value descriptor (`Nullable(...)`, `OneOf(...)`) cannot
+ * be told apart from one, so it is not refused.
+ */
+function refuseValueKind(
+    relation: ConstraintDescriptor<ConstraintParams, unknown>,
+    where: string,
+    pre: boolean,
+) {
+    if (relation.kind !== 'number' && relation.kind !== 'string') return;
+    const target = pre
+        ? 'an argument, use RelationContracts.Satisfies(RelationContracts.Arg(i), descriptor) or a parameter constraint'
+        : 'the result, use RelationContracts.Satisfies(RelationContracts.Result(), descriptor) or @Returns / ' +
+          'contract({returns})';
+    throw new TypeError(
+        `${where}: "${relation.constraint}" checks a single ${relation.kind}, but a relation is checked against ` +
+            `the call's bindings (${pre ? '{args}' : '{result, args}'}), so it could never hold. To check ${target}.`,
+    );
+}
+
 /** Build the precondition record for a reified clause, checked against `{args}`. */
 export function relationalPrecondition(
     relation: ConstraintDescriptor<ConstraintParams, unknown>,
@@ -118,6 +142,7 @@ export function relationalPrecondition(
     where = 'requires',
 ): Precondition {
     if (!isDescriptor(relation)) throw new TypeError(`${where}: expected a descriptor`);
+    refuseValueKind(relation, where, true);
     checkRoots(relation, ['args'], where);
     return {
         predicate: (...args: unknown[]) => relation.predicate({args} satisfies RequiresBindings),
@@ -142,6 +167,7 @@ export function relationalPostcondition(
     if (capture !== undefined && typeof capture !== 'function') {
         throw new TypeError(`${where}: \`capture\` must be a (...args) => value function when provided`);
     }
+    refuseValueKind(relation, where, false);
     checkRoots(relation, capture ? ['result', 'args', 'old'] : ['result', 'args'], where);
     const base = {
         description: options.description ?? relation.describe(),

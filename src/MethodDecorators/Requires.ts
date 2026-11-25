@@ -66,10 +66,15 @@ export function Requires(
     } else if (isBuiltInRelation(predicate)) {
         clause = relationalPrecondition(predicate, {description}, '@Requires');
     } else if (isDescriptor(predicate)) {
-        // Refused before DEC-098 too (it is not a function); a consumer's relation is passed as an option.
+        // Refused before DEC-098 too (it is not a function); a consumer's relation is passed as an option. A
+        // single-value descriptor (kind number/string) would never hold as a relation, so it is pointed at
+        // Satisfies instead (RELEASE-REVIEW finding 5).
         throw new TypeError(
             `@Requires: the descriptor "${predicate.constraint}" is not a built-in relation (RelationContracts). ` +
-                'To check it against {args}, pass it as @Requires({relation: descriptor}).',
+                (predicate.kind === 'number' || predicate.kind === 'string'
+                    ? 'It checks a single value: to check an argument, use ' +
+                      '@Requires(RelationContracts.Satisfies(RelationContracts.Arg(i), descriptor)) or a parameter constraint.'
+                    : 'To check it against {args}, pass it as @Requires({relation: descriptor}).'),
         );
     } else if (predicate && typeof predicate === 'object' && 'relation' in predicate) {
         clause = relationalPrecondition(

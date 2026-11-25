@@ -28,9 +28,14 @@
  * a `contract.checked` verdict for `params`/`requires` is pre-call, so the caller still holds the arguments,
  * and `path` says where to read it.
  *
- * One shape it cannot tell apart: a bare value bound used as a WHOLE `requires`/`ensures` clause
- * (`requires: [Between(0, 10)]`) checks the bindings record itself, which is never a number, so the clause
- * can never hold; its facts look like a parameter's. Bound a reference instead:
+ * A bare value bound in `requires`/`ensures` (`requires: [Between(0, 10)]`) is a `{predicate}` clause
+ * (DEC-098), called with the arguments or the result, so it is enforced as written; its facts are `_OTHER`,
+ * so this reads `undefined`. The same bound passed as a relation, `{relation: Between(0, 10)}`, would be
+ * checked against the bindings record, which is never a number, so it is refused at declaration (a `number`
+ * or `string` descriptor cannot be a relation). One shape it cannot tell apart: a `generic` value descriptor
+ * wrapping a bound and passed as a relation, `{relation: Nullable(Between(0, 10))}`, is not refused (adorn
+ * cannot tell it from a consumer's relation), never holds on the bindings record, and this reads its facts as
+ * a bound on an argument or the result (`['args', 0]` or `['result']`), which it is not. Bound a reference instead:
  * `R.Satisfies(R.Arg(0, 'n'), Between(0, 10))`.
  */
 
