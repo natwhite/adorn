@@ -17,7 +17,9 @@ module.exports = {
     // `test/fixtures/` holds decorated classes that must be `require`d at a
     // controlled moment (not import-hoisted); they are not test files.
     // `.claude/` holds local agent worktrees (whole checkouts of this repo); their tests are not ours to run.
-    testPathIgnorePatterns: ['/node_modules/', '/dist/', '/test/fixtures/', '/\\.claude/'],
+    // Anchored to <rootDir>: a worktree itself lives under `.claude/worktrees/`, so an unanchored pattern
+    // would ignore every test when jest runs inside one.
+    testPathIgnorePatterns: ['/node_modules/', '/dist/', '/test/fixtures/', '<rootDir>/\\.claude/'],
 
     setupFiles: ['<rootDir>/test/jest.setup.ts'],
 
