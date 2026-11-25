@@ -52,6 +52,10 @@ All notable changes to this project are documented here. The format is based on
 
 ### Changed (behaviour)
 
+- The ESM build shares one core across its entry points (`dist/esm/chunk-*.mjs`), so importing `adorn` and
+  `adorn/introspection` (or any two subpaths) loads one copy, as CommonJS always did. `adorn/introspection`
+  also loads the built-in vocabulary, so `normalise` works on serialised clauses when imported alone. Import
+  through the package's entry points as before; the chunk file names are not part of the API (DEC-100).
 - `MinLength`, `MaxLength` and `NotEmpty` count Unicode code points, not UTF-16 code units, so they agree with
   the `minLength`/`maxLength` they emit. Only strings with characters outside the Basic Multilingual Plane
   are affected. For example, `MinLength(2)` now refuses `'😀'` (one code point) and `MaxLength(1)` now
