@@ -5,7 +5,7 @@
 > documentation, tests, observability, and an LLM tool schema are all **derived from that one declaration**, so
 > those artifacts can't drift from each other by construction, not by discipline.
 
-**`0.1.0` · MIT · TypeScript.** The core has a single runtime dependency (`tslib`). Two opt-in add-ons —
+**MIT · TypeScript · pre-1.0.** The core has a single runtime dependency (`tslib`). Two opt-in add-ons —
 `adorn/otel` (OpenTelemetry) and `adorn/test` (property-based testing) — sit behind an optional peer dependency
 each, so the package root stays `tslib`-only.
 
@@ -188,8 +188,9 @@ The guides below cover the full surface; the website hosts an interactive refere
 
 ## Project status
 
-A focused, honestly-scoped `0.1.0`: a working decorator core with method and field inheritance, closure and
-reified pre-/postconditions, five projections (docs, JSON Schema, prescriptive LLM tool schema, observability,
+A focused, honestly-scoped pre-1.0 library (see [`CHANGELOG.md`](CHANGELOG.md) for the current version): a
+working decorator core with method and field inheritance, closure and reified pre-/postconditions (including
+relational clauses as data), five projections (docs, JSON Schema, prescriptive LLM tool schema, observability,
 privacy review), a safe-by-default redaction runtime, a build-time sensitive-flow detector, and a CLI. The
 public surface is pinned by a test, and the suite is green.
 

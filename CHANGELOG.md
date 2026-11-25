@@ -4,7 +4,11 @@ All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and adorn follows
 [Semantic Versioning](https://semver.org/). Pre-1.0, minor releases may include breaking changes.
 
-## [Unreleased]
+## [0.2.0] — 2026-11-25
+
+Relational contracts as data, time-valued contracts, exact string semantics, and bound refusals readable as
+data. Several validators got stricter to stop their JSON Schema output claiming more than they check; those are
+listed under "Changed (behaviour)" and are why this is a minor release (pre-1.0, a minor may break).
 
 ### Added
 
@@ -165,5 +169,6 @@ drift by construction.
   `strict: true`.
 - Published from GitHub Actions via npm Trusted Publishing, with provenance.
 
+[0.2.0]: https://github.com/natwhite/adorn/releases/tag/v0.2.0
 [0.1.1]: https://github.com/natwhite/adorn/releases/tag/v0.1.1
 [0.1.0]: https://github.com/natwhite/adorn/releases/tag/v0.1.0
