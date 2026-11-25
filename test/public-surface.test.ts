@@ -590,6 +590,7 @@ describe('DEC-097 surface curation: the subpaths carry exactly what the root she
             'settle',
             'createConsoleObservationSink',
             'violationFromCheck',
+            'numericBoundOf', // DEC-099
         ]) {
             expect(typeof (observe as Record<string, unknown>)[name]).toBe('function');
             notOnRoot(name);

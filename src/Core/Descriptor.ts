@@ -126,6 +126,34 @@ export type Arbitrary = unknown;
 export interface Localization {
     readonly path?: ReadonlyArray<string | number>;
     readonly expected?: string;
+    /**
+     * The serialised identity and params of the innermost descriptor that rejected at `path` (DEC-099) —
+     * `{constraint: 'between', params: {min: 0, max: 10}}` for a `Fields({n: Between(0, 10)})` whose `n` is
+     * out of range. `expected` is its `describe()` as prose; this is the same rule as data, so a consumer can
+     * read WHICH rule refused (and its bound) without parsing a phrase. Absent when no single descriptor
+     * rejected there (a missing required field, a localizer that does not report one).
+     */
+    readonly rejectedBy?: SerializedConstraint;
+}
+
+/**
+ * Localize a value `descriptor` rejected, trimmed to what a failure record carries (DEC-060, DEC-099): `path`
+ * only when it points below the value's own level, `expected` when the localizer gave one, and `rejectedBy`
+ * only alongside a `path` (at the value's own level the rejecting rule is `descriptor` itself). Call it only
+ * on the failure path; `{}` for a descriptor with no `locate` hook.
+ */
+export function localizeRejection(
+    descriptor: ConstraintDescriptor<ConstraintParams, unknown>,
+    value: unknown,
+): Localization {
+    const loc = descriptor.locate ? descriptor.locate(value) : undefined;
+    if (!loc) return {};
+    const located = !!loc.path && loc.path.length > 0;
+    return {
+        ...(located ? {path: loc.path} : {}),
+        ...(loc.expected ? {expected: loc.expected} : {}),
+        ...(located && loc.rejectedBy ? {rejectedBy: loc.rejectedBy} : {}),
+    };
 }
 
 /**
@@ -164,6 +192,7 @@ export interface ConstraintDescriptor<P extends ConstraintParams = ConstraintPar
      * that agrees with the path. Returns `undefined` when the failure is at this value's own level (a
      * container-type gate or a length bound, where the top-level `message` already says everything and there is
      * no key to point at). Absent for primitives, so `'locate' in descriptor` is an honest "can this be localized?".
+     * The built-in composites also report the rejecting descriptor itself as `rejectedBy` (DEC-099).
      */
     readonly locate?: (value: unknown) => Localization | undefined;
 

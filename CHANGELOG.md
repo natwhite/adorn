@@ -14,6 +14,13 @@ All notable changes to this project are documented here. The format is based on
   and the same in `contract({requires, ensures})`. It is enforced exactly as a closure is, and it also names
   itself in the violation message and facts, appears in generated docs, and round-trips through JSON. Any
   descriptor over the call's bindings works, so a consumer can bring its own rule language.
+- **A refusal by a numeric bound can be read as data.** `numericBoundOf(facts)` (from `adorn/observe`) reads a
+  `contract.checked` verdict's `facts`, or a `violation` event's, and returns where the bound is and which bound
+  refused (`{path: ['args', 0, 'inputTokens'], lower: {limit: 0, inclusive: true}, upper: {limit: 1e9, inclusive:
+  true}}`). Any other refusal returns `undefined`. To support it, a failure inside `Fields`/`ArrayOf`/`Dictionary`/`Shape` now
+  names the inner rule that refused as `rejectedBy` (on `CheckResult` and `ViolationFacts`). `Verify.check`
+  failures carry the rule's `params`, so `violationFromCheck` no longer reports `params: {}`. Decorated composite
+  parameters and `@Returns` now report `path` in their violation facts too.
 - `adorn/package.json` is now in the exports map, so a consumer can read the installed version
   (`require('adorn/package.json').version`) to record which adorn it ran, without asking git. The
   executable-docs check reads it from the packed artifact under both `require` and `import`.
