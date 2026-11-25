@@ -10,12 +10,20 @@ import {defineConfig} from 'tsup';
  * `require('adorn')` still resolves to the identical CJS. Types are shared: the `.d.ts` the CJS `tsc` already
  * emits are referenced by both `exports` conditions, so tsup emits no declarations here.
  *
+ * One core per load (DEC-100): `splitting` puts every src module the entries share into `chunk-*.mjs` files the
+ * entries import, so `adorn` + `adorn/introspection` (or any add-on) loaded together run ONE copy of each core
+ * module, exactly as the CJS mirror does. Without it each entry inlined its own core, and module-local state that
+ * is per-copy by design (the `defineConstraint` table, DEC-095) split between them: `normalise` from the subpath
+ * could not rehydrate an identity the root had registered. A chunk holds only modules shared by its importers,
+ * so the add-ons' optional peers stay in the add-on entries (DEC-096 isolation). `clean` empties `dist/esm`
+ * first, so a rebuild never leaves a stale hashed chunk to be packed.
+ *
  * A note on decorators and duplicated core: adorn authors legacy (experimental) TypeScript decorators, whose
  * SYNTAX esbuild transforms; adorn never reads its OWN decorator metadata (only a consumer's
  * `design:paramtypes`), so esbuild's lack of `emitDecoratorMetadata` is irrelevant to the shipped runtime
- * (DEC-004). The add-on bundles inline the core they import, so a consumer loading `adorn` (CJS) and
- * `adorn/otel` (ESM) has two core copies — which is SAFE precisely because of the process-global singletons
- * (DEC-095): both copies share one registry/sink/config on `globalThis`.
+ * (DEC-004). A consumer mixing conditions — `adorn` through `require` and `adorn/otel` through `import` — still
+ * has two core copies (one per build), which is SAFE because of the process-global singletons (DEC-095): both
+ * copies share one registry/sink/config on `globalThis`.
  */
 export default defineConfig({
     entry: {
@@ -35,8 +43,8 @@ export default defineConfig({
     platform: 'node',
     dts: false,
     sourcemap: false,
-    clean: false,
-    splitting: false,
+    clean: true,
+    splitting: true,
     treeshake: true,
     // Never inline a dependency (tslib) or the add-ons' optional peers — the same externalisation the CJS
     // isolation guarantee relies on.

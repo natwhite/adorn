@@ -27,4 +27,18 @@ export type {EnablednessResult} from './src/Core/Enabledness';
 
 // Relational-clause normal form (DEC-105): tooling that compares clauses as data, not authoring.
 export {normalise, sameNormalForm} from './src/Contracts/normalise';
+
+// `normalise` rehydrates the whole built-in vocabulary (a `Satisfies` over any descriptor, a time comparison),
+// and an identity is only rehydratable once its defining module has been evaluated. A tool that imports just
+// this subpath (a CI diff of two serialised clauses) has loaded nothing else, so the built-in vocabulary is
+// loaded here for its registrations (DEC-100). A consumer's own identities still need their own module imported.
+import './src/Contracts/array';
+import './src/Contracts/boolean';
+import './src/Contracts/enum';
+import './src/Contracts/nullable';
+import './src/Contracts/number';
+import './src/Contracts/object';
+import './src/Contracts/relation';
+import './src/Contracts/string';
+import './src/Contracts/time';
 export type {ClauseLike} from './src/Contracts/normalise';

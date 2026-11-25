@@ -10,11 +10,16 @@
 // It extracts only the IMPORT statements (not the illustrative bodies, which use stub placeholders), and
 // typechecks each as its own module against the installed package's types. A moved/renamed/removed export,
 // or an exports-map that forgets a subpath's types under one resolution mode, fails the build.
+//
+// Each fixture then RUNS the packed entry points together (packed-runtime.mjs, DEC-100): the root beside
+// `adorn/introspection` and beside `adorn/observe`, and `adorn/introspection` alone, under both `import` and
+// `require`. A build that gives two entry points separate copies of a shared table fails here.
 import {execFileSync} from 'node:child_process';
 import {mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join, resolve, dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {PROBES} from './packed-runtime.mjs';
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const {version} = JSON.parse(readFileSync(join(repo, 'package.json'), 'utf8'));
@@ -144,6 +149,19 @@ for (const fx of fixtures) {
             });
         }
         console.log(`PASS  ${fx.name.padEnd(12)} — adorn/package.json reads ${version} (require + import)`);
+        // The entry points work together at runtime, not only resolve (DEC-100).
+        for (const probe of PROBES) {
+            writeFileSync(join(dir, probe.file), probe.source);
+            try {
+                run(process.execPath, [probe.file], {cwd: dir});
+            } catch (e) {
+                e.stdout = `${probe.file}:\n${e.stdout || ''}`;
+                throw e;
+            }
+        }
+        console.log(
+            `PASS  ${fx.name.padEnd(12)} — ${PROBES.length} runtime probes over the packed entry points`,
+        );
     } catch (e) {
         failed = true;
         console.log(`FAIL  ${fx.name} (${fx.moduleResolution})`);
@@ -154,10 +172,10 @@ rmSync(workRoot, {recursive: true, force: true});
 
 if (failed) {
     console.error(
-        '\nDocs import check FAILED — a documented import does not resolve against the packed artifact.',
+        '\nDocs import check FAILED — a documented import does not resolve, or a runtime probe failed, against the packed artifact.',
     );
     process.exit(1);
 }
 console.log(
-    '\nDocs import check OK — every documented import resolves under ESM/NodeNext, CJS/Node16, and bundler.',
+    '\nDocs import check OK — every documented import resolves under ESM/NodeNext, CJS/Node16, and bundler, and the packed entry points run together.',
 );

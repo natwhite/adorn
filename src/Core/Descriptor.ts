@@ -283,7 +283,8 @@ export interface ConstraintFactory<P extends ConstraintParams = ConstraintParams
 // identically by every loaded copy at module-load, guarded by a within-copy uniqueness check (a duplicate id
 // throws, below). Enforcement never reads it cross-copy (a descriptor carries its own predicate), so a shared
 // map would only turn the second copy's identical built-in registration into a false "already registered"
-// error. The contract REGISTRY and the configuration/sink/call-id state ARE shared; this is not.
+// error. The contract REGISTRY and the configuration/sink/call-id state ARE shared; this is not. A "copy" is one
+// build, not one entry point: the ESM entries share their core through split chunks (DEC-100), as the CJS mirror does.
 const definitions = new Map<string, ConstraintDefinition<any>>();
 
 /**
