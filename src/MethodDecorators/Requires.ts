@@ -33,28 +33,54 @@
 
 import {ConstraintDescriptor, ConstraintParams} from '../Core/Descriptor';
 import {MethodKey, Precondition, PreconditionPredicate, recordPrecondition} from '../Core/ContractRegistry';
-import {isDescriptor, relationalPrecondition} from '../Core/relations';
+import {isBuiltInRelation, isDescriptor, relationalPrecondition} from '../Core/relations';
 import {notePendingContract} from '../Adapters/legacy/ContractDiagnostics';
+
+type Relation = ConstraintDescriptor<ConstraintParams, unknown>;
+
+/**
+ * The options form of {@link Requires} for a relation (DEC-098): any descriptor checked against `{args}`, a
+ * consumer-defined one included. A built-in `RelationContracts` clause may also be passed bare.
+ */
+export interface RequiresRelationOptions {
+    readonly relation: Relation;
+    readonly description?: string;
+}
 
 /**
  * Record a cross-parameter precondition on the decorated method.
  *
- * @param predicate   `(...args) => boolean` returning `true` when the call's arguments are acceptable, or a
- *                    relation descriptor over `{args}` (DEC-098).
+ * @param predicate   `(...args) => boolean` returning `true` when the call's arguments are acceptable; a
+ *                    built-in `RelationContracts` clause over `{args}` (DEC-098); or `{relation, description?}`
+ *                    for any relation descriptor, a consumer-defined one included.
  * @param description optional human phrase used in the violation message, e.g. "start is before end". A
  *                    relation defaults to its own `describe()`.
  */
 export function Requires(
-    predicate: PreconditionPredicate | ConstraintDescriptor<ConstraintParams, unknown>,
+    predicate: PreconditionPredicate | Relation | RequiresRelationOptions,
     description?: string,
 ): MethodDecorator {
     let clause: Precondition;
-    if (isDescriptor(predicate)) {
-        clause = relationalPrecondition(predicate, {description}, '@Requires');
-    } else if (typeof predicate === 'function') {
+    if (typeof predicate === 'function') {
         clause = {predicate, description};
+    } else if (isBuiltInRelation(predicate)) {
+        clause = relationalPrecondition(predicate, {description}, '@Requires');
+    } else if (isDescriptor(predicate)) {
+        // Refused before DEC-098 too (it is not a function); a consumer's relation is passed as an option.
+        throw new TypeError(
+            `@Requires: the descriptor "${predicate.constraint}" is not a built-in relation (RelationContracts). ` +
+                'To check it against {args}, pass it as @Requires({relation: descriptor}).',
+        );
+    } else if (predicate && typeof predicate === 'object' && 'relation' in predicate) {
+        clause = relationalPrecondition(
+            predicate.relation,
+            {description: predicate.description ?? description},
+            '@Requires',
+        );
     } else {
-        throw new TypeError('@Requires: expected a (...args) => boolean predicate or a relation descriptor');
+        throw new TypeError(
+            '@Requires: expected a (...args) => boolean predicate, a RelationContracts clause, or {relation}',
+        );
     }
 
     return function (target: object, propertyKey: MethodKey, descriptor: PropertyDescriptor) {

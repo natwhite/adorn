@@ -61,6 +61,7 @@ export type {
 export type {ConstraintDescriptor, ConstraintParams, Localization} from './src/Core/Descriptor';
 // The value a relational clause (DEC-098) is checked against — what a consumer-defined relation's predicate reads.
 export type {RequiresBindings, EnsuresBindings} from './src/Core/relations';
+export type {RequiresRelationOptions} from './src/MethodDecorators/Requires';
 export type {EnsuresOptions, EnsuresRelationOptions} from './src/MethodDecorators/Ensures';
 
 // The custom-constraint authoring surface (round-4 §2.3). `ConstraintDescriptor` shipped as a TYPE (GAP-22),

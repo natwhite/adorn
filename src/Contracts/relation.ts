@@ -13,9 +13,9 @@
  *
  * Because it is a descriptor, everything descriptors already have applies unchanged: the predicate is derived
  * from params (DEC-010), `describe()` renders the clause for messages and docs, and `toJSON()` /
- * `constraintFromJSON` round-trip it. Any descriptor works as a clause, so a consumer with its own rule
- * language registers it with `defineConstraint` over the same bindings; the vocabulary here is the built-in
- * part:
+ * `constraintFromJSON` round-trip it. A consumer with its own rule language defines a descriptor with
+ * `defineConstraint` over the same bindings and passes it as `{relation: d}`; the vocabulary here is the
+ * built-in part, and only its `relation.*` clauses may also be passed bare:
  *
  * ```ts
  * import {RelationContracts as R} from 'adorn';
@@ -27,9 +27,13 @@
  * ## Semantics (two-valued, total)
  *
  * - A **reference** reads a path from the bindings, own properties only (an inherited name such as
- *   `constructor` is never read). A path that does not exist reads `undefined`.
+ *   `constructor` is never read, and neither is a class getter: `Result('total')` on an instance whose
+ *   `total` is a prototype accessor reads `undefined`). A path that does not exist reads `undefined`.
  * - `Equal`/`NotEqual` compare structurally: primitives by `===` (so `NaN` equals nothing), arrays
- *   element-wise, plain objects key-wise. `NotEqual` is exactly `Not(Equal)`.
+ *   element-wise, and plain objects (prototype `Object.prototype` or `null`) key-wise; a `Date` compares by
+ *   `getTime()`, so an invalid date equals nothing; every other object (a `Map`, a `Set`, a class instance)
+ *   compares by identity. A cyclic value is compared without recursing forever. `NotEqual` is exactly
+ *   `Not(Equal)`.
  * - `LessThan` … `GreaterThanEqual` order two numbers (neither `NaN`) or two strings (UTF-16 code-unit order,
  *   JavaScript's own). Any other pair, a missing value included, does not satisfy any ordering, so
  *   `Not(LessThan(a, b))` is not `GreaterThanEqual(a, b)` when the operands are incomparable.
@@ -187,20 +191,47 @@ const SYMBOL: Readonly<Record<CompareOp, string>> = {
     ge: '>=',
 };
 
-function same(a: unknown, b: unknown): boolean {
+/** An object compared key by key: its prototype is `Object.prototype` or `null`. */
+function isPlainObject(value: object): boolean {
+    const proto = Object.getPrototypeOf(value);
+    return proto === Object.prototype || proto === null;
+}
+
+/**
+ * Structural equality. Arrays compare element-wise and plain objects key-wise; a `Date` compares by
+ * `getTime()`, so an invalid date equals nothing (as `NaN`); every other object compares by identity.
+ * `seen` holds the pairs already under comparison, so a cyclic pair is not walked again (it is assumed equal
+ * while its other parts decide) and a cyclic value cannot overflow the stack.
+ */
+function same(a: unknown, b: unknown, seen: Map<object, Set<object>> = new Map()): boolean {
+    if (a instanceof Date || b instanceof Date) {
+        if (!(a instanceof Date && b instanceof Date)) return false;
+        return a.getTime() === b.getTime();
+    }
     if (a === b) return true;
     if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object') return false;
-    if (Array.isArray(a) !== Array.isArray(b)) return false;
-    if (Array.isArray(a)) {
-        const other = b as unknown[];
-        return a.length === other.length && a.every((item, i) => same(item, other[i]));
+    const arrays = Array.isArray(a);
+    if (arrays !== Array.isArray(b)) return false;
+    if (!arrays && !(isPlainObject(a) && isPlainObject(b))) return false;
+
+    let partners = seen.get(a);
+    if (partners?.has(b)) return true;
+    if (!partners) seen.set(a, (partners = new Set()));
+    partners.add(b);
+
+    if (arrays) {
+        const left = a as unknown[];
+        const right = b as unknown[];
+        return left.length === right.length && left.every((item, i) => same(item, right[i], seen));
     }
     const left = a as Record<string, unknown>;
     const right = b as Record<string, unknown>;
+    // The same set of own enumerable keys on both sides: equal counts, and every left key an own ENUMERABLE key
+    // of the right (a non-enumerable own property on one side must not match, or Equal is not symmetric).
     const keys = Object.keys(left);
     return (
         keys.length === Object.keys(right).length &&
-        keys.every(k => Object.prototype.hasOwnProperty.call(right, k) && same(left[k], right[k]))
+        keys.every(k => Object.prototype.propertyIsEnumerable.call(right, k) && same(left[k], right[k], seen))
     );
 }
 
@@ -218,7 +249,7 @@ function order(a: unknown, b: unknown): number | undefined {
 }
 
 const HOLDS: Readonly<Record<CompareOp, (a: unknown, b: unknown) => boolean>> = {
-    eq: same,
+    eq: (a, b) => same(a, b),
     ne: (a, b) => !same(a, b),
     lt: (a, b) => (order(a, b) ?? 0) < 0,
     le: (a, b) => {
