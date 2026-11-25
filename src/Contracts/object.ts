@@ -78,8 +78,12 @@ export const dictionaryConstraint = defineConstraint<DictionaryParams>({
                 if (!pred(value[key])) {
                     const sub = deeper ? deeper(value[key]) : undefined;
                     return sub
-                        ? {path: [key, ...(sub.path ?? [])], expected: sub.expected ?? inner.describe()}
-                        : {path: [key], expected: inner.describe()};
+                        ? {
+                              path: [key, ...(sub.path ?? [])],
+                              expected: sub.expected ?? inner.describe(),
+                              ...(sub.rejectedBy ? {rejectedBy: sub.rejectedBy} : {}),
+                          }
+                        : {path: [key], expected: inner.describe(), rejectedBy: inner.toJSON()};
                 }
             }
             return undefined;
@@ -183,8 +187,13 @@ export const shapeConstraint = defineConstraint<ShapeParams>({
                             ? {
                                   path: [name, ...(sub.path ?? [])],
                                   expected: sub.expected ?? descriptor.describe(),
+                                  ...(sub.rejectedBy ? {rejectedBy: sub.rejectedBy} : {}),
                               }
-                            : {path: [name], expected: descriptor.describe()};
+                            : {
+                                  path: [name],
+                                  expected: descriptor.describe(),
+                                  rejectedBy: descriptor.toJSON(),
+                              };
                     }
                 }
             }
@@ -347,8 +356,13 @@ export const fieldsConstraint = defineConstraint<FieldsParams>({
                             ? {
                                   path: [name, ...(sub.path ?? [])],
                                   expected: sub.expected ?? descriptor.describe(),
+                                  ...(sub.rejectedBy ? {rejectedBy: sub.rejectedBy} : {}),
                               }
-                            : {path: [name], expected: descriptor.describe()};
+                            : {
+                                  path: [name],
+                                  expected: descriptor.describe(),
+                                  rejectedBy: descriptor.toJSON(),
+                              };
                     }
                 }
             }

@@ -131,8 +131,12 @@ export const arrayOfConstraint = defineConstraint<ArrayOfParams>({
                 if (!pred(value[index])) {
                     const sub = deeper ? deeper(value[index]) : undefined;
                     return sub
-                        ? {path: [index, ...(sub.path ?? [])], expected: sub.expected ?? inner.describe()}
-                        : {path: [index], expected: inner.describe()};
+                        ? {
+                              path: [index, ...(sub.path ?? [])],
+                              expected: sub.expected ?? inner.describe(),
+                              ...(sub.rejectedBy ? {rejectedBy: sub.rejectedBy} : {}),
+                          }
+                        : {path: [index], expected: inner.describe(), rejectedBy: inner.toJSON()};
                 }
             }
             return undefined;

@@ -30,7 +30,8 @@ describe('L11 — violationFromCheck maps a failed CheckResult onto ViolationFac
         expect(facts.parameterIndex).toBe(0);
         expect(facts.trust).toBe('guard'); // boundary posture
         expect(facts.blame).toBe('caller');
-        expect(facts.params).toEqual({});
+        // The checked descriptor's own params, forwarded since DEC-099 (they were `{}` before).
+        expect(facts.params).toEqual(shape.params);
         expect(typeof facts.expectation).toBe('string');
         expect(facts.expectation.length).toBeGreaterThan(0);
     });

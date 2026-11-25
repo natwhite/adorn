@@ -37,7 +37,7 @@
  * values-off default all remain the cheap, empty case, and future growth stays additive.
  */
 
-import type {ConstraintKind, ConstraintParams} from './Descriptor';
+import type {ConstraintKind, ConstraintParams, SerializedConstraint} from './Descriptor';
 import {globalSlot} from './singletons';
 
 // ---------------------------------------------------------------------------
@@ -225,6 +225,14 @@ export interface ViolationFacts {
      * closure (which has no descriptor to localize). Lets a sink say *which field* of a `Fields` argument failed.
      */
     readonly path?: ReadonlyArray<string | number>;
+    /**
+     * The innermost descriptor that rejected at `path`, serialised (DEC-099). For a compositional failure
+     * `constraint`/`params` above name the OUTER rule (`fields`, `arrayOf`) — the stable grouping key — while
+     * this names the rule that actually refused (`{constraint: 'between', params: {min: 0, max: 10}}`), so a
+     * sink can tell a range refusal inside a record from any other failure without parsing `expectation`.
+     * Present only with `path`, and only when one descriptor rejected there. Value-free: identity + params.
+     */
+    readonly rejectedBy?: SerializedConstraint;
     readonly parameterName?: string;
     readonly parameterIndex: number; // RETURN_INDEX for a postcondition on the return value
     readonly parameterType?: string;

@@ -67,7 +67,13 @@
  *    where the vocabulary still encoded a boundary in a name.
  */
 
-import {ConstraintDescriptor, ConstraintKind, ConstraintParams} from '../Core/Descriptor';
+import {
+    ConstraintDescriptor,
+    ConstraintKind,
+    ConstraintParams,
+    localizeRejection,
+    SerializedConstraint,
+} from '../Core/Descriptor';
 import {GreaterThanEqual, LessThanEqual} from '../Contracts/number';
 import {shouldDiscloseValue} from '../Core/redaction';
 import type {ViolationFacts} from '../Core/Observation';
@@ -88,6 +94,13 @@ export type CheckResult<T> =
           readonly constraint: string;
           readonly kind: ConstraintKind;
           /**
+           * The checked descriptor's own `params` (DEC-099) — `{min: 0, max: 10}` for a failed `Between(0, 10)` —
+           * so the rule that refused is data alongside its identity, and {@link violationFromCheck} can forward
+           * it instead of an empty `{}`. Optional only so a hand-built failure stays assignable; `Verify.check`
+           * always sets it.
+           */
+          readonly params?: ConstraintParams;
+          /**
            * The path to the first failing sub-location for a COMPOSITIONAL descriptor (DEC-060) —
            * `['slotInput', 'when']` for a bad nested field, `['tags', 2]` for a bad array element. Present
            * only when the descriptor can localize the failure (it supplies a `locate` hook) AND the failure
@@ -103,6 +116,13 @@ export type CheckResult<T> =
            * so it never leaks the received value (DEC-030).
            */
           readonly expected?: string;
+          /**
+           * The innermost descriptor that rejected at `path`, serialised (DEC-099) — the data twin of `expected`:
+           * `{kind: 'number', constraint: 'between', params: {min: 0, max: 10}}` for a bad `Fields({n: Between(0,
+           * 10)})` field. Present only with `path`, and only when one descriptor rejected there (not for a missing
+           * required field).
+           */
+          readonly rejectedBy?: SerializedConstraint;
       };
 
 /**
@@ -176,7 +196,8 @@ export class Verify {
         // Localize the failure for a compositional descriptor (DEC-060) — the first failing key/index chain
         // AND the innermost failing `expected` phrase (round-4 §2.2). Runs once, only on the failure path;
         // `undefined` for a primitive or a container-gate failure, where `message` stands alone.
-        const loc = constraint.locate ? constraint.locate(value) : undefined;
+        // `rejectedBy` (DEC-099) rides with `path`: the innermost rule that refused, as data.
+        const loc = localizeRejection(constraint, value);
 
         // The same redacted rendering Verify.that throws — an imperative call has no `@Sensitive` site,
         // so disclosure follows the global switch alone (BUG-19/DEC-030). The value is never in the result.
@@ -189,8 +210,8 @@ export class Verify {
             }),
             constraint: constraint.constraint,
             kind: constraint.kind,
-            ...(loc && loc.path && loc.path.length > 0 ? {path: loc.path} : {}),
-            ...(loc && loc.expected ? {expected: loc.expected} : {}),
+            params: constraint.params,
+            ...loc,
         };
     }
 
@@ -230,9 +251,9 @@ export type CheckFailure = Extract<CheckResult<unknown>, {ok: false}>;
  *
  * A pure mapping: the `CheckResult` already carries `constraint`, `kind`, the localized `expected`, and
  * `path`; the caller supplies the `trust`/`blame`/parameter identity the enforcement SITE would have added
- * (defaults `guard`/`caller` — the posture of validating untrusted input at a boundary). `params` is empty:
- * a `CheckResult` does not carry the descriptor's params, exactly as an `@Ensures` closure violation
- * degrades — the value-free facts stay honest rather than invented. The localized `path` IS forwarded
+ * (defaults `guard`/`caller` — the posture of validating untrusted input at a boundary). `params` is the
+ * checked descriptor's own (DEC-099; it was `{}` before `CheckResult` carried them), and the innermost
+ * rejecting descriptor rides as `rejectedBy` beside `path`. The localized `path` IS forwarded
  * (axiform feedback 2026-10-18 §4): without it the sink kept the innermost `expected` but could not say
  * *which field* of a `Fields` argument failed, forcing a consumer to re-run `Verify.check` to recover it.
  * Feeds `adorn/otel`'s `violationAttributes`.
@@ -249,9 +270,12 @@ export function violationFromCheck(
     return {
         constraint: result.constraint,
         kind: result.kind,
-        params: {},
+        params: result.params ?? {},
         expectation: result.expected || result.message,
         ...(result.path && result.path.length > 0 ? {path: result.path} : {}),
+        ...(result.path && result.path.length > 0 && result.rejectedBy
+            ? {rejectedBy: result.rejectedBy}
+            : {}),
         ...(options && typeof options.parameter === 'string' ? {parameterName: options.parameter} : {}),
         parameterIndex: options && typeof options.index === 'number' ? options.index : 0,
         trust: (options && options.trust) || 'guard',
