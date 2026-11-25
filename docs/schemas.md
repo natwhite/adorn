@@ -74,6 +74,21 @@ exported (they would bypass the adapter that owns ordering and installation).
 The shared evaluators `evaluatePreconditions` / `evaluatePostconditions` / `evaluateEnabledness` live here too —
 the *same* oracles the runtime wrapper runs, so a fuzzer checking them checks exactly what enforcement enforces.
 
+`normalise` / `sameNormalForm` compare relational clauses as data (DEC-105): two clauses with the same normal
+form hold on the same bindings, so a reviewer (or an AI rewrite check) can tell a reworded clause from a changed
+one. The normal form keeps adorn's own semantics, so a negated ordering keeps its `Not` (incomparable operands
+fail every ordering), and different normal forms prove nothing.
+
+```ts
+import {RelationContracts as R} from 'adorn';
+import {sameNormalForm} from 'adorn/introspection';
+
+const before = R.Not(R.Any(R.Equal(R.Arg(0), 'a'), R.Equal(R.Arg(0), 'b')));
+const after = R.All(R.NotEqual('b', R.Arg(0)), R.NotEqual(R.Arg(0), 'a'));
+sameNormalForm(before, after); // true
+sameNormalForm(R.Not(R.LessThan(R.Arg(0), 0)), R.GreaterThanEqual(R.Arg(0), 0)); // false: Arg(0) may be a string
+```
+
 ## The `adorn` CLI
 
 The projections are functions; the `adorn` CLI is their delivery vehicle:

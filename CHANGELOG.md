@@ -18,6 +18,10 @@ All notable changes to this project are documented here. The format is based on
   relation keeps its earlier meaning (a `{predicate}` clause, so `ensures: [NumberContracts.GreaterThan(0)]` still
   checks the result). `Equal` walks only arrays and plain objects, compares a `Date` by its time, and compares any
   other object by identity.
+- **A normal form for relational clauses** (`normalise`, `sameNormalForm` in `adorn/introspection`). Two clauses
+  with the same normal form hold on the same bindings, so a reworded clause (De Morgan, a mirrored comparison,
+  reordered operands, `Implies` written out) can be told from a changed one. It keeps adorn's own semantics:
+  `Not(LessThan(a, b))` is not `GreaterThanEqual(a, b)`, because incomparable operands fail every ordering.
 - `adorn/package.json` is now in the exports map, so a consumer can read the installed version
   (`require('adorn/package.json').version`) to record which adorn it ran, without asking git. The
   executable-docs check reads it from the packed artifact under both `require` and `import`.

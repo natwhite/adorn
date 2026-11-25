@@ -24,3 +24,7 @@ export {evaluatePreconditions} from './src/Core/Preconditions';
 export type {PreconditionResult} from './src/Core/Preconditions';
 export {evaluateEnabledness} from './src/Core/Enabledness';
 export type {EnablednessResult} from './src/Core/Enabledness';
+
+// Relational-clause normal form (DEC-105): tooling that compares clauses as data, not authoring.
+export {normalise, sameNormalForm} from './src/Contracts/normalise';
+export type {ClauseLike} from './src/Contracts/normalise';
