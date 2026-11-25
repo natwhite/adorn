@@ -206,9 +206,11 @@ export interface ErrorFacts {
  * site. It carries NO received value and NO rendered message string — that is the whole point (the
  * rendered message can embed the value under disclosure; these facts must be safe unconditionally).
  *
- * For a reified constraint (`@GreaterThan`, `@Returns(<descriptor>)`) every field is real and groupable.
- * For a hand-written `@Ensures` closure it degrades: `constraint` is the `'_OTHER'` sentinel, `kind` is
- * `'generic'`, and `params` is empty — the SMELL-14 trade, stated not hidden.
+ * For a reified constraint (`@GreaterThan`, `@Returns(<descriptor>)`) every field is real and groupable, and
+ * so is it for a reified pre/postcondition (a relation in `@Requires`/`@Ensures` or `contract({requires,
+ * ensures})`, DEC-098), which reports the relation's own `constraint`/`kind`/`params`. For a hand-written
+ * `@Requires`/`@Ensures` closure it degrades: `constraint` is the `'_OTHER'` sentinel, `kind` is `'generic'`,
+ * and `params` is empty — the SMELL-14 trade, stated not hidden.
  */
 export interface ViolationFacts {
     readonly constraint: string; // 'minLength' → error.type: adorn.min_length ; '_OTHER' for a closure

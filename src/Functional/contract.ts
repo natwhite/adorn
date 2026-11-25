@@ -47,7 +47,7 @@ import {evaluatePostconditions} from '../Core/Postconditions';
 import {captureOldState} from '../Core/prestate';
 import {
     clauseIdentity,
-    isDescriptor,
+    isBuiltInRelation,
     relationalPostcondition,
     relationalPrecondition,
 } from '../Core/relations';
@@ -100,7 +100,8 @@ interface CapturingPostcondition {
 
 /**
  * A REIFIED clause (DEC-098): a descriptor checked against the call's bindings — `{args}` in `requires`,
- * `{result, args, old?}` in `ensures` — instead of a closure. Passed bare, or in this form to add an `id`, a
+ * `{result, args, old?}` in `ensures` — instead of a closure. Passed in this form (a built-in `relation.*`
+ * clause may also be passed bare), which also takes an `id`, a
  * `description` (defaulting to the relation's own `describe()`), or, in `ensures`, a `capture` whose snapshot
  * the relation reads as `old`.
  */
@@ -124,7 +125,9 @@ export interface ContractSpec {
     readonly params?: ReadonlyArray<AnyDescriptor | null>;
     /**
      * Cross-parameter preconditions, `@Requires`-shaped: `(...args) => boolean`, `{predicate, description?, id?}`,
-     * or a relation over `{args}` — bare or as `{relation, description?, id?}` (DEC-098).
+     * or a relation over `{args}` as `{relation, description?, id?}` (DEC-098). A built-in `RelationContracts`
+     * clause may also be passed bare; any other bare descriptor is the `{predicate}` form, called as
+     * `predicate(...args)`, exactly as before DEC-098.
      */
     readonly requires?: ReadonlyArray<
         | ((...args: any[]) => boolean)
@@ -138,8 +141,9 @@ export interface ContractSpec {
      * — `(r: Foo) => …` or `{predicate: (r: Foo) => …}` — without a cast (axiform feedback 2026-10-18 §7: the
      * object form formerly reused `Postcondition`'s `result: unknown`, so an annotated predicate that
      * type-checked as a bare function failed to type-check as `{predicate}`). The runtime check is unchanged.
-     * A relation over `{result, args, old?}` is accepted too — bare or as `{relation, capture?, description?, id?}`
-     * (DEC-098).
+     * A relation over `{result, args, old?}` is accepted too, as `{relation, capture?, description?, id?}`
+     * (DEC-098). A built-in `RelationContracts` clause may also be passed bare; any other bare descriptor is the
+     * `{predicate}` form, called as `predicate(result, ...args)`, exactly as before DEC-098.
      */
     readonly ensures?: ReadonlyArray<
         | ((result: any, ...args: any[]) => boolean)
@@ -250,8 +254,10 @@ export function contractSpecOf(fn: unknown): ContractSpec | undefined {
 
 const toPrecondition = (entry: NonNullable<ContractSpec['requires']>[number]): Precondition => {
     if (typeof entry === 'function') return {predicate: entry};
-    // A descriptor also has a `predicate`, so it is told apart from a `{predicate}` clause first.
-    if (isDescriptor(entry)) return relationalPrecondition(entry, {}, 'contract() requires');
+    // A descriptor also has a `predicate`. Only a built-in `relation.*` one is a bare relation; any other keeps
+    // its pre-DEC-098 meaning, a `{predicate}` clause called as `predicate(...args)` (a consumer's relation is
+    // passed as `{relation: d}`).
+    if (isBuiltInRelation(entry)) return relationalPrecondition(entry, {}, 'contract() requires');
     if ('relation' in entry) {
         return relationalPrecondition(
             entry.relation,
@@ -264,7 +270,8 @@ const toPrecondition = (entry: NonNullable<ContractSpec['requires']>[number]): P
 
 const toPostcondition = (entry: NonNullable<ContractSpec['ensures']>[number]): Postcondition => {
     if (typeof entry === 'function') return {predicate: entry};
-    if (isDescriptor(entry)) return relationalPostcondition(entry, {}, 'contract() ensures');
+    // As in `toPrecondition`: any other bare descriptor stays a `{predicate}` clause, `predicate(result, ...args)`.
+    if (isBuiltInRelation(entry)) return relationalPostcondition(entry, {}, 'contract() ensures');
     if ('relation' in entry) {
         return relationalPostcondition(
             entry.relation,

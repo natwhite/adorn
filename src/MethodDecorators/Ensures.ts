@@ -40,7 +40,7 @@
 
 import {ConstraintDescriptor, ConstraintParams} from '../Core/Descriptor';
 import {MethodKey, Postcondition, recordPostcondition} from '../Core/ContractRegistry';
-import {isDescriptor, relationalPostcondition} from '../Core/relations';
+import {isBuiltInRelation, relationalPostcondition} from '../Core/relations';
 import {notePendingContract} from '../Adapters/legacy/ContractDiagnostics';
 
 type Relation = ConstraintDescriptor<ConstraintParams, unknown>;
@@ -86,9 +86,10 @@ export interface EnsuresRelationOptions {
  * - `@Ensures((result, ...args) => boolean, description?)` — the common closure form.
  * - `@Ensures({predicate, capture?, description?, id?})` — the options form, for a pre-state `capture` (§9)
  *   or a stable `id` (§5). With `capture`, the predicate reads `(result, old, ...args)`.
- * - `@Ensures(relation, description?)` — a reified clause over `{result, args}` (DEC-098), e.g.
- *   `RelationContracts.GreaterThanEqual(RelationContracts.Result(), RelationContracts.Arg(0))`.
- * - `@Ensures({relation, capture?, description?, id?})` — a relation that reads captured pre-state.
+ * - `@Ensures(relation, description?)` — a built-in `RelationContracts` clause over `{result, args}`
+ *   (DEC-098), e.g. `RelationContracts.GreaterThanEqual(RelationContracts.Result(), RelationContracts.Arg(0))`.
+ * - `@Ensures({relation, capture?, description?, id?})` — any relation descriptor (a consumer-defined one
+ *   included), optionally reading captured pre-state.
  */
 export function Ensures(
     predicate: ((result: any, ...args: any[]) => boolean) | Relation,
@@ -122,7 +123,10 @@ function toPostcondition(
     description: string | undefined,
 ): Postcondition {
     if (typeof input === 'function') return {predicate: input, description};
-    if (isDescriptor(input)) return relationalPostcondition(input, {description}, '@Ensures');
+    // Only a built-in `relation.*` descriptor is a bare relation. Any other descriptor falls through to the
+    // options form below, exactly as before DEC-098 (its own `predicate` called as `predicate(result, ...args)`);
+    // a consumer's relation is passed as `{relation: d}`.
+    if (isBuiltInRelation(input)) return relationalPostcondition(input, {description}, '@Ensures');
     if (input && 'relation' in input) {
         return relationalPostcondition(
             input.relation,

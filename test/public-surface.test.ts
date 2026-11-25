@@ -231,7 +231,7 @@ describe('Q-6: the whole value-export surface is pinned', () => {
     // 69 → 70: reified relational clauses (DEC-098, axiform GAP-002) add ONE value export — the
     // `RelationContracts` namespace. `@Requires`/`@Ensures`/`contract()` accept its descriptors without a new
     // export; the `Contracts.relation` facade group rides the existing `Contracts` object; `RequiresBindings`
-    // / `EnsuresBindings` / `EnsuresRelationOptions` are type-only.
+    // / `EnsuresBindings` / `EnsuresRelationOptions` / `RequiresRelationOptions` are type-only.
     const PINNED_VALUE_EXPORT_COUNT = 70;
 
     it('the root index exposes exactly the frozen number of value exports', () => {

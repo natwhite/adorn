@@ -37,6 +37,8 @@ function sync<V>(v: ContractVerdict<V> | Promise<ContractVerdict<V>>): ContractV
 const holds = (relation: {predicate: (v: unknown) => boolean}, bindings: object) =>
     relation.predicate(bindings);
 
+const positiveNumber = NumberContracts.GreaterThan(0);
+
 describe('the vocabulary', () => {
     it('compares references and literals', () => {
         const b = {args: [3, 5]};
@@ -86,6 +88,75 @@ describe('the vocabulary', () => {
             const b2 = {args};
             expect(holds(R.NotEqual(R.Arg(0), R.Arg(1)), b2)).toBe(!holds(R.Equal(R.Arg(0), R.Arg(1)), b2));
         }
+    });
+
+    it('compares only arrays and plain objects key-wise; Dates by time, others by identity (REVIEW-098 finding 2)', () => {
+        const eq = (a: unknown, b: unknown) => holds(R.Equal(R.Arg(0), R.Arg(1)), {args: [a, b]});
+        const ne = (a: unknown, b: unknown) => holds(R.NotEqual(R.Arg(0), R.Arg(1)), {args: [a, b]});
+        expect(eq(new Date(1), new Date(2))).toBe(false);
+        expect(ne(new Date(1), new Date(2))).toBe(true);
+        expect(eq(new Date(1), new Date(1))).toBe(true);
+        const invalid = new Date(NaN);
+        expect(eq(invalid, new Date(NaN))).toBe(false);
+        expect(eq(invalid, invalid)).toBe(false); // like NaN, an invalid date equals nothing
+        expect(eq(new Date(0), 0)).toBe(false);
+        expect(eq(new Map([['a', 1]]), new Map([['b', 2]]))).toBe(false);
+        expect(eq(new Set([1]), new Set([2]))).toBe(false);
+        const map = new Map();
+        expect(eq(map, map)).toBe(true);
+        class P {
+            constructor(readonly x: number) {}
+        }
+        expect(eq(new P(1), {x: 1})).toBe(false);
+        expect(eq(new P(1), new P(1))).toBe(false);
+        const bare = Object.assign(Object.create(null), {a: 1});
+        expect(eq(bare, {a: 1})).toBe(true);
+        expect(eq({when: new Date(5)}, {when: new Date(5)})).toBe(true);
+    });
+
+    it('is symmetric: Equal(a, b) === Equal(b, a) for asymmetric shapes', () => {
+        const hidden = {a: 1};
+        Object.defineProperty(hidden, 'b', {value: 2, enumerable: false});
+        const pairs: Array<[unknown, unknown]> = [
+            [hidden, {a: 1, b: 2}],
+            [hidden, {a: 1}],
+            [hidden, {b: 2}], // equal counts; `b` is own on `hidden` but not enumerable
+            [Object.assign(new Error('x'), {code: 'E'}), {message: 'x', code: 'E'}],
+            [{a: 1}, {a: 1, b: undefined}],
+            [[1, 2], {0: 1, 1: 2}],
+            [new Date(1), {}],
+        ];
+        for (const [a, b] of pairs) {
+            const ab = holds(R.Equal(R.Arg(0), R.Arg(1)), {args: [a, b]});
+            const ba = holds(R.Equal(R.Arg(0), R.Arg(1)), {args: [b, a]});
+            expect(ab).toBe(ba);
+        }
+        expect(holds(R.Equal(R.Arg(0), R.Arg(1)), {args: [{b: 2}, hidden]})).toBe(false);
+        expect(holds(R.Equal(R.Arg(0), R.Arg(1)), {args: [hidden, {a: 1}]})).toBe(true);
+    });
+
+    it('compares cyclic values without overflowing (REVIEW-098 finding 5)', () => {
+        const cyclic = (n: number) => {
+            const node: {n: number; self?: unknown; list?: unknown[]} = {n};
+            node.self = node;
+            node.list = [node];
+            return node;
+        };
+        const eq = (a: unknown, b: unknown) => holds(R.Equal(R.Arg(0), R.Arg(1)), {args: [a, b]});
+        expect(eq(cyclic(1), cyclic(1))).toBe(true);
+        expect(eq(cyclic(1), cyclic(2))).toBe(false);
+    });
+
+    it('reads a class getter as undefined, since it is not an own property', () => {
+        class Totals {
+            get total() {
+                return 5;
+            }
+        }
+        expect(holds(R.LessThanEqual(R.Result('total'), 10), {result: new Totals(), args: []})).toBe(false);
+        expect(
+            holds(R.Equal(R.Result('total'), R.Arg(0, 'missing')), {result: new Totals(), args: [{}]}),
+        ).toBe(true);
     });
 
     it('combines clauses with All, Any, Not, and Implies', () => {
@@ -214,13 +285,30 @@ describe('contract() and contract.checked', () => {
                 },
             describe: ({factor}) => `the result is ${factor} times the input`,
         });
-        const f = contract.checked({ensures: [doubled({factor: 2})]}, (n: number) => n * 3);
+        const f = contract.checked({ensures: [{relation: doubled({factor: 2})}]}, (n: number) => n * 3);
         const v = sync(f(2));
         expect(v.ok).toBe(false);
         if (!v.ok && v.band !== 'body') {
             expect(v.facts.constraint).toBe('test.relations.scaled');
             expect(v.facts.expectation).toBe('the result is 2 times the input');
         }
+        expect(
+            sync(contract.checked({ensures: [{relation: doubled({factor: 3})}]}, (n: number) => n * 3)(2)).ok,
+        ).toBe(true);
+    });
+
+    it('keeps a bare non-relation descriptor as the pre-DEC-098 {predicate} clause (REVIEW-098 finding 1)', () => {
+        // Before DEC-098 a descriptor in `requires`/`ensures` matched `{predicate}` structurally: in ensures its
+        // predicate is called as predicate(result, ...args), in requires as predicate(...args). Only a built-in
+        // `relation.*` descriptor is a bare relation.
+        const positive = NumberContracts.GreaterThan(0);
+        expect(contract({ensures: [positive]}, () => 5)()).toBe(5);
+        expect(() => contract({ensures: [positive]}, () => -5)()).toThrow(/Postcondition not met/);
+        expect(contract({requires: [positive]}, (n: number) => n)(5)).toBe(5);
+        expect(() => contract({requires: [positive]}, (n: number) => n)(-1)).toThrow(/Precondition not met/);
+        const v = sync(contract.checked({ensures: [positive]}, () => -5)());
+        if (!v.ok && v.band !== 'body') expect(v.facts.constraint).toBe('_OTHER');
+        else throw new Error('expected an ensures failure');
     });
 
     it('refuses a clause that reads what its band does not have', () => {
@@ -230,6 +318,38 @@ describe('contract() and contract.checked', () => {
         expect(() => contract({ensures: [R.Equal(R.Result(), R.Old('x'))]}, () => 1)).toThrow(
             /needs a `capture`/,
         );
+        // Through every connective and Satisfies, too.
+        expect(() =>
+            contract(
+                {requires: [R.Not(R.Any(R.Equal(R.Arg(0), 1), R.Satisfies(R.Result(), positiveNumber)))]},
+                () => 1,
+            ),
+        ).toThrow(/can read args, not result/);
+        expect(() =>
+            contract({ensures: [R.Implies(R.Equal(R.Arg(0), 1), R.All(R.Equal(R.Old(), 1)))]}, () => 1),
+        ).toThrow(/needs a `capture`/);
+    });
+
+    it('does not read a Value literal or a foreign constraint as a reference (REVIEW-098 finding 3)', () => {
+        const echo = contract({requires: [R.Equal(R.Arg(0), R.Value({ref: ['result']}))]}, (x: unknown) => x);
+        expect(echo({ref: ['result']})).toEqual({ref: ['result']});
+        expect(() => echo({ref: ['args']})).toThrow(/Precondition not met/);
+        expect(() =>
+            contract({ensures: [R.Equal(R.Result(), R.Value({ref: ['old', 'x']}))]}, () => 1),
+        ).not.toThrow();
+
+        const selfRef = defineConstraint<{ref: string[]}>({
+            kind: 'generic',
+            constraint: 'test.relations.selfRef',
+            derive: () => () => true,
+            describe: () => 'always',
+        });
+        expect(() =>
+            contract({requires: [{relation: selfRef({ref: ['self', 'x']})}]}, () => 1),
+        ).not.toThrow();
+        expect(() =>
+            contract({requires: [R.All(R.Equal(R.Arg(0), 1), selfRef({ref: ['self']}))]}, () => 1),
+        ).not.toThrow();
     });
 
     it('keeps closures exactly as before: no relation, _OTHER facts', () => {
@@ -272,6 +392,47 @@ describe('@Requires and @Ensures', () => {
             ['callee', 'relation.compare', 'result == args[1]'],
         ]);
         expect(violations[0].error!.type).toBe('adorn.relation.compare');
+    });
+
+    it('keeps a bare non-relation descriptor on its pre-DEC-098 path (REVIEW-098 finding 1)', () => {
+        // @Ensures: the options form, so its predicate is called as predicate(result, ...args).
+        @Contract()
+        class Signed {
+            @Ensures(NumberContracts.GreaterThan(0))
+            value(n: number): number {
+                return n;
+            }
+        }
+        expect(new Signed().value(5)).toBe(5);
+        expect(() => new Signed().value(-5)).toThrow(/did not satisfy its postcondition/);
+
+        // @Requires: still refused (it is not a function), now pointing at the {relation} form.
+        expect(() => Requires(NumberContracts.GreaterThan(0))).toThrow(
+            /@Requires\(\{relation: descriptor\}\)/,
+        );
+
+        const before = defineConstraint<{gap: number}>({
+            kind: 'generic',
+            constraint: 'test.relations.gap',
+            derive:
+                ({gap}) =>
+                value => {
+                    const [a, b] = (value as {args: number[]}).args;
+                    return a + gap <= b;
+                },
+            describe: ({gap}) => `args[0] is at least ${gap} before args[1]`,
+        });
+        @Contract()
+        class Spaced {
+            @Requires({relation: before({gap: 2})})
+            span(start: number, end: number): number {
+                return end - start;
+            }
+        }
+        expect(new Spaced().span(1, 3)).toBe(2);
+        expect(() => new Spaced().span(1, 2)).toThrow(
+            /did not satisfy the precondition "args\[0\] is at least 2/,
+        );
     });
 
     it('takes a capture in the options form, and refuses Old without one', () => {

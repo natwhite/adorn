@@ -235,9 +235,12 @@ The vocabulary is `RelationContracts`, also reachable as `Contracts.relation` wi
 **Semantics.** Every clause is true or false; none is undefined.
 
 - A path reads own properties only, and a path that does not exist reads `undefined` (so two missing paths are
-  `Equal`).
+  `Equal`). A class getter is not an own property, so `Result('total')` on an instance whose `total` is a getter
+  reads `undefined`; return a plain object, or compare in a closure.
 - `Equal` is structural: primitives by `===` (so `NaN` equals nothing), arrays element by element, plain
-  objects key by key. `NotEqual` is exactly `Not(Equal)`.
+  objects (prototype `Object.prototype` or `null`) key by key over the same own enumerable keys on both sides. A
+  `Date` compares by its time, so an invalid date equals nothing. Any other object (a `Map`, a `Set`, a class
+  instance) compares by identity. A cyclic value is compared safely. `NotEqual` is exactly `Not(Equal)`.
 - The orderings hold only between two numbers (neither `NaN`) or two strings (JavaScript's own string order).
   Any other pair, a missing value included, satisfies no ordering. So `Not(LessThan(a, b))` is **not** the same
   as `GreaterThanEqual(a, b)`: for `1` and `'2'` the first is true and the second is false.
@@ -283,7 +286,9 @@ A relation is not projected into a JSON Schema: schema keywords cannot express a
 
 **Your own rule language.** Any descriptor works as a clause, not only the built-in vocabulary. Define one with
 `defineConstraint` whose predicate reads the bindings (`RequiresBindings` / `EnsuresBindings` are exported types)
-and pass it to `@Requires` / `@Ensures` or to `contract()`; see the
+and pass it as `{relation: d}`: `@Requires({relation: d})`, `@Ensures({relation: d})`, or the same entry in
+`contract()`. Only a built-in `RelationContracts` clause may be passed bare. Any other bare descriptor keeps its
+earlier meaning: `@Ensures(NumberContracts.GreaterThan(0))` checks the return value, and `@Requires` refuses it. See the
 [functional API](functional-api.md#relational-clauses-as-values) for an example.
 
 **Not built: arithmetic.** There is no `result == args[0] * 2`; that needs a stated overflow and rounding model.

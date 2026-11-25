@@ -1,8 +1,8 @@
 /**
  * Reified pre/postconditions: a descriptor checked against the call's bindings (DEC-098, axiform GAP-002).
  *
- * A relational clause (`Contracts/relation`, or any descriptor a consumer defines over the same record) is
- * stored in the EXISTING precondition/postcondition bands, not in a band of its own. It becomes a
+ * A relational clause (`Contracts/relation`, or a descriptor a consumer defines over the same record and
+ * passes as `{relation: d}`) is stored in the EXISTING precondition/postcondition bands, not in a band of its own. It becomes a
  * {@link Precondition}/{@link Postcondition} whose predicate is derived from the descriptor and whose
  * `relation` field keeps the descriptor itself. So the ordering, the `capture` snapshot (DEC-092), the
  * verdict `id`, the fuzz oracle, and the violation policy treat it exactly as they treat a closure — there is
@@ -38,17 +38,55 @@ export function isDescriptor(value: unknown): value is ConstraintDescriptor<Cons
 }
 
 /**
- * The binding roots a descriptor's params refer to, found by walking the serialised params for the
- * reference shape `{ref: [root, ...]}` (the built-in vocabulary's operands). A consumer-defined descriptor
- * that reads the bindings another way simply reports none, and is not checked here.
+ * A descriptor from the built-in relation vocabulary (`Contracts/relation`): its `constraint` starts with
+ * `relation.`. Only these are taken as a clause when passed BARE in `requires`/`ensures`; any other
+ * descriptor keeps its pre-DEC-098 meaning there, and is a relation only when passed as `{relation: d}`.
  */
-function rootsReferenced(value: JsonValue | undefined, found: Set<string>): Set<string> {
-    if (Array.isArray(value)) {
-        value.forEach(v => rootsReferenced(v, found));
-    } else if (value !== null && typeof value === 'object') {
-        const ref = value.ref;
-        if (Array.isArray(ref) && typeof ref[0] === 'string') found.add(ref[0]);
-        Object.keys(value).forEach(k => rootsReferenced(value[k], found));
+export function isBuiltInRelation(value: unknown): value is ConstraintDescriptor<ConstraintParams, unknown> {
+    return isDescriptor(value) && value.constraint.startsWith('relation.');
+}
+
+type JsonRecord = {readonly [key: string]: JsonValue};
+
+const asRecord = (value: JsonValue | undefined): JsonRecord | undefined =>
+    value !== null && typeof value === 'object' && !Array.isArray(value) ? (value as JsonRecord) : undefined;
+
+/** The root of an operand position, when it holds a reference `{ref: [root, ...]}`; a `{value}` holds none. */
+function operandRoot(operand: JsonValue | undefined, found: Set<string>): void {
+    const ref = asRecord(operand)?.ref;
+    if (Array.isArray(ref) && typeof ref[0] === 'string') found.add(ref[0]);
+}
+
+/**
+ * The binding roots a serialised clause refers to. Only the operand and child-clause positions of the
+ * built-in constraints are walked (`relation.compare` left/right, `relation.satisfies` operand,
+ * `relation.all`/`any` clauses, `relation.not` clause, `relation.implies` if/then), recursing through
+ * serialised children. A `{value}` literal is data, never a reference, and a constraint adorn does not own
+ * (a consumer's, or the value descriptor inside `Satisfies`) reports none: its params are its own.
+ */
+function rootsReferenced(clause: JsonValue | undefined, found: Set<string>): Set<string> {
+    const node = asRecord(clause);
+    const params = asRecord(node?.params);
+    if (!node || !params) return found;
+    switch (node.constraint) {
+        case 'relation.compare':
+            operandRoot(params.left, found);
+            operandRoot(params.right, found);
+            break;
+        case 'relation.satisfies':
+            operandRoot(params.operand, found);
+            break;
+        case 'relation.all':
+        case 'relation.any':
+            if (Array.isArray(params.clauses)) params.clauses.forEach(c => rootsReferenced(c, found));
+            break;
+        case 'relation.not':
+            rootsReferenced(params.clause, found);
+            break;
+        case 'relation.implies':
+            rootsReferenced(params.if, found);
+            rootsReferenced(params.then, found);
+            break;
     }
     return found;
 }
@@ -58,7 +96,8 @@ function checkRoots(
     allowed: ReadonlyArray<string>,
     where: string,
 ): void {
-    for (const root of rootsReferenced(relation.toJSON().params, new Set())) {
+    const {constraint, params} = relation.toJSON();
+    for (const root of rootsReferenced({constraint, params}, new Set())) {
         if (!allowed.includes(root)) {
             throw new TypeError(
                 root === 'old'
