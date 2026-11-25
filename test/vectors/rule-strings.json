@@ -1,7 +1,7 @@
 {
   "schema": "axiform.test-vectors/0",
   "subject": "rule-strings",
-  "description": "The rule language's string operations. LANG-STRINGS (DEC-1335 to DEC-1338) added len, endsWith, contains and isFormat: len is the number of Unicode code points (a surrogate pair is one, a lone surrogate is one); endsWith and contains compare UTF-16 code units as startsWith does (case-sensitive, no normalization; the empty string ends and occurs in every string); isFormat(s, format) is true when s has the named format (src/contracts/rule-language.json formats, src/contracts/formats.ts). The CEL-named endsWith cases follow the shape of CEL's ends_with conformance section but were not compared with that file here. Each array is read by the TypeScript evaluator and by the C# kernel's RuleStrings (Length, EndsWith, Contains, IsFormat). The prefix test (STARTS-WITH, DEC-1161 to DEC-1163, following CEL's startsWith as DEC-1176 asks; the seven CEL conformance cases come first, named by their CEL case; docs/architecture/core/04-rule-language.md). startsWith: startsWith(s, prefix) is true exactly when the UTF-16 code units of prefix are the first code units of s, in order: case-sensitive, no Unicode normalization, no locale, no ignorable characters; the empty prefix begins every string. A port whose strings are not UTF-16 compares their UTF-16 code units (so a lone high surrogate begins the astral character it starts; CEL compares code points and says false there, the one place Axiform differs from CEL). expressions: the clause text, its stored JSON expression as canonical JSON (DEC-318, DEC-470, as canonical-json.json) and that text's content hash, sha256: and the SHA-256 of the canonical text. startsWith in src/contracts/evaluate.ts and RuleStrings.StartsWith in dotnet/Axiform.Core are both checked against this file; the TypeScript reader also parses each text (src/contracts/clause-text.ts) and renders it back (src/contracts/inspect.ts).",
+  "description": "The rule language's string operations. LANG-STRINGS (DEC-1335 to DEC-1338) added len, endsWith, contains and isFormat: len is the number of Unicode code points (a surrogate pair is one, a lone surrogate is one); endsWith and contains compare UTF-16 code units as startsWith does (case-sensitive, no normalization; the empty string ends and occurs in every string); isFormat(s, format) is true when s has the named format (src/contracts/rule-language.json formats, src/contracts/formats.ts). The CEL-named endsWith cases follow the shape of CEL's ends_with conformance section but were not compared with that file here. Each array is read by the TypeScript evaluator and by the C# kernel's RuleStrings (Length, EndsWith, Contains, IsFormat). The prefix test (STARTS-WITH, DEC-1161 to DEC-1163, following CEL's startsWith as DEC-1176 asks; the seven CEL conformance cases come first, named by their CEL case; docs/architecture/core/04-rule-language.md). startsWith: startsWith(s, prefix) is true exactly when the UTF-16 code units of prefix are the first code units of s, in order: case-sensitive, no Unicode normalization, no locale, no ignorable characters; the empty prefix begins every string. A port whose strings are not UTF-16 compares their UTF-16 code units (so a lone high surrogate begins the astral character it starts; CEL compares code points and says false there, the one place Axiform differs from CEL). expressions: the clause text, its stored JSON expression as canonical JSON (DEC-318, DEC-470, as canonical-json.json) and that text's content hash, sha256: and the SHA-256 of the canonical text. startsWith in src/contracts/evaluate.ts and RuleStrings.StartsWith in dotnet/Axiform.Core are both checked against this file; the TypeScript reader also parses each text (src/contracts/clause-text.ts) and renders it back (src/contracts/inspect.ts). LEAP-SECOND (DEC-1585) narrowed iso-datetime: second 60 only at 23:59 UTC (the hour and minute less the signed offset, mod 24 hours), on any date; the 38 isFormat cases after the first 16 iso-datetime ones are adorn's test/vectors/rule-strings-leap.json (DEC-102 there), copied unchanged.",
   "startsWith": [
     {
       "s": "foobar",
@@ -1040,6 +1040,234 @@
       "format": "iso-datetime",
       "isFormat": false,
       "why": "an offset without a colon"
+    },
+    {
+      "s": "2016-12-31T23:59:60Z",
+      "format": "iso-datetime",
+      "isFormat": true,
+      "why": "23:59:60 UTC"
+    },
+    {
+      "s": "2016-12-31t23:59:60z",
+      "format": "iso-datetime",
+      "isFormat": true,
+      "why": "23:59:60 UTC, lower-case t and z"
+    },
+    {
+      "s": "2016-12-31T23:59:60+00:00",
+      "format": "iso-datetime",
+      "isFormat": true,
+      "why": "23:59:60 at a zero offset"
+    },
+    {
+      "s": "2016-12-31T23:59:60-00:00",
+      "format": "iso-datetime",
+      "isFormat": true,
+      "why": "23:59:60 at the unknown-offset form, which is UTC"
+    },
+    {
+      "s": "2016-12-31T18:59:60-05:00",
+      "format": "iso-datetime",
+      "isFormat": true,
+      "why": "18:59:60-05:00 is 23:59:60 UTC"
+    },
+    {
+      "s": "2017-01-01T00:59:60+01:00",
+      "format": "iso-datetime",
+      "isFormat": true,
+      "why": "00:59:60+01:00 is 23:59:60 UTC on the day before"
+    },
+    {
+      "s": "2017-01-01T13:59:60+14:00",
+      "format": "iso-datetime",
+      "isFormat": true,
+      "why": "+14:00, the largest offset in use: 23:59:60 UTC on the day before"
+    },
+    {
+      "s": "2016-12-31T11:59:60-12:00",
+      "format": "iso-datetime",
+      "isFormat": true,
+      "why": "-12:00, the smallest offset in use: 23:59:60 UTC"
+    },
+    {
+      "s": "2017-01-01T05:29:60+05:30",
+      "format": "iso-datetime",
+      "isFormat": true,
+      "why": "a half-hour offset: 23:59:60 UTC on the day before"
+    },
+    {
+      "s": "2017-01-01T05:44:60+05:45",
+      "format": "iso-datetime",
+      "isFormat": true,
+      "why": "a quarter-hour offset: 23:59:60 UTC on the day before"
+    },
+    {
+      "s": "2017-01-01T23:58:60+23:59",
+      "format": "iso-datetime",
+      "isFormat": true,
+      "why": "the largest offset the grammar allows: 23:59:60 UTC on the day before"
+    },
+    {
+      "s": "2016-12-31T00:00:60-23:59",
+      "format": "iso-datetime",
+      "isFormat": true,
+      "why": "the smallest offset the grammar allows: 23:59:60 UTC"
+    },
+    {
+      "s": "2016-12-31T23:59:60.5Z",
+      "format": "iso-datetime",
+      "isFormat": true,
+      "why": "a fraction within the leap second at 23:59:60 UTC"
+    },
+    {
+      "s": "2016-12-31T18:59:60.999999999-05:00",
+      "format": "iso-datetime",
+      "isFormat": true,
+      "why": "a long fraction within the leap second at 23:59:60 UTC, with an offset"
+    },
+    {
+      "s": "2020-06-30T23:59:60Z",
+      "format": "iso-datetime",
+      "isFormat": true,
+      "why": "no leap second was inserted on this date; there is no table, so any date qualifies"
+    },
+    {
+      "s": "2024-02-29T23:59:60Z",
+      "format": "iso-datetime",
+      "isFormat": true,
+      "why": "a leap day, any date qualifies"
+    },
+    {
+      "s": "0000-01-01T00:59:60+01:00",
+      "format": "iso-datetime",
+      "isFormat": true,
+      "why": "23:59:60 UTC falls in the year before 0000; only the time of day is checked"
+    },
+    {
+      "s": "9999-12-31T23:59:60Z",
+      "format": "iso-datetime",
+      "isFormat": true,
+      "why": "the last representable day"
+    },
+    {
+      "s": "2020-06-15T12:30:60Z",
+      "format": "iso-datetime",
+      "isFormat": false,
+      "why": "second 60 at 12:30 UTC"
+    },
+    {
+      "s": "2016-12-31T00:00:60Z",
+      "format": "iso-datetime",
+      "isFormat": false,
+      "why": "second 60 at 00:00 UTC"
+    },
+    {
+      "s": "2016-12-31T22:59:60Z",
+      "format": "iso-datetime",
+      "isFormat": false,
+      "why": "second 60 at 22:59 UTC: hour 22"
+    },
+    {
+      "s": "2016-12-31T23:58:60Z",
+      "format": "iso-datetime",
+      "isFormat": false,
+      "why": "second 60 at 23:58 UTC: minute 58"
+    },
+    {
+      "s": "2016-12-31T23:59:60+01:00",
+      "format": "iso-datetime",
+      "isFormat": false,
+      "why": "23:59:60+01:00 is 22:59:60 UTC"
+    },
+    {
+      "s": "2016-12-31T23:59:60-01:00",
+      "format": "iso-datetime",
+      "isFormat": false,
+      "why": "23:59:60-01:00 is 00:59:60 UTC on the day after"
+    },
+    {
+      "s": "2016-12-31T23:59:60-12:00",
+      "format": "iso-datetime",
+      "isFormat": false,
+      "why": "23:59:60-12:00 is 11:59:60 UTC on the day after"
+    },
+    {
+      "s": "2016-12-31T23:59:60+14:00",
+      "format": "iso-datetime",
+      "isFormat": false,
+      "why": "23:59:60+14:00 is 09:59:60 UTC"
+    },
+    {
+      "s": "2016-12-31T18:59:60+05:00",
+      "format": "iso-datetime",
+      "isFormat": false,
+      "why": "the offset is subtracted, not added: 18:59:60+05:00 is 13:59:60 UTC"
+    },
+    {
+      "s": "2017-01-01T00:59:60-01:00",
+      "format": "iso-datetime",
+      "isFormat": false,
+      "why": "the offset is subtracted, not added: 00:59:60-01:00 is 01:59:60 UTC"
+    },
+    {
+      "s": "2017-01-01T13:59:60+13:59",
+      "format": "iso-datetime",
+      "isFormat": false,
+      "why": "offset minutes count: 13:59:60+13:59 is 00:00:60 UTC"
+    },
+    {
+      "s": "2017-01-01T00:59:60+01:30",
+      "format": "iso-datetime",
+      "isFormat": false,
+      "why": "offset minutes count: 00:59:60+01:30 is 23:29:60 UTC"
+    },
+    {
+      "s": "2016-12-31T23:59:60.5+01:00",
+      "format": "iso-datetime",
+      "isFormat": false,
+      "why": "a fraction does not rescue a leap second at 22:59:60 UTC"
+    },
+    {
+      "s": "2016-12-31T23:59:60",
+      "format": "iso-datetime",
+      "isFormat": false,
+      "why": "no offset, still refused"
+    },
+    {
+      "s": "2016-12-31T23:59:60+24:00",
+      "format": "iso-datetime",
+      "isFormat": false,
+      "why": "offset hour 24, still refused"
+    },
+    {
+      "s": "2016-12-31T23:59:61Z",
+      "format": "iso-datetime",
+      "isFormat": false,
+      "why": "second 61, still refused at 23:59 UTC"
+    },
+    {
+      "s": "2016-12-31T23:59:59Z",
+      "format": "iso-datetime",
+      "isFormat": true,
+      "why": "second 59 at 23:59 UTC is unaffected"
+    },
+    {
+      "s": "2016-12-31T23:59:59+01:00",
+      "format": "iso-datetime",
+      "isFormat": true,
+      "why": "second 59 at 23:59 with an offset is unaffected"
+    },
+    {
+      "s": "2016-12-31T23:59:00-05:00",
+      "format": "iso-datetime",
+      "isFormat": true,
+      "why": "second 00 at 23:59 with an offset is unaffected"
+    },
+    {
+      "s": "2020-06-15T12:30:59.999Z",
+      "format": "iso-datetime",
+      "isFormat": true,
+      "why": "a fraction of a second other than 60 is unaffected"
     },
     {
       "s": "a@example.test",
