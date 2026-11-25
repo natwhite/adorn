@@ -302,6 +302,59 @@ describe('Format(name) for the named formats', () => {
         }
         expect(() => StringContracts.Format('sha')).toThrow(/unknown format 'sha'/);
     });
+
+    it('refuses an unknown or inherited name, from Format() and at rehydration (RELEASE-REVIEW finding 4)', () => {
+        // An inherited name used to reach a prototype function: Format('constructor') returned Object(), and a
+        // rehydrated {format: 'constructor'} threw `format.test is not a function` on every call.
+        for (const name of ['constructor', 'toString', 'hasOwnProperty', '__proto__']) {
+            expect(() => StringContracts.Format(name)).toThrow(/unknown format/);
+        }
+        for (const name of ['constructor', 'toString', '__proto__', 'bogus', 'uuid', 7]) {
+            expect(() =>
+                constraintFromJSON({kind: 'string', constraint: 'format', params: {format: name}} as never),
+            ).toThrow(/Constraint 'format': unknown format/);
+        }
+        const hex = constraintFromJSON({
+            kind: 'string',
+            constraint: 'format',
+            params: {format: 'hex'},
+        } as never);
+        expect(hex.predicate('c0ffee')).toBe(true);
+        expect(hex.describe()).toBe('a hexadecimal string');
+    });
+});
+
+describe('Email schema follows its params (RELEASE-REVIEW finding 3)', () => {
+    const OLD_EMAIL = {source: '^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$', flags: ''};
+
+    it("Email() and its JSON round trip emit format: 'email'", () => {
+        expect(StringContracts.Email().schema!()).toEqual({type: 'string', format: 'email'});
+        const back = constraintFromJSON(JSON.parse(JSON.stringify(StringContracts.Email())));
+        expect(back.schema!()).toEqual({type: 'string', format: 'email'});
+    });
+
+    it('a 0.1.1-serialised Email keeps its stored pattern, and its schema says so rather than format', () => {
+        const old = constraintFromJSON({
+            kind: 'string',
+            constraint: 'email',
+            params: {pattern: OLD_EMAIL},
+        } as never);
+        // The stored (looser) pattern is what is enforced...
+        expect(old.predicate('a@b.c')).toBe(true);
+        // ...so the fragment states it; format: 'email' would reject a@b.c (the DEC-029 over-claim).
+        expect(old.schema!()).toEqual({type: 'string', pattern: OLD_EMAIL.source});
+        expect(new RegExp(OLD_EMAIL.source).test('a@b.c')).toBe(true);
+    });
+
+    it('a custom pattern emits that pattern, and a flagged one degrades to {type: string}', () => {
+        expect(StringContracts.emailConstraint({pattern: {source: '.*', flags: ''}}).schema!()).toEqual({
+            type: 'string',
+            pattern: '.*',
+        });
+        expect(StringContracts.emailConstraint({pattern: {source: '^a@b$', flags: 'i'}}).schema!()).toEqual({
+            type: 'string',
+        });
+    });
 });
 
 // ---------------------------------------------------------------------------

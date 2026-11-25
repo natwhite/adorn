@@ -15,10 +15,11 @@
  * reaches is a primitive, an array, or an object whose own properties are enumerable data properties (no
  * getter, proxy, or non-enumerable own property: a decoded JSON request, or a plain object built from one), and
  * every clause the normaliser cannot see into (a `Satisfies`, a consumer's descriptor) is pure and does not
- * throw. On data a relation is two-valued and total, which the reordering rules need. Off it two things break,
- * both pinned by tests: a throwing child makes `All`/`Any` order-sensitive (they short-circuit left to right),
- * and `Equal` is not symmetric when one side has a non-enumerable own property (an `Error` with an enumerable
- * `code`). Every rule that does not reorder is exact on any bindings.
+ * throw. On data a relation is two-valued and total, which the reordering rules need. Off it one thing breaks,
+ * pinned by a test: a throwing child makes `All`/`Any` order-sensitive (they short-circuit left to right), so
+ * sorting and absorbing their children needs the domain. `Equal` is symmetric (the same set of own enumerable
+ * keys on both sides, array holes compared), so sorting its operands, like every rule that does not reorder, is
+ * exact on any bindings whose reads are pure and do not throw (no stateful getter or proxy trap on the path).
  *
  * ## The rules
  *
@@ -96,7 +97,7 @@ const isObject = (v: unknown): v is Record<string, unknown> =>
 const isNode = (v: unknown): v is Node =>
     isObject(v) && typeof v.constraint === 'string' && typeof v.kind === 'string' && isObject(v.params);
 
-/** Mirrors `evaluate` in `relation.ts`: an operand with `ref` is a reference, otherwise its `value` is read. */
+/** Mirrors `evaluate` in `operand.ts`: an operand with `ref` is a reference, otherwise its `value` is read. */
 function isOperand(v: unknown): v is Operand {
     if (!isObject(v)) return false;
     if ('ref' in v) {

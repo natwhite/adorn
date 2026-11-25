@@ -151,7 +151,13 @@ function same(a: unknown, b: unknown, seen: Map<object, Set<object>> = new Map()
     if (arrays) {
         const left = a as unknown[];
         const right = b as unknown[];
-        return left.length === right.length && left.every((item, i) => same(item, right[i], seen));
+        if (left.length !== right.length) return false;
+        // An index loop, not `every`: `every` skips holes, so `[, 1]` equalled `[2, 1]` one way round and not
+        // the other (RELEASE-REVIEW finding 6). A hole reads `undefined`, as a reference to it does.
+        for (let i = 0; i < left.length; i++) {
+            if (!same(left[i], right[i], seen)) return false;
+        }
+        return true;
     }
     const left = a as Record<string, unknown>;
     const right = b as Record<string, unknown>;
@@ -195,10 +201,16 @@ const HOLDS: Readonly<Record<CompareOp, (a: unknown, b: unknown) => boolean>> = 
 export const compareRelation = defineConstraint<CompareParams>({
     kind: 'generic',
     constraint: 'relation.compare',
-    derive:
-        ({op, left, right}) =>
-        bindings =>
-            HOLDS[op](evaluate(left, bindings), evaluate(right, bindings)),
+    // `op` is checked by an own-property lookup, at construction and at rehydration: an inherited name
+    // (`constructor`, `toString`) would otherwise be called as the comparison and its truthy result make the
+    // clause always hold, and an unknown one would throw on every call (RELEASE-REVIEW finding 4).
+    derive: ({op, left, right}) => {
+        if (typeof op !== 'string' || !Object.prototype.hasOwnProperty.call(HOLDS, op)) {
+            throw new TypeError(`relation.compare: unknown operator ${String(op)}`);
+        }
+        const holds = HOLDS[op];
+        return bindings => holds(evaluate(left, bindings), evaluate(right, bindings));
+    },
     describe: ({op, left, right}) => `${render(left)} ${SYMBOL[op]} ${render(right)}`,
 });
 

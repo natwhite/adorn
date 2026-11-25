@@ -154,10 +154,12 @@ revived.predicate({args: [1, 2]});                    // true
 revived.predicate({args: [3, 2]});                    // false
 ```
 
-**Bring your own rule language.** The built-in vocabulary is a convenience; any descriptor is a clause. Define
-one with `defineConstraint` whose predicate reads `RequiresBindings` or `EnsuresBindings`, pass it as
-`{relation: d}`, and adorn holds it as data on every path, with your `constraint` name and `describe()` in the facts. This also covers what the
-built-in vocabulary does not, such as arithmetic:
+**Bring your own rule language.** The built-in vocabulary is a convenience; any descriptor over the bindings is a
+clause. Define one with `defineConstraint` (kind `'generic'`) whose predicate reads `RequiresBindings` or
+`EnsuresBindings`, pass it as `{relation: d}`, and adorn holds it as data on every path, with your `constraint` name and `describe()` in the facts. A
+single-value descriptor of kind `'number'` or `'string'` (such as `Between(0, 10)`) is refused as `{relation: d}`, since
+the bindings record is never a number or a string; check one argument with `R.Satisfies(R.Arg(0), d)` instead. This
+also covers what the built-in vocabulary does not, such as arithmetic:
 
 ```ts
 import {contract, defineConstraint} from 'adorn';

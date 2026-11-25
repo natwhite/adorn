@@ -371,22 +371,29 @@ function prepareRun(options: FuzzOptions): PreparedRun {
     const methodName = String(method);
 
     const entry = findMethodEntry(target, method);
-    // A method carrying ONLY a cross-parameter `@Requires` (no per-position constraint) has no recorded
-    // parameters: a closure records nothing in the contract band `getContractsForClass` reads, and a relation
-    // (DEC-098) gives the method an entry whose `params` is empty. It IS contracted — but its argument arity is
-    // unrecoverable without a per-position decorator (Q-10), so it cannot be fuzzed. Say so accurately rather
-    // than the misleading "no contract recorded" (the DEC-057 review, finding F) or "the accepted set is too
-    // narrow" (REVIEW-098 finding 4: a zero-argument tuple never satisfies a relation over args).
+    // A method carrying ONLY a cross-parameter `@Requires` or `@Ensures` (no per-position constraint) has no
+    // recorded parameters: a closure records nothing in the contract band `getContractsForClass` reads, and a
+    // relation (DEC-098) gives the method an entry whose `params` is empty. It IS contracted — but its argument
+    // arity is unrecoverable without a per-position decorator (Q-10), so it cannot be fuzzed. Say so accurately
+    // rather than the misleading "no contract recorded" (the DEC-057 review, finding F), "the accepted set is
+    // too narrow" (REVIEW-098 finding 4: a zero-argument tuple never satisfies a relation over args), or a
+    // postcondition violation with counterexample `[]` (RELEASE-REVIEW finding 2: a relational `@Ensures` run
+    // on zero arguments blames the callee for inputs no caller supplies).
     const relationWithoutParams =
         !!entry &&
         entry.contract.params.length === 0 &&
-        getEffectivePreconditions(entry.target, method).some(p => p.relation !== undefined);
+        (getEffectivePreconditions(entry.target, method).some(p => p.relation !== undefined) ||
+            getEffectivePostconditions(entry.target, method).some(p => p.relation !== undefined));
     if (!entry || relationWithoutParams) {
-        const reason = methodHasPreconditions(target, method)
-            ? `${className}.${methodName} declares a cross-parameter @Requires but no per-position ` +
+        const reason = relationWithoutParams
+            ? `${className}.${methodName} declares a cross-parameter relation but no per-position ` +
               'constraint, so its argument arity cannot be recovered to generate inputs (Q-10). Add a ' +
-              'per-position decorator to make it fuzzable; the precondition is still enforced at runtime.'
-            : `no contract recorded for ${className}.${methodName}`;
+              'per-position decorator to make it fuzzable; the contract is still enforced at runtime.'
+            : methodHasPreconditions(target, method)
+              ? `${className}.${methodName} declares a cross-parameter @Requires but no per-position ` +
+                'constraint, so its argument arity cannot be recovered to generate inputs (Q-10). Add a ' +
+                'per-position decorator to make it fuzzable; the precondition is still enforced at runtime.'
+              : `no contract recorded for ${className}.${methodName}`;
         return {
             declined: declinedResult(className, methodName, false, [], reason, [], 'weak-invariant'),
         };

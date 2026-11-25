@@ -131,15 +131,26 @@ describe('the rules', () => {
     });
 
     it('leaves a built-in identity with params the vocabulary does not build opaque', () => {
-        // An unknown `op` over two literals: not folded (there is no meaning to evaluate), and a Not stays a Not.
+        // An operand with neither `ref` nor `value` (it reads undefined): not folded or reordered, since the
+        // normaliser does not read it as an operand, and a Not stays a Not.
+        const odd = {
+            kind: 'generic' as const,
+            constraint: 'relation.compare',
+            params: {op: 'gt', left: {}, right: {value: 1}},
+        };
+        expect(JSON.stringify(normalise(odd))).toBe(JSON.stringify(odd));
+        const negated = {kind: 'generic' as const, constraint: 'relation.not', params: {clause: odd}};
+        expect(JSON.stringify(normalise(negated))).toBe(JSON.stringify(negated));
+    });
+
+    it('throws on an unknown compare operator, as rehydration does (RELEASE-REVIEW finding 4)', () => {
+        // Before the fix an unknown `op` was kept opaque and its descriptor threw on every call.
         const odd = {
             kind: 'generic' as const,
             constraint: 'relation.compare',
             params: {op: 'approx', left: {value: 1}, right: {value: 1}},
         };
-        expect(JSON.stringify(normalise(odd))).toBe(JSON.stringify(odd));
-        const negated = {kind: 'generic' as const, constraint: 'relation.not', params: {clause: odd}};
-        expect(JSON.stringify(normalise(negated))).toBe(JSON.stringify(negated));
+        expect(() => normalise(odd)).toThrow(/relation\.compare: unknown operator approx/);
     });
 
     it('returns an ordinary descriptor that round-trips, and is idempotent', () => {
