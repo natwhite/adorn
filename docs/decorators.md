@@ -88,6 +88,21 @@ Numeric: `GreaterThan` · `GreaterThanEqual` · `LessThan` · `LessThanEqual` ·
 violation, never a bare `TypeError`) — which matters because a fuzzer feeds it those first and a schema claims a
 `type` on the strength of it.
 
+- **Lengths count Unicode code points**, the count JSON Schema's `minLength`/`maxLength` use, so the check and
+  the schema it emits agree. A surrogate pair is one character (and so is a lone surrogate); a grapheme is not
+  (`'👍🏽'` is two), and nothing is normalised (a decomposed `'é'` is two). *Changed after 0.1.1:* these used to
+  count UTF-16 code units (`.length`). Only strings with characters outside the Basic Multilingual Plane are
+  affected: `MinLength(2)` now refuses `'😀'`, and `MaxLength(1)` now accepts it. `Matches` is your own regex
+  and reads the string as its flags say.
+- **`@Email` checks a stated simple shape**, not RFC 5322 and not deliverability: `local@domain` with one `@`, a
+  dot-atom local part of at most 64 characters, two or more domain labels ending in a label of 2 to 63 letters,
+  at most 254 characters in all, ASCII only (an internationalised domain must be in punycode). Its schema
+  fragment is `{type: 'string', format: 'email'}`. *Changed after 0.1.1:* it used to accept anything shaped
+  "something, an `@`, something with a dot" and emitted a `pattern`; `a@b.c`, `..@..x` and non-ASCII addresses
+  are now refused.
+- **`@Url(protocols?)`** asks the WHATWG URL parser and then checks the scheme (`http:`/`https:` by default).
+  `@Format('url-http')` is a different, stricter written shape; see below.
+
 - **`@OneOf([...])`** — a reified enum/membership constraint, type-agnostic. Projects to `{enum: [...]}`, the
   LLM constrained-decoding target several providers honour; strict `===` membership.
 - **`@Const(value)`** — the single-literal sibling of `@OneOf`: projects to `{const: value}`.
@@ -105,6 +120,34 @@ violation, never a bare `TypeError`) — which matters because a fuzzer feeds it
 - **String formats** — `@Uuid` · `@DateTime` · `@Ipv4`, and `@Format(name)` as a keyed alias. Each is a
   **validating** descriptor whose predicate is at-least-as-strict as the `format` keyword it emits, so the schema
   never over-claims. `date-time` uses strict RFC-3339 with real-calendar validation, not `Date.parse`.
+  - **`@DateTime` accepts a leap second only at 23:59:60 UTC**, after applying the offset, on any date (there is
+    no leap-second table): `2016-12-31T18:59:60-05:00` and `2016-12-31T23:59:60.5Z` pass. *Changed after
+    0.1.1:* second 60 used to pass at any time, so `2020-06-15T12:30:60Z` and `2016-12-31T23:59:60+01:00` are
+    now refused.
+  - **`@Ipv4` refuses an octet with a leading zero** (`010.0.0.1`), as the JSON Schema `ipv4` format does; `0`
+    itself is fine. *Changed after 0.1.1:* leading zeros used to pass.
+  - **`@Format(name)`** takes `uuid`, `date-time`, `ipv4`, `email` and `iso-datetime` (the same descriptors as
+    `@Uuid`, `@DateTime`, `@Ipv4`, `@Email`, and `@DateTime` again), plus these named formats. Each reads the
+    whole string and accepts ASCII only:
+
+    | Name | Accepts | Schema fragment |
+    | --- | --- | --- |
+    | `hex` | one or more of `0-9`, `a-f`, `A-F` (no `0x`) | exact `pattern` |
+    | `lowercase-hex` | one or more of `0-9`, `a-f` | exact `pattern` |
+    | `digits` | one or more ASCII digits (no sign, no point) | exact `pattern` |
+    | `ascii-letters` | one or more of `A-Z`, `a-z` | exact `pattern` |
+    | `iso-date` | an RFC 3339 full-date `YYYY-MM-DD` that exists | `format: 'date'` |
+    | `e164-phone` | `+`, a digit 1-9, then 1 to 14 more digits, no spaces | exact `pattern` |
+    | `url-http` | `http://` or `https://` (lower case), a host name or IPv4 address, an optional port, an optional path/query/fragment of printable ASCII | `pattern: '^https?://'` only |
+
+    An unknown name throws at decoration and lists the supported names.
+- **Literal text, dates and durations have no parameter decorator.** `StringContracts.StartsWith` /
+  `EndsWith` / `Contains` and `TimeContracts.Date` / `Timestamp` / `Duration` are descriptors (see the
+  [functional API](functional-api.md#strings-lengths-literal-text-and-named-formats)). On a decorated method,
+  apply one to an argument with a relation, `@Requires(R.Satisfies(R.Arg(0), TimeContracts.Timestamp()))`, which
+  is enforced and documented but, like every relation, not projected into a tool schema. On a field, use
+  `@CreateFieldDecorator(TimeContracts.Timestamp())`. With `contract()` or `toolSchemaFrom` they go in `params`
+  like any descriptor, and do appear in the schema.
 
 > `@Positive()` / `@Negative()` / `@NonNegative()` / `@NonPositive()` were **removed** — a name can't carry a
 > boundary. Write the boundary you mean: `@GreaterThan(0)`, `@LessThan(0)`, etc.
@@ -245,6 +288,38 @@ The vocabulary is `RelationContracts`, also reachable as `Contracts.relation` wi
   Any other pair, a missing value included, satisfies no ordering. So `Not(LessThan(a, b))` is **not** the same
   as `GreaterThanEqual(a, b)`: for `1` and `'2'` the first is true and the second is false.
 - A clause that throws fails, as every pre/postcondition predicate does.
+
+**Dates and times.** Because the orderings compare strings by code units, they get time values wrong:
+`2026-11-24T13:00:00+02:00` is an hour *before* `2026-11-24T12:00:00Z` but sorts after it, and `'PT90M' <
+'PT2H'` is false. `TimeContracts.LessThan('timestamp', a, b)` and its siblings read both operands as dates,
+timestamps or durations and compare the instants or lengths. Pass one as `{relation: d}`, or inside `R.All`:
+
+```ts
+import {Contract, Requires, Ensures, RelationContracts as R, TimeContracts as T} from 'adorn';
+
+@Contract()
+class Calendar {
+    @Requires(R.Satisfies(R.Arg(0), T.Timestamp()))
+    @Requires(R.Satisfies(R.Arg(1), T.Duration({min: 'PT15M', max: 'PT8H'})))
+    @Ensures({relation: T.GreaterThan('timestamp', R.Result(), R.Arg(0)), description: 'ends after it starts'})
+    endOf(start: string, length: string): string {
+        const at = T.parseTimestamp(start);
+        const len = T.parseDuration(length);
+        if (!at.ok || !len.ok) throw new Error('checked by the preconditions');
+        return new Date(at.ms + len.ms).toISOString();
+    }
+}
+
+const calendar = new Calendar();
+calendar.endOf('2026-11-24T09:00:00+01:00', 'PT90M');   // → '2026-11-24T09:30:00.000Z'
+calendar.endOf('2026-11-24T09:00:00', 'PT90M');
+// throws: Calendar.endOf did not satisfy the precondition "args[0] is an RFC 3339 timestamp"
+calendar.endOf('2026-11-24T09:00:00Z', 'PT5M');
+// throws: ... "args[1] is an ISO 8601 duration (weeks, or days, hours, minutes and seconds) at least PT15M and at most PT8H"
+```
+
+The time kinds, their bounds, and the comparison semantics are described under
+[Dates, timestamps and durations](functional-api.md#dates-timestamps-and-durations).
 
 **Pre-state.** Without a `capture`, a postcondition reads the arguments as they are *after* the call. In the
 example, `withdraw` mutates `account`, so `LessThan(Result(), Arg(0, 'balance'))` would compare the new balance

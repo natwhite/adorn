@@ -38,6 +38,49 @@ Three deliberate shape decisions the tool schema makes:
 - **`additionalProperties: false`** — a method's parameter set is closed. This is the one keyword the tool schema
   asserts that runtime enforcement doesn't itself check, labelled honestly as producer-steering.
 
+### String and time fragments
+
+Each descriptor emits the strongest fragment that never claims more than its check enforces. Where no keyword
+says exactly what the check does, the fragment says less and enforcement does the rest:
+
+```ts
+import {StringContracts as S, TimeContracts as T} from 'adorn';
+import {toolSchemaFrom} from 'adorn/schema';
+
+toolSchemaFrom({
+    name: 'book',
+    description: 'Book a slot.',
+    params: {
+        email: S.Email(),
+        startsAt: T.Timestamp({min: '2026-01-01T00:00:00Z'}),
+        day: T.Date(),
+        ref: S.StartsWith('BK-'),
+        phone: S.Format('e164-phone'),
+    },
+});
+// {title: 'book', description: 'Book a slot.', type: 'object',
+//  properties: {
+//    day: {type: 'string', format: 'date'},
+//    email: {type: 'string', format: 'email'},
+//    phone: {type: 'string', pattern: '^\\+[1-9][0-9]{1,14}$'},
+//    ref: {type: 'string', pattern: '^BK-'},
+//    startsAt: {type: 'string', format: 'date-time'},
+//  },
+//  required: ['email', 'startsAt', 'day', 'ref', 'phone'], additionalProperties: false}
+```
+
+- `Email()` emits `format: 'email'`. *Changed after 0.1.1:* it used to emit a `pattern`.
+- `StartsWith` / `EndsWith` / `Contains` emit an anchored, escaped `pattern`, or only `type` when the literal
+  holds a character outside the Basic Multilingual Plane.
+- The named formats `hex`, `lowercase-hex`, `digits`, `ascii-letters` and `e164-phone` emit their exact
+  `pattern`; `iso-date` emits `format: 'date'`; `url-http` emits only `pattern: '^https?://'`, since
+  `format: 'uri'` would accept less than the check does.
+- `MinLength` / `MaxLength` emit `minLength` / `maxLength`, which count code points, as the check now does.
+- `Date()` emits `format: 'date'`; `Timestamp()` emits `format: 'date-time'`, which also admits the leap seconds
+  and sub-millisecond fractions the check refuses; `Duration()` emits its grammar as a `pattern`, not
+  `format: 'duration'` (a different grammar). The `min` / `max` time bounds have no keyword, so they are left to
+  enforcement; they still appear in the descriptor's `describe()` text and so in its violation message.
+
 ## OpenAI strict mode
 
 OpenAI's [strict function calling](https://platform.openai.com/docs/guides/function-calling) requires that
@@ -81,10 +124,11 @@ fail every ordering), and different normal forms prove nothing.
 
 ```ts
 import {RelationContracts as R} from 'adorn';
-import {sameNormalForm} from 'adorn/introspection';
+import {normalise, sameNormalForm} from 'adorn/introspection';
 
 const before = R.Not(R.Any(R.Equal(R.Arg(0), 'a'), R.Equal(R.Arg(0), 'b')));
 const after = R.All(R.NotEqual('b', R.Arg(0)), R.NotEqual(R.Arg(0), 'a'));
+normalise(before).describe(); // 'args[0] != "a" and args[0] != "b"'
 sameNormalForm(before, after); // true
 sameNormalForm(R.Not(R.LessThan(R.Arg(0), 0)), R.GreaterThanEqual(R.Arg(0), 0)); // false: Arg(0) may be a string
 ```

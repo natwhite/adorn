@@ -13,7 +13,8 @@ around-shaped `ObservationSink`; the enforcement weave emits **value-free violat
 through it, and `@Observe` emits completions carrying pre-disclosed values (redacted by default — *"seeing ≠
 emitting"*). `settle` is the shared sync/thenable/observable settling classifier; `RETURN_INDEX` marks the return
 value; `nextCallId` is the one shared correlation-id sequence a consumer's own emitter draws from (below);
-`consoleObservationSink` is a ready-made opt-in JSON-to-console sink. The event union (`ObservationEvent`,
+`consoleObservationSink` is a ready-made opt-in JSON-to-console sink; `numericBoundOf` reads a violation's
+facts as a declared numeric bound ([below](#reading-a-numeric-bound-refusal)). The event union (`ObservationEvent`,
 `ViolationFacts`, `EmittedValue`, `Settlement<T>`, …) is exported and additive.
 
 > Installing a sink stays on the root (`setObservationSink` is a configuration verb, like `setViolationPolicy`);
@@ -52,6 +53,64 @@ but its correlated `completed` event *ends* it — matched by `callId`. Do **not
 every async span is flat (it closes before the promise settles). Because
 [`createOtelSink`](add-ons.md) maps *only* the public `ObservationSink`, a well-formed event you emit this way
 becomes an OTel span/metric with no decorator in sight.
+
+### Reading a numeric-bound refusal
+
+A violation's facts name the rule that refused by identity and params, so whether a refusal was a declared
+numeric bound can be read from them without parsing a message. `numericBoundOf(facts)` (from `adorn/observe`)
+takes the facts of a `contract.checked` verdict, of a `violation` event (its `violation` field), or of
+`violationFromCheck`, and returns where the bound is and which bound refused, or `undefined` for any other
+refusal:
+
+```ts
+import {contract, NumberContracts as N, ObjectContracts as O} from 'adorn';
+import {numericBoundOf} from 'adorn/observe';
+
+const price = contract.checked(
+    {params: [O.Fields({inputTokens: [N.Integer(), N.Between(0, 1e9)]})]},
+    (usage: {inputTokens: number}) => usage.inputTokens * 2,
+);
+
+const over = price({inputTokens: 2e9});
+if (!over.ok && over.band !== 'body') {
+    over.facts.rejectedBy;   // {kind: 'number', constraint: 'between', params: {min: 0, max: 1000000000}}
+    numericBoundOf(over.facts);
+    // {path: ['args', 0, 'inputTokens'],
+    //  lower: {limit: 0, inclusive: true}, upper: {limit: 1000000000, inclusive: true}}
+}
+
+const fraction = price({inputTokens: 1.5});
+if (!fraction.ok && fraction.band !== 'body') {
+    numericBoundOf(fraction.facts);   // undefined: `integer` refused it, not the bound
+}
+```
+
+- **`path`** is root first, in the [relational-clause](decorators.md#relational-clauses) vocabulary:
+  `['args', 0, 'inputTokens']` for a parameter (its index, then the key inside it), `['result', ...]` for the
+  return value, or the relation's own reference.
+- **`lower` / `upper`** are the sides the rule declares, each with its `limit` and whether it is `inclusive`.
+- It recognises `Between`, `GreaterThan`, `GreaterThanEqual`, `LessThan` and `LessThanEqual` (and their
+  decorators), through `Nullable`, and the relations that bound one reference by a number:
+  `R.LessThanEqual(R.Arg(0), 100)` gives `{path: ['args', 0], upper: {limit: 100, inclusive: true}}`, and
+  `R.Satisfies(R.Arg(0, 'n'), N.GreaterThan(0))` gives `{path: ['args', 0, 'n'], lower: {limit: 0, inclusive:
+  false}}`.
+
+What it cannot say:
+
+- **The value.** Facts never carry the value (they are value-free), and every built-in bound also refuses a
+  non-number, so `Between` refusing `'abc'` reads as a bound refusal. Put the type rule first, as in the
+  example (`[N.Integer(), N.Between(0, 1e9)]`): a non-number is then refused by `integer`, and a bound answer
+  means a number outside the range. For a `params` or `requires` failure the caller still holds the arguments,
+  and `path` says where to look.
+- **Which side of a `Between`** was crossed, for the same reason. Both sides are reported.
+- **Which clause of a connective failed.** `R.All(R.GreaterThanEqual(x, 0), R.LessThanEqual(x, 1e9))` reads
+  `undefined`. Write `R.Satisfies(x, N.Between(0, 1e9))`, or one clause per bound.
+
+The inner rule is available on its own too. When a refusal happens inside `Fields`, `ArrayOf`, `Dictionary` or
+`Shape`, the facts' `constraint`, `params` and `expectation` still name the outer rule (they stay the stable
+grouping key, the event's `error.type`), and `rejectedBy` names the innermost rule that refused at `path`. It is
+absent when no single rule refused, such as a missing required field. Decorated composite parameters and
+`@Returns` report `path` and `rejectedBy` the same way as `contract()` and `Verify.check`.
 
 ## `@Sensitive` / `@Telemetry` and safe-by-default redaction
 

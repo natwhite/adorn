@@ -163,8 +163,8 @@ it uses and a bundler can tree-shake the rest. Each subpath also exports the Typ
 | --- | --- |
 | `adorn` | Decorators; the descriptor factories + the `Contracts` facade; `contract` / `contract.checked`; `Verify` / `Enforce`; `defineConstraint`; and the configuration setters (`setViolationPolicy`, `setObservationSink`, …). |
 | `adorn/schema` | The projections — `toolSchemaForMethod`, `toolSchemaFrom`, `schemaForClass`, and the docs generators. |
-| `adorn/introspection` | The registry reads (`getContractsForClass`, `getEffective*`) and the shared evaluators. |
-| `adorn/observe` | Observation plumbing — `getObservationSink`, `nextCallId`, `settle`, `violationFromCheck`, and the `ObservationSink` model. |
+| `adorn/introspection` | The registry reads (`getContractsForClass`, `getEffective*`), the shared evaluators, and `normalise` / `sameNormalForm` for comparing relational clauses. |
+| `adorn/observe` | Observation plumbing — `getObservationSink`, `nextCallId`, `settle`, `violationFromCheck`, `numericBoundOf`, and the `ObservationSink` model. |
 | `adorn/privacy` | The telemetry / privacy-review projection — `telemetryForClass`, `generateTelemetryReport`. |
 | `adorn/otel` | An OpenTelemetry `ObservationSink` (optional peer `@opentelemetry/api`). |
 | `adorn/test` | Property-based testing from descriptors (optional peer `fast-check`). |
@@ -204,6 +204,8 @@ public surface is pinned by a test, and the suite is green.
 - `@Sensitive` / `@Telemetry` plus safe-by-default redaction, the sensitive-flow detector, and the CLI.
 - The co-equal descriptor-first path — `Verify`, `contract()`, `toolSchemaFrom`, `defineConstraint`, the
   `*Contracts` namespaces and the `Contracts` facade — the same enforcement and projections with no decorators.
+- Dates, timestamps and durations compared as instants and lengths (`TimeContracts`), and literal-text and
+  named-format string descriptors.
 
 **On the roadmap** — a TC39 standard-decorators adapter (`adorn/standard`) beside the legacy one, consumer-facing
 JSDoc carried into `dist`, and string-format fuzzing arbitraries. A few known limitations (minification degrades
