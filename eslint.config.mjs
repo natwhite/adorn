@@ -39,7 +39,8 @@ export default tseslint.config(
         // Build output, dependencies, and coverage are never linted.
         // `spike/**` is throwaway feasibility-spike code (docs/sensitive-flow-spike.md), kept
         // out of the build by tsconfig `exclude` and out of the linter here.
-        ignores: ['**/dist/**', 'node_modules/**', 'coverage/**', 'spike/**'],
+        // `.claude/` holds local agent worktrees (whole checkouts of this repo), linted in their own checkout.
+        ignores: ['**/dist/**', 'node_modules/**', 'coverage/**', 'spike/**', '.claude/**'],
     },
 
     js.configs.recommended,

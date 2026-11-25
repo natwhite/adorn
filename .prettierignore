@@ -7,6 +7,9 @@ package-lock.json
 # build (tsconfig) and the linter (eslint.config.mjs) for the same reason.
 spike/
 
+# Local agent worktrees and state (whole checkouts of this repo); formatted in their own checkout.
+.claude/
+
 # Markdown is hand-maintained and deliberately outside Prettier's reach.
 #
 # These documents carry information in their layout that Prettier would flatten:
