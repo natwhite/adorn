@@ -21,7 +21,8 @@ All notable changes to this project are documented here. The format is based on
   and the same in `contract({requires, ensures})`. It is enforced exactly as a closure is, and it also names
   itself in the violation message and facts, appears in generated docs, and round-trips through JSON. Any
   descriptor over the call's bindings works when passed as `{relation: d}`, so a consumer can bring its own rule
-  language; only the built-in `relation.*` clauses may be passed bare. A bare descriptor that is not a built-in
+  language; a single-value descriptor of kind `number` or `string` is refused there, since the bindings
+  record is never one (use `RelationContracts.Satisfies(Arg(i), d)`). Only the built-in `relation.*` clauses may be passed bare. A bare descriptor that is not a built-in
   relation keeps its earlier meaning (a `{predicate}` clause, so `ensures: [NumberContracts.GreaterThan(0)]` still
   checks the result). `Equal` walks only arrays and plain objects, compares a `Date` by its time, and compares any
   other object by identity.
@@ -33,19 +34,21 @@ All notable changes to this project are documented here. The format is based on
   `contract.checked` verdict's `facts`, or a `violation` event's, and returns where the bound is and which bound
   refused (`{path: ['args', 0, 'inputTokens'], lower: {limit: 0, inclusive: true}, upper: {limit: 1e9, inclusive:
   true}}`). Any other refusal returns `undefined`. To support it, a failure inside `Fields`/`ArrayOf`/`Dictionary`/`Shape` now
-  names the inner rule that refused as `rejectedBy` (on `CheckResult` and `ViolationFacts`). `Verify.check`
-  failures carry the rule's `params`, so `violationFromCheck` no longer reports `params: {}`. Decorated composite
+  names the inner rule that refused as `rejectedBy` (on `CheckResult` and `ViolationFacts`). Decorated composite
   parameters and `@Returns` now report `path` in their violation facts too.
 - `adorn/package.json` is now in the exports map, so a consumer can read the installed version
   (`require('adorn/package.json').version`) to record which adorn it ran, without asking git. The
   executable-docs check reads it from the packed artifact under both `require` and `import`.
 - **Literal-text string descriptors**: `StringContracts.StartsWith(prefix)`, `EndsWith(suffix)` and
   `Contains(part)` (also `Contracts.string.startsWith`/`endsWith`/`contains`). They compare UTF-16 code units
-  (case-sensitive, no normalisation or trimming) and project to an escaped, anchored `pattern`.
+  (case-sensitive, no normalisation or trimming) and project to a `pattern` with the literal escaped: anchored
+  with `^` for `StartsWith` and `$` for `EndsWith`, unanchored for `Contains`. A literal holding a surrogate
+  projects to `{type: 'string'}` instead, since a `u`-flag validator would match it by code points.
 - **Named string formats**: `Format(name)` now also takes `hex`, `lowercase-hex`, `digits`, `ascii-letters`,
   `iso-date`, `iso-datetime`, `email`, `e164-phone` and `url-http`, with the same definitions as Axiform's
   rule language and checked against its shared vectors. `Format('iso-datetime')` is `DateTime()` and
-  `Format('email')` is `Email()`, so each format has one definition.
+  `Format('email')` is `Email()`, so each format has one definition. An unknown name, including an inherited
+  one such as `constructor`, is refused by `Format()` and when a `format` descriptor is rehydrated.
 
 ### Changed (behaviour)
 
@@ -57,6 +60,12 @@ All notable changes to this project are documented here. The format is based on
   labels with an all-letter last label of 2 to 63 letters, at most 254 characters in all, ASCII only. It
   replaces "something, an `@`, something with a dot", so `a@b.c`, `..@..x` and non-ASCII addresses are now
   refused. Its schema fragment is now `{type: 'string', format: 'email'}` instead of the old `pattern`.
+  A descriptor serialised by 0.1.x keeps its stored pattern: rehydrated with `constraintFromJSON`, it still
+  enforces the old, looser shape and still emits that `pattern`, not `format: 'email'`. Rebuild stored
+  descriptors with `Email()` to get the new shape.
+- `Verify.check` failures now carry the checked rule's `params`, and `rejectedBy` when a composite names the
+  inner rule that refused, so `violationFromCheck` no longer reports `params: {}`. A test that compares a
+  whole `CheckResult` failure with `toEqual` needs the new keys.
 - `Ipv4` refuses an octet with a leading zero (`010.0.0.1`), as the JSON Schema `ipv4` format does.
 - `DateTime` (and so `Format('date-time')` and `Format('iso-datetime')`) accepts a leap second only when the
   time, converted to UTC by applying its offset, is 23:59:60, as the JSON Schema `date-time` format does. Any
