@@ -82,6 +82,34 @@ export interface UrlParams extends JsonObject {
     protocols: string[];
 }
 
+/** The text a value must begin with (UTF-16 code units). */
+export interface StartsWithParams extends JsonObject {
+    prefix: string;
+}
+
+/** The text a value must end with (UTF-16 code units). */
+export interface EndsWithParams extends JsonObject {
+    suffix: string;
+}
+
+/** The text that must occur somewhere in a value (UTF-16 code units). */
+export interface ContainsParams extends JsonObject {
+    part: string;
+}
+
+/**
+ * The named formats {@link Format} accepts beyond the three it keys to their own descriptors (`uuid`,
+ * `date-time`/`iso-datetime`, `ipv4`, `email`). These share one identity, `format`, whose params name the
+ * format (DEC-102).
+ */
+export type NamedFormat =
+    'hex' | 'lowercase-hex' | 'digits' | 'ascii-letters' | 'iso-date' | 'e164-phone' | 'url-http';
+
+/** Which named format a `format` descriptor checks. */
+export interface FormatParams extends JsonObject {
+    format: NamedFormat;
+}
+
 // ---------------------------------------------------------------------------
 // Totality (BUG-4)
 // ---------------------------------------------------------------------------
@@ -92,20 +120,101 @@ function isText(value: unknown): value is string {
 }
 
 // ---------------------------------------------------------------------------
+// What a "character" is (DEC-101)
+// ---------------------------------------------------------------------------
+
+/**
+ * The number of Unicode code points in `s`: a surrogate pair counts as one, and a lone surrogate (which a
+ * JavaScript string, and JSON, can carry) also counts as one. So it is the UTF-16 length less the number of
+ * surrogate pairs, and the two agree on every string inside the Basic Multilingual Plane. It counts code
+ * points, not graphemes (`'👍🏽'` is 2), and it does not normalise (`'é'` precomposed is 1, decomposed is 2).
+ *
+ * This is the count JSON Schema's `minLength`/`maxLength` use ("the number of its characters as defined by
+ * RFC 8259"), which is why the length descriptors use it rather than `.length` (UTF-16 code units): with
+ * `.length`, `MinLength(2)` accepted `'😀'` while its own `{minLength: 2}` fragment rejected it — an
+ * over-claim (DEC-029) — and `MaxLength(1)` refused it while `{maxLength: 1}` accepted it (DEC-101).
+ */
+function codePointLength(s: string): number {
+    let n = 0;
+    for (let i = 0; i < s.length; i++, n++) {
+        const c = s.charCodeAt(i);
+        if (c >= 0xd800 && c <= 0xdbff && i + 1 < s.length) {
+            const d = s.charCodeAt(i + 1);
+            if (d >= 0xdc00 && d <= 0xdfff) i++;
+        }
+    }
+    return n;
+}
+
+/** Whether `s` contains a UTF-16 surrogate code unit (paired or lone), i.e. any character outside the BMP. */
+function hasSurrogate(s: string): boolean {
+    for (let i = 0; i < s.length; i++) {
+        const c = s.charCodeAt(i);
+        if (c >= 0xd800 && c <= 0xdfff) return true;
+    }
+    return false;
+}
+
+/**
+ * `literal` as an ECMA-262 pattern that matches exactly that text. Only the syntax characters are escaped,
+ * because `\` before any other character is an error under the `u` flag, which JSON Schema validators
+ * commonly use; an escaped syntax character means itself with or without `u`.
+ */
+function escapePattern(literal: string): string {
+    return literal.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&');
+}
+
+// ---------------------------------------------------------------------------
 // Derivations — the single source each predicate comes from (DEC-010)
 // ---------------------------------------------------------------------------
 
-/** `minLength` is inclusive: a string of exactly `minLength` passes. Shared with `notEmpty`. */
+/**
+ * `minLength` is inclusive: a string of exactly `minLength` code points passes ({@link codePointLength}).
+ * Shared with `notEmpty`.
+ */
 const atLeastLength =
     (params: Readonly<MinLengthParams>): Predicate =>
     (value: unknown) =>
-        isText(value) && value.length >= params.minLength;
+        isText(value) && codePointLength(value) >= params.minLength;
 
-/** `maxLength` is inclusive: a string of exactly `maxLength` passes. */
+/** `maxLength` is inclusive: a string of exactly `maxLength` code points passes ({@link codePointLength}). */
 const atMostLength =
     (params: Readonly<MaxLengthParams>): Predicate =>
     (value: unknown) =>
-        isText(value) && value.length <= params.maxLength;
+        isText(value) && codePointLength(value) <= params.maxLength;
+
+/**
+ * The three literal-text tests compare **UTF-16 code units**: case-sensitive, no normalisation, no locale,
+ * no trimming, and the empty literal begins, ends and occurs in every string. `String.prototype.startsWith`/
+ * `endsWith`/`includes` are exactly that comparison, lone surrogates included (`'😀'.startsWith('\ud83d')`
+ * is `true`, where a code-point reading would say `false`) — the semantics Axiform's rule language states
+ * (DEC-1336) and its shared vectors pin.
+ */
+const startsWithText =
+    (params: Readonly<StartsWithParams>): Predicate =>
+    (value: unknown) =>
+        isText(value) && value.startsWith(params.prefix);
+
+const endsWithText =
+    (params: Readonly<EndsWithParams>): Predicate =>
+    (value: unknown) =>
+        isText(value) && value.endsWith(params.suffix);
+
+const containsText =
+    (params: Readonly<ContainsParams>): Predicate =>
+    (value: unknown) =>
+        isText(value) && value.includes(params.part);
+
+/**
+ * The fragment for a literal-text test: an ECMA-262 `pattern`, exact by UTF-16 code units **without** the `u`
+ * flag. Under `u` (which many validators apply) a pattern matches by code points, so a literal holding a
+ * surrogate — a lone one in particular, which can begin or end a pair — could reject a value enforcement
+ * accepts. That would over-claim (DEC-029), so such a literal degrades to `{type: 'string'}`.
+ */
+const literalSchema = (literal: string, before: string, after: string): JsonObject =>
+    hasSurrogate(literal)
+        ? {type: 'string'}
+        : {type: 'string', pattern: before + escapePattern(literal) + after};
 
 /**
  * Whole-value match. Shared by `matches` and `email`, so the two cannot enforce differently.
@@ -146,18 +255,29 @@ const isUrl = (params: Readonly<UrlParams>): Predicate => {
 // ---------------------------------------------------------------------------
 
 /**
- * Deliberately the conservative, widely-used approximation: "something, an `@`, something with a
- * dot in it".
+ * A documented simple shape, **not** RFC 5322 — the same definition as Axiform's `email` format (DEC-1338),
+ * so the two cannot disagree (DEC-102):
  *
- * P3.3 names email-by-regex a tar pit and prefers an approximate pattern over a baroque one that
- * rejects valid addresses. RFC 5322 permits quoted local parts, comments, and IP-literal domains;
- * a pattern that accepts all of them accepts almost anything, and one that tries to be strict
- * rejects real mail. This one errs toward accepting, and the only way to *know* an address is
- * deliverable is to send to it.
+ *   local@domain with exactly one `@`. The local part is 1-64 of `A-Z a-z 0-9` and
+ *   ``!#$%&'*+/=?^_`{|}~-`` and `.`, with no `.` first, last or twice in a row (RFC 5321 dot-atom). The
+ *   domain is two or more labels joined by `.`, each label 1-63 of `A-Z a-z 0-9 -` with no `-` first or
+ *   last, and the last label is 2-63 letters. The domain is at most 253 characters and the whole at most
+ *   254. ASCII only: no quoted local part, comment, IP-address domain or non-ASCII (an IDN domain must be
+ *   in punycode).
  *
- * No flags, which is what lets `email` emit a faithful JSON Schema `pattern`.
+ * P3.3 still holds — no pattern proves an address deliverable; only sending does. What changed (DEC-102) is
+ * that the shape is now stated exactly instead of "something, an `@`, something with a dot", which accepted
+ * `..@..x` and `a@b.c`. Every address this accepts is an RFC 5321 `Mailbox`, so the `format: 'email'`
+ * fragment under-claims, never over-claims.
+ *
+ * One expression with no flags, so the params state exactly what is enforced and round-trip through JSON.
  */
-const EMAIL_PATTERN: PatternSpec = {source: '^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$', flags: ''};
+const EMAIL_PATTERN: PatternSpec = {
+    source:
+        "^(?=.{1,254}$)(?=[^@]{1,64}@)[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+(?:\\.[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+)*" +
+        '@(?=.{1,253}$)(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\\.)+[A-Za-z]{2,63}$',
+    flags: '',
+};
 
 /** Web URLs only. `javascript:` and `data:` are excluded by default, which is usually the point. */
 const DEFAULT_URL_PROTOCOLS = ['http:', 'https:'];
@@ -180,7 +300,7 @@ const DEFAULT_URL_PROTOCOLS = ['http:', 'https:'];
  *  - `uuid` is the canonical 8-4-4-4-12 hex form.
  *  - `ipv4` is a dotted quad with every octet in `0..255`.
  *
- * `@Format(name)` is a keyed alias over the same three; an unknown name throws loudly at decoration
+ * `@Format(name)` is a keyed alias over these and the named formats (DEC-102); an unknown name throws loudly at decoration
  * (an unbacked `format` would be the over-claim). Annotate-only IANA formats are deferred for the same
  * reason. Every predicate is total (BUG-4): a non-string is `false`, never a thrown `TypeError`.
  */
@@ -196,8 +316,15 @@ const UUID_RE = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0
 const RFC3339_DATE_TIME_RE =
     /^(\d{4})-(\d{2})-(\d{2})[Tt](\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(?:[Zz]|([+-])(\d{2}):(\d{2}))$/;
 
-/** Dotted quad; octet ranges are checked numerically (the regex only bounds digit count). */
-const IPV4_RE = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/;
+/**
+ * Dotted quad; octet ranges are checked numerically (the regex only bounds digit count). An octet has no
+ * leading zero (`0` itself is fine): `010` is octal to some parsers, and the JSON Schema `ipv4` format
+ * rejects it, so accepting it would over-claim (DEC-102).
+ */
+const IPV4_RE = /^(0|[1-9]\d{0,2})\.(0|[1-9]\d{0,2})\.(0|[1-9]\d{0,2})\.(0|[1-9]\d{0,2})$/;
+
+/** RFC 3339 `full-date`; the components are range- and calendar-checked by {@link isRealDate}. */
+const RFC3339_FULL_DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
 
 /** Days per month, index 0 = January. February's 29th day is gated on {@link isLeapYear}. */
 const DAYS_IN_MONTH = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
@@ -206,20 +333,29 @@ function isLeapYear(year: number): boolean {
     return (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
 }
 
+/** A day that exists in the proleptic Gregorian calendar (year 0000 is a leap year). */
+function isRealDate(year: number, month: number, day: number): boolean {
+    if (month < 1 || month > 12) return false;
+    const maxDay = month === 2 && isLeapYear(year) ? 29 : DAYS_IN_MONTH[month - 1];
+    return day >= 1 && day <= maxDay;
+}
+
+/** Total, strict RFC 3339 `full-date` predicate (`YYYY-MM-DD`, a real calendar day). */
+const isRfc3339FullDate: Predicate = (value: unknown) => {
+    if (!isText(value)) return false;
+    const m = RFC3339_FULL_DATE_RE.exec(value);
+    return m !== null && isRealDate(Number(m[1]), Number(m[2]), Number(m[3]));
+};
+
 /** Total, strict RFC 3339 `date-time` predicate — see {@link RFC3339_DATE_TIME_RE}. */
 const isRfc3339DateTime: Predicate = (value: unknown) => {
     if (!isText(value)) return false;
     const m = RFC3339_DATE_TIME_RE.exec(value);
     if (!m) return false;
-    const year = Number(m[1]);
-    const month = Number(m[2]);
-    const day = Number(m[3]);
     const hour = Number(m[4]);
     const minute = Number(m[5]);
     const second = Number(m[6]);
-    if (month < 1 || month > 12) return false;
-    const maxDay = month === 2 && isLeapYear(year) ? 29 : DAYS_IN_MONTH[month - 1];
-    if (day < 1 || day > maxDay) return false;
+    if (!isRealDate(Number(m[1]), Number(m[2]), Number(m[3]))) return false;
     if (hour > 23) return false;
     if (minute > 59) return false;
     if (second > 60) return false; // 60 permits a leap second (RFC 3339 §5.6)
@@ -240,6 +376,110 @@ const isIpv4: Predicate = (value: unknown) => {
         if (Number(m[i]) > 255) return false;
     }
     return true;
+};
+
+// ---------------------------------------------------------------------------
+// Named formats (DEC-102) — Axiform's fixed list, the same definitions in words and code
+// ---------------------------------------------------------------------------
+
+/**
+ * Each named format reads the **whole** string (no substring match; a trailing newline is not ignored) and
+ * accepts **ASCII only**, so for these values a code unit, a code point and a UTF-8 byte are the same thing.
+ * There is no user regex: each is a fixed, linear-time test. The definitions are Axiform's
+ * (`src/contracts/formats.ts`, DEC-1337/1338), and its shared vectors check them (`test/vectors/`).
+ *
+ *   hex            one or more of 0-9, a-f, A-F (no `0x`)
+ *   lowercase-hex  one or more of 0-9, a-f
+ *   digits         one or more of 0-9 (ASCII digits only; no sign, no point)
+ *   ascii-letters  one or more of A-Z, a-z
+ *   iso-date       RFC 3339 full-date YYYY-MM-DD, a day that exists (proleptic Gregorian)
+ *   e164-phone     "+", a digit 1-9, then 1-14 more digits; no spaces or punctuation. Whether the number
+ *                  exists is not checked.
+ *   url-http       "http://" or "https://" (lower-case scheme), a host, an optional ":port" (1-5 digits,
+ *                  0-65535), and an optional rest beginning "/", "?" or "#" of printable ASCII other than
+ *                  space " < > \ ^ ` { | }. The host is an IPv4 address (as {@link IPV4_RE}), or one or more
+ *                  labels (1-63 of A-Z a-z 0-9 "-", no "-" first or last) joined by ".", at most 253
+ *                  characters; a host of only digits and dots must be an IPv4 address. No user info, no IPv6
+ *                  literal; percent escapes are not decoded or checked.
+ *
+ * `uuid`, `iso-datetime` and `email` are not here: they are {@link Uuid}, {@link DateTime} and {@link Email},
+ * whose definitions are already Axiform's, keyed by {@link Format}.
+ */
+const HEX_RE = /^[0-9A-Fa-f]+$/;
+const LOWER_HEX_RE = /^[0-9a-f]+$/;
+const DIGITS_RE = /^[0-9]+$/;
+const ASCII_LETTERS_RE = /^[A-Za-z]+$/;
+const E164_RE = /^\+[1-9][0-9]{1,14}$/;
+const HOST_LABEL_RE = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$/;
+const PORT_RE = /^[0-9]{1,5}$/;
+// Printable ASCII (0x21-0x7E) less " < > \ ^ ` { | }, spelled by code so no engine reads a bracket as syntax.
+const URL_REST_RE = /^[/?#][\x21\x23-\x3B\x3D\x3F-\x5B\x5D\x5F\x61-\x7A\x7E]*$/;
+
+function isHttpUrl(s: string): boolean {
+    const scheme = s.startsWith('http://') ? 7 : s.startsWith('https://') ? 8 : 0;
+    if (scheme === 0) return false;
+    const rest = s.slice(scheme);
+    let end = rest.length;
+    for (const c of ['/', '?', '#']) {
+        const i = rest.indexOf(c);
+        if (i >= 0 && i < end) end = i;
+    }
+    const authority = rest.slice(0, end);
+    const tail = rest.slice(end);
+    if (tail !== '' && !URL_REST_RE.test(tail)) return false;
+    const colon = authority.indexOf(':');
+    const host = colon >= 0 ? authority.slice(0, colon) : authority;
+    if (colon >= 0) {
+        const port = authority.slice(colon + 1);
+        if (!PORT_RE.test(port) || Number(port) > 65535) return false;
+    }
+    if (host.length === 0 || host.length > 253) return false;
+    if (/^[0-9.]+$/.test(host)) return isIpv4(host);
+    return host.split('.').every(label => HOST_LABEL_RE.test(label));
+}
+
+/** Each named format's test, description and honest JSON Schema fragment. */
+const NAMED_FORMATS: {
+    readonly [F in NamedFormat]: {test: (s: string) => boolean; describe: string; schema: JsonObject};
+} = {
+    hex: {test: s => HEX_RE.test(s), describe: 'a hexadecimal string', schema: {pattern: HEX_RE.source}},
+    'lowercase-hex': {
+        test: s => LOWER_HEX_RE.test(s),
+        describe: 'a lower-case hexadecimal string',
+        schema: {pattern: LOWER_HEX_RE.source},
+    },
+    digits: {
+        test: s => DIGITS_RE.test(s),
+        describe: 'a string of ASCII digits',
+        schema: {pattern: DIGITS_RE.source},
+    },
+    'ascii-letters': {
+        test: s => ASCII_LETTERS_RE.test(s),
+        describe: 'a string of ASCII letters',
+        schema: {pattern: ASCII_LETTERS_RE.source},
+    },
+    // `format: 'date'` is RFC 3339 full-date, exactly this predicate.
+    'iso-date': {
+        test: s => isRfc3339FullDate(s),
+        describe: 'an RFC 3339 full-date',
+        schema: {format: 'date'},
+    },
+    'e164-phone': {
+        test: s => E164_RE.test(s),
+        describe: 'an E.164 phone number',
+        schema: {pattern: E164_RE.source},
+    },
+    // `format: 'uri'` would over-claim: this accepts `%zz` and a second `#`, which RFC 3986 refuses. The
+    // scheme prefix is the honest part of the shape a pattern can state simply; the rest under-claims.
+    'url-http': {test: isHttpUrl, describe: 'an http or https URL', schema: {pattern: '^https?://'}},
+};
+
+/** The names the `format` identity takes, in Axiform's order. */
+const NAMED_FORMAT_NAMES = Object.keys(NAMED_FORMATS) as NamedFormat[];
+
+const isNamedFormat = (params: Readonly<FormatParams>): Predicate => {
+    const format = NAMED_FORMATS[params.format];
+    return (value: unknown) => isText(value) && format !== undefined && format.test(value);
 };
 
 // ---------------------------------------------------------------------------
@@ -328,11 +568,58 @@ export const emailConstraint = defineConstraint<PatternParams, string>({
     derive: matchesPattern,
     describe: () => 'an email address',
     /**
-     * `pattern` and not `format: 'email'`. A validator that asserts `format` applies a stricter
-     * rule than the approximation above and would reject addresses this constraint accepts —
-     * over-claiming again. The pattern *is* the enforcement, so emitting it is exact.
+     * `format: 'email'`, not the `pattern` (DEC-102). The old loose pattern had to be emitted as a
+     * `pattern` because an asserting `format` validator is stricter than it was. The stated shape
+     * ({@link EMAIL_PATTERN}) only accepts RFC 5321 mailboxes, so `format: 'email'` now under-claims —
+     * the safe direction — and it is the keyword LLM providers' strict schemas support, where the
+     * pattern's lookaheads are not.
      */
-    schema: params => ({type: 'string', pattern: params.pattern.source}),
+    schema: () => ({type: 'string', format: 'email'}),
+});
+
+/** A string that begins with `prefix`, by UTF-16 code units — see {@link startsWithText}. */
+export const startsWithConstraint = defineConstraint<StartsWithParams, string>({
+    kind: 'string',
+    constraint: 'startsWith',
+    derive: startsWithText,
+    describe: params => `a string starting with ${JSON.stringify(params.prefix)}`,
+    schema: params => literalSchema(params.prefix, '^', ''),
+});
+
+/** A string that ends with `suffix`, by UTF-16 code units. `$` (no `m` flag) matches only at the very end. */
+export const endsWithConstraint = defineConstraint<EndsWithParams, string>({
+    kind: 'string',
+    constraint: 'endsWith',
+    derive: endsWithText,
+    describe: params => `a string ending with ${JSON.stringify(params.suffix)}`,
+    schema: params => literalSchema(params.suffix, '', '$'),
+});
+
+/** A string in which `part` occurs, by UTF-16 code units. */
+export const containsConstraint = defineConstraint<ContainsParams, string>({
+    kind: 'string',
+    constraint: 'contains',
+    derive: containsText,
+    describe: params => `a string containing ${JSON.stringify(params.part)}`,
+    schema: params => literalSchema(params.part, '', ''),
+});
+
+/**
+ * One of the {@link NamedFormat}s, named in params (DEC-102). The fragment is exact where a simple
+ * anchored pattern or a JSON Schema `format` says the same thing, and under-claims otherwise (`url-http`).
+ */
+export const formatConstraint = defineConstraint<FormatParams, string>({
+    kind: 'string',
+    constraint: 'format',
+    derive: isNamedFormat,
+    describe: params => {
+        const format = NAMED_FORMATS[params.format];
+        return format ? format.describe : `a string in the unknown format ${JSON.stringify(params.format)}`;
+    },
+    schema: params => {
+        const format = NAMED_FORMATS[params.format];
+        return format ? {type: 'string', ...format.schema} : {type: 'string'};
+    },
 });
 
 export const urlConstraint = defineConstraint<UrlParams, string>({
@@ -532,20 +819,64 @@ export function DateTime() {
     return dateTimeConstraint({});
 }
 
-/** Rejects any string that is not a dotted-quad IPv4 address with every octet `0..255`. */
+/**
+ * Rejects any string that is not a dotted-quad IPv4 address with every octet `0..255` and no leading zero
+ * (`0` itself is fine; `010` is refused).
+ */
 export function Ipv4() {
     return ipv4Constraint({});
+}
+
+function requireText(constraint: string, name: string, value: string): string {
+    if (typeof value !== 'string') {
+        throw new TypeError(`${constraint}: \`${name}\` must be a string, received ${typeof value}`);
+    }
+    return value;
+}
+
+/**
+ * Rejects strings that do not begin with `prefix`. Compares UTF-16 code units: case-sensitive, no
+ * normalisation or trimming; `StartsWith('')` accepts every string. Projects to `{pattern: '^<prefix>'}`.
+ */
+export function StartsWith(prefix: string) {
+    return startsWithConstraint({prefix: requireText('StartsWith', 'prefix', prefix)});
+}
+
+/**
+ * Rejects strings that do not end with `suffix`. Compares UTF-16 code units: case-sensitive, no
+ * normalisation or trimming (`'a.txt\n'` does not end with `'.txt'`). Projects to `{pattern: '<suffix>$'}`.
+ */
+export function EndsWith(suffix: string) {
+    return endsWithConstraint({suffix: requireText('EndsWith', 'suffix', suffix)});
+}
+
+/**
+ * Rejects strings in which `part` does not occur as a run of UTF-16 code units: case-sensitive, no
+ * normalisation; `Contains('')` accepts every string. Projects to `{pattern: '<part>'}`.
+ */
+export function Contains(part: string) {
+    return containsConstraint({part: requireText('Contains', 'part', part)});
 }
 
 /**
  * The formats `@Format(name)` keys, mapped to their descriptor factories. Kept small and explicit: an
  * unknown name throws rather than emitting an unbacked `format` (the over-claim). Add a format here only
  * once it has a real validating predicate.
+ *
+ * The JSON Schema names (`uuid`, `date-time`, `ipv4`) and Axiform's names (DEC-102) both key here. Where the
+ * two lists name the same thing they reach the **same** descriptor — `Format('iso-datetime')` is
+ * `DateTime()`, `Format('email')` is `Email()` — so adorn has one email, one UUID and one date-time.
  */
 const FORMAT_ALIASES: {readonly [name: string]: () => ConstraintDescriptor} = {
     uuid: Uuid,
     'date-time': DateTime,
     ipv4: Ipv4,
+    'iso-datetime': DateTime,
+    email: Email,
+    ...NAMED_FORMAT_NAMES.reduce<{[name: string]: () => ConstraintDescriptor}>((aliases, format) => {
+        aliases[format] = () => formatConstraint({format});
+        return aliases;
+    }, {}),
 };
 
 /** The names {@link Format} accepts, for the error message and for callers that want to enumerate them. */

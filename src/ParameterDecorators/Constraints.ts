@@ -145,7 +145,8 @@ const Ipv4 = () => constraintDecorator(Strings.Ipv4());
 /**
  * A keyed alias over the validating format descriptors — `@Format('uuid') ≡ @Uuid()`. An unknown name
  * throws a `TypeError` at decoration time (an unbacked `format` would be an over-claim; see
- * `src/Contracts/string.ts`). Supported names: `uuid`, `date-time`, `ipv4`.
+ * `src/Contracts/string.ts`). Supported names: `StringContracts.SUPPORTED_FORMATS` (the JSON Schema names `uuid`,
+ * `date-time`, `ipv4` and Axiform's named formats, DEC-102).
  */
 const Format = (name: string) => constraintDecorator(Strings.Format(name));
 
