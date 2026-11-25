@@ -72,7 +72,7 @@ A `requires` or `ensures` entry can be a **relation** instead of a closure: a de
 `ensures`. The vocabulary (operands, clauses, and their exact semantics) is described under
 [Relational clauses](decorators.md#relational-clauses); it is the same descriptor on both paths.
 
-Pass a relation bare, or as `{relation, id?, description?}` (plus `capture?` in `ensures`, which the relation
+Pass a built-in relation bare, or any relation as `{relation, id?, description?}` (plus `capture?` in `ensures`, which the relation
 reads with `Old(...)`). With `contract.checked`, the verdict's facts carry the relation itself rather than an
 anonymous `_OTHER`:
 
@@ -113,8 +113,8 @@ revived.predicate({args: [3, 2]});                    // false
 ```
 
 **Bring your own rule language.** The built-in vocabulary is a convenience; any descriptor is a clause. Define
-one with `defineConstraint` whose predicate reads `RequiresBindings` or `EnsuresBindings`, and adorn holds it as
-data on every path, with your `constraint` name and `describe()` in the facts. This also covers what the
+one with `defineConstraint` whose predicate reads `RequiresBindings` or `EnsuresBindings`, pass it as
+`{relation: d}`, and adorn holds it as data on every path, with your `constraint` name and `describe()` in the facts. This also covers what the
 built-in vocabulary does not, such as arithmetic:
 
 ```ts
@@ -133,7 +133,7 @@ const scaledBy = defineConstraint<{factor: number}>({
     describe: ({factor}) => `result is ${factor} times args[0]`,
 });
 
-const triple = contract.checked({ensures: [scaledBy({factor: 3})]}, (n: number) => n * 2);
+const triple = contract.checked({ensures: [{relation: scaledBy({factor: 3})}]}, (n: number) => n * 2);
 triple(4);
 // {ok: false, band: 'ensures', value: 8,
 //  facts: {constraint: 'myapp.scaledBy', params: {factor: 3}, expectation: 'result is 3 times args[0]', blame: 'callee', ...},
