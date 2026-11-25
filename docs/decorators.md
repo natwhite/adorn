@@ -287,7 +287,7 @@ A relation is not projected into a JSON Schema: schema keywords cannot express a
 **Your own rule language.** Any descriptor works as a clause, not only the built-in vocabulary. Define one with
 `defineConstraint` whose predicate reads the bindings (`RequiresBindings` / `EnsuresBindings` are exported types)
 and pass it as `{relation: d}`: `@Requires({relation: d})`, `@Ensures({relation: d})`, or the same entry in
-`contract()`. Only a built-in `RelationContracts` clause may be passed bare. Any other bare descriptor keeps its
+`contract()`. Only a built-in relation clause (`RelationContracts`, or a `TimeContracts` comparison) may be passed bare. Any other bare descriptor keeps its
 earlier meaning: `@Ensures(NumberContracts.GreaterThan(0))` checks the return value, and `@Requires` refuses it. See the
 [functional API](functional-api.md#relational-clauses-as-values) for an example.
 

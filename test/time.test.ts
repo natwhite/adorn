@@ -23,8 +23,14 @@ import {
     Verify,
 } from '../index';
 import type {ContractVerdict} from '../index';
+import {normalise} from '../introspection';
+import {numericBoundOf} from '../observe';
 import {toolSchemaFrom} from '../schema';
+import {Contract} from '../src/Adapters/legacy/ContractInstaller';
 import {resetConfiguration} from '../src/Core/Configuration';
+import {resetRegistry} from '../src/Core/ContractRegistry';
+import {Ensures} from '../src/MethodDecorators/Ensures';
+import {Requires} from '../src/MethodDecorators/Requires';
 
 beforeEach(resetConfiguration);
 
@@ -286,7 +292,7 @@ describe('comparing two time values in a clause (DEC-104)', () => {
         expect(() =>
             constraintFromJSON({
                 kind: 'generic',
-                constraint: 'time.compare',
+                constraint: 'relation.time',
                 params: {...clause.params, op: 'constructor'},
             }),
         ).toThrow(/unknown operator/);
@@ -307,7 +313,7 @@ describe('comparing two time values in a clause (DEC-104)', () => {
         expect(v.ok).toBe(false);
         if (!v.ok && v.band !== 'body') {
             expect(v.band).toBe('requires');
-            expect(v.facts.constraint).toBe('time.compare');
+            expect(v.facts.constraint).toBe('relation.time');
             expect(v.message).toBe('Precondition not met (args[0].start < args[0].end, as timestamps)');
         }
         const late = contract(
@@ -315,6 +321,73 @@ describe('comparing two time values in a clause (DEC-104)', () => {
             (at: string) => at.replace('Z', '+01:00'), // the same wall clock an hour EARLIER
         );
         expect(() => late('2026-11-24T12:00:00Z')).toThrow(/Postcondition not met/);
+    });
+
+    it('is a built-in relation bare in @Requires and @Ensures (INTEG-TIME)', () => {
+        resetRegistry();
+        @Contract()
+        class Slot {
+            @Requires(T.LessThan('timestamp', R.Arg(0), R.Arg(1)))
+            @Ensures(T.Equal('timestamp', R.Result(), R.Arg(1)))
+            end(start: string, end: string): string {
+                return start.startsWith('2025') ? start : end;
+            }
+        }
+        const slot = new Slot();
+        expect(slot.end('2026-11-24T12:00:00Z', '2026-11-24T14:00:00+01:00')).toBe(
+            '2026-11-24T14:00:00+01:00',
+        );
+        // 14:00+01:00 is 13:00Z: later as an instant, though not later as a string than 13:30Z
+        expect(() => slot.end('2026-11-24T13:30:00Z', '2026-11-24T14:00:00+01:00')).toThrow(
+            /did not satisfy the precondition "args\[0\] < args\[1\], as timestamps"/,
+        );
+        expect(() => slot.end('2025-11-24T12:00:00Z', '2026-11-24T12:00:00Z')).toThrow(
+            /did not satisfy the postcondition "result == args\[1\], as timestamps"/,
+        );
+    });
+
+    it('is refused at declaration when it reads a root the band cannot bind, like any relation', () => {
+        const later = T.GreaterThan('timestamp', R.Result(), R.Old());
+        expect(() => contract({ensures: [later]}, (at: string) => at)).toThrow(/needs a `capture`/);
+        expect(() => Ensures(later)).toThrow(/needs a `capture`/);
+        expect(() => contract({requires: [T.Equal('date', R.Result(), R.Arg(0))]}, () => 1)).toThrow(
+            /can read args, not result/,
+        );
+        expect(() => Requires(T.Equal('date', R.Arg(0), R.Result()))).toThrow(/can read args, not result/);
+        // with a capture, Old is bound and the clause holds or fails on the snapshot
+        const bump = contract({ensures: [{relation: later, capture: (at: string) => at}]}, (at: string) =>
+            at.replace('12:', '13:'),
+        );
+        expect(bump('2026-11-24T12:00:00Z')).toBe('2026-11-24T13:00:00Z');
+        // a time literal is data, never a reference
+        const fixed = contract({requires: [T.LessThan('date', R.Arg(0), '2027-01-01')]}, (d: string) => d);
+        expect(fixed('2026-12-31')).toBe('2026-12-31');
+        expect(() => fixed('2027-01-01')).toThrow(/Precondition not met/);
+    });
+
+    it('is opaque to the normaliser: a Not over it is not flipped to the converse ordering', () => {
+        const lt = T.LessThan('timestamp', R.Arg(0), R.Arg(1));
+        expect(JSON.stringify(normalise(lt))).toBe(JSON.stringify(lt));
+        const negated = R.Not(lt);
+        const n = normalise(negated);
+        expect(JSON.stringify(n)).toBe(JSON.stringify(negated));
+        // flipping would be unsound: an unreadable operand fails every ordering, so Not(lt) holds there
+        expect(n.predicate({args: ['x', 'y']})).toBe(true);
+        expect(T.GreaterThanEqual('timestamp', R.Arg(0), R.Arg(1)).predicate({args: ['x', 'y']})).toBe(false);
+    });
+
+    it('is not read as a numeric bound', () => {
+        const v = sync(
+            contract.checked(
+                {requires: [T.GreaterThanEqual('duration', R.Arg(0), 'PT1M')]},
+                (d: string) => d,
+            )('PT30S'),
+        );
+        expect(v.ok).toBe(false);
+        if (!v.ok && v.band !== 'body') {
+            expect(v.facts.constraint).toBe('relation.time');
+            expect(numericBoundOf(v.facts)).toBeUndefined();
+        }
     });
 
     it('is the same vocabulary under the Contracts facade', () => {

@@ -13,7 +13,7 @@ All notable changes to this project are documented here. The format is based on
   optional inclusive `{min, max}` bounds, and compare them as instants and lengths: `2026-01-01T00:30:00+01:00` is
   before `Timestamp({min: '2026-01-01T00:00:00Z'})`. `TimeContracts.LessThan('timestamp', Arg(0), Arg(1))` and its
   siblings compare two values in a pre- or postcondition the same way, where `RelationContracts.LessThan` would
-  compare the strings. A value that is not a valid time is rejected, never rounded or coerced; a leap second and a
+  compare the strings; like a `RelationContracts` clause, they may be passed bare. A value that is not a valid time is rejected, never rounded or coerced; a leap second and a
   fraction finer than a millisecond are refused. The semantics match Axiform's shared time vectors.
 - **Relational pre- and postconditions as data** (`RelationContracts`, also `Contracts.relation`). A clause that
   relates arguments to each other, or the result to the inputs, can now be a descriptor instead of a closure:
