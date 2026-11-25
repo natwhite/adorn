@@ -50,6 +50,9 @@ jobs:
       - run: npm run build
       - run: npm test
       - run: npm run demo
+      # Executable docs + packed-artifact runtime probes (ESM/CJS/bundler consumers of the real tarball),
+      # which the jest suite cannot see because it runs against source (DEC-100).
+      - run: node scripts/docs/check-docs.mjs
 
       # `prepublishOnly` does the clean build into dist/.
       - name: Publish
