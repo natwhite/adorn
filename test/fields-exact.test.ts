@@ -213,7 +213,7 @@ describe('Fields — JSON round trip and rehydration', () => {
     it('a stored extra: "allow" is refused: the default is stored only as an omitted key', () => {
         const stored = Fields(spec()).toJSON();
         expect(() => constraintFromJSON({...stored, params: {...stored.params, extra: 'allow'}})).toThrow(
-            /unknown stored extra mode "allow"/,
+            /"allow" is not a stored extra mode/,
         );
     });
 
@@ -226,7 +226,7 @@ describe('Fields — JSON round trip and rehydration', () => {
                     ...stored,
                     params: {...stored.params, extra: mode},
                 } as unknown as typeof stored),
-            ).toThrow(/unknown stored extra mode/);
+            ).toThrow(/is not a stored extra mode/);
         },
     );
 });

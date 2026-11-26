@@ -296,7 +296,7 @@ function isExactFields(params: Readonly<FieldsParams>): boolean {
     const mode: unknown = params.extra;
     if (typeof mode !== 'string' || !Object.prototype.hasOwnProperty.call(EXTRA_MODES, mode)) {
         throw new TypeError(
-            `Constraint 'fields': unknown stored extra mode ${typeof mode === 'string' ? JSON.stringify(mode) : String(mode)}. ` +
+            `Constraint 'fields': ${typeof mode === 'string' ? JSON.stringify(mode) : String(mode)} is not a stored extra mode. ` +
                 "Store 'reject' for an exact object, or omit extra for the default (extra keys pass).",
         );
     }

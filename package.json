@@ -1,6 +1,6 @@
 {
   "name": "adorn",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Contract-driven development for TypeScript — declare a contract once; runtime validation, JSON Schema, docs, tests, and an LLM tool schema all derive from the same source.",
   "keywords": [
     "typescript",
