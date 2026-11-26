@@ -4,6 +4,18 @@ All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and adorn follows
 [Semantic Versioning](https://semver.org/). Pre-1.0, minor releases may include breaking changes.
 
+## [Unreleased]
+
+### Added
+
+- **Exact objects** (`ObjectContracts.Fields(fields, {extra: 'reject'})`, also `Contracts.object`). Once every
+  declared field holds, an own enumerable key the object does not declare is refused, localized to that key
+  (`ArrayOf(Fields({id}, {extra: 'reject'}))` refuses `[{id: 1, debug: true}]` at `[0, 'debug']`), and the schema
+  emits `additionalProperties: false`. A declared optional key is never extra, and exactness applies only to the
+  `Fields` that opts in, not to objects nested in it. The default is unchanged: extra keys pass, and a default
+  descriptor's JSON and schema are byte-identical to 0.2.0. An unknown `extra` mode throws, at construction and
+  when a stored descriptor is rehydrated. New type `FieldsOptions`.
+
 ## [0.2.0] — 2026-11-25
 
 Relational contracts as data, time-valued contracts, exact string semantics, and bound refusals readable as
