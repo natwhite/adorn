@@ -20,7 +20,7 @@ import {constraintFromJSON} from '../src/Core/Descriptor';
 import {numericBoundOf, RETURN_INDEX} from '../observe';
 import {schemaForClass, toolSchemaFrom} from '../schema';
 import {normalise, sameNormalForm} from '../src/Contracts/normalise';
-import {CreateFieldDecorator} from '../index';
+import {CreateFieldDecorator, defineConstraint} from '../index';
 
 const {Fields} = ObjectContracts;
 
@@ -210,10 +210,11 @@ describe('Fields — JSON round trip and rehydration', () => {
         expect(back.schema?.()).toEqual(d.schema?.());
     });
 
-    it('stored extra: "allow" rehydrates as the default', () => {
+    it('a stored extra: "allow" is refused: the default is stored only as an omitted key', () => {
         const stored = Fields(spec()).toJSON();
-        const back = constraintFromJSON({...stored, params: {...stored.params, extra: 'allow'}});
-        expect(back.predicate({id: 'a', debug: 1})).toBe(true);
+        expect(() => constraintFromJSON({...stored, params: {...stored.params, extra: 'allow'}})).toThrow(
+            /unknown stored extra mode "allow"/,
+        );
     });
 
     it.each([['strict'], ['constructor'], ['toString'], [true], [null], [1]])(
@@ -225,7 +226,7 @@ describe('Fields — JSON round trip and rehydration', () => {
                     ...stored,
                     params: {...stored.params, extra: mode},
                 } as unknown as typeof stored),
-            ).toThrow(/unknown extra mode/);
+            ).toThrow(/unknown stored extra mode/);
         },
     );
 });
@@ -283,6 +284,29 @@ describe('Fields — schema', () => {
         // Written once: the serialised schema has the keyword exactly once per closed object.
         const text = JSON.stringify(schema);
         expect(text.match(/"additionalProperties"/g)).toHaveLength(4);
+    });
+
+    it('a consumer fragment that is closed but has no required passes through as in 0.2.0', () => {
+        const fragment = {
+            type: 'object',
+            properties: {a: {type: 'string'}, b: {type: 'object', properties: {c: {type: 'number'}}}},
+            additionalProperties: false,
+        };
+        const closedNoRequired = defineConstraint<{tag: string}>({
+            kind: 'generic',
+            constraint: 'test.closedNoRequired',
+            derive: () => (value: unknown) => typeof value === 'object' && value !== null,
+            describe: () => 'a closed consumer object',
+            schema: () => fragment,
+        });
+        const schema = toolSchemaFrom({
+            name: 'take',
+            description: 'Take.',
+            params: {body: closedNoRequired({tag: 'x'})},
+        });
+        const body = schema.properties.body as Record<string, unknown>;
+        expect(body.required).toBeUndefined();
+        expect(body).toEqual(fragment);
     });
 
     it('OpenAI strict accepts an exact Fields', () => {

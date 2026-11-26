@@ -790,11 +790,14 @@ function tightenObjects(fragment: JsonValue): JsonValue {
         const additional = fragment.additionalProperties;
         // A closed DTO (`@Shape`/`@Fields`, incl. a `Nullable(...)` one whose `type` is `['object','null']` —
         // D-3): carries `properties`, no `additionalProperties` yet → close + require (the null branch stays).
-        // An EXACT `@Fields` (DEC-107) already carries `additionalProperties:false`: it takes the same branch, so
-        // its properties are still tightened, and the keyword is written once, not twice.
+        // An EXACT `@Fields` (DEC-107) already carries `additionalProperties:false` AND its own `required`: it takes
+        // the same branch, so its properties are still tightened and the keyword is written once. A fragment that is
+        // closed but carries no `required` (a consumer schema) is NOT taken here: synthesising a `required` for it
+        // would claim fields enforcement doesn't require, and 0.2.0 passed it through unchanged.
         if (
             isObjectFragment(properties) &&
-            (!('additionalProperties' in fragment) || fragment.additionalProperties === false)
+            (!('additionalProperties' in fragment) ||
+                (fragment.additionalProperties === false && Array.isArray(fragment.required)))
         ) {
             const tightened: JsonObject = {};
             Object.keys(properties).forEach(name => {

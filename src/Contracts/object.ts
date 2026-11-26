@@ -279,21 +279,25 @@ export interface FieldsOptions {
     readonly extra?: 'allow' | 'reject';
 }
 
-/** The `extra` modes, read by an own-property lookup so a prototype name (`constructor`) is unknown. */
-const EXTRA_MODES: {readonly [mode: string]: boolean} = Object.freeze({allow: false, reject: true});
+/**
+ * The STORED `extra` modes, read by an own-property lookup so a prototype name (`constructor`) is unknown. Only
+ * `'reject'` is ever stored: `Fields()` writes the default as an omitted key, so a stored `'allow'` is refused
+ * rather than kept as a second spelling of the default (one meaning, one form, so the normal form stays exact).
+ */
+const EXTRA_MODES: {readonly [mode: string]: boolean} = Object.freeze({reject: true});
 
 /**
- * Whether `params` declares an EXACT object. A missing `extra` is the default (extra keys pass). Any other value
- * than `'allow'`/`'reject'` throws, at construction and at rehydration alike (as DEC-102 does for format names):
- * a descriptor whose stored mode is unknown would not state what it enforces.
+ * Whether `params` declares an EXACT object. A missing `extra` is the default (extra keys pass). Any other stored
+ * value than `'reject'` throws, at construction and at rehydration alike (as DEC-102 does for format names): a
+ * descriptor whose stored mode is unknown would not state what it enforces.
  */
 function isExactFields(params: Readonly<FieldsParams>): boolean {
     if (!Object.prototype.hasOwnProperty.call(params, 'extra')) return false;
     const mode: unknown = params.extra;
     if (typeof mode !== 'string' || !Object.prototype.hasOwnProperty.call(EXTRA_MODES, mode)) {
         throw new TypeError(
-            `Constraint 'fields': unknown extra mode ${typeof mode === 'string' ? JSON.stringify(mode) : String(mode)}. ` +
-                "Use 'allow' (extra keys pass, the default) or 'reject' (an exact object).",
+            `Constraint 'fields': unknown stored extra mode ${typeof mode === 'string' ? JSON.stringify(mode) : String(mode)}. ` +
+                "Store 'reject' for an exact object, or omit extra for the default (extra keys pass).",
         );
     }
     return EXTRA_MODES[mode];
