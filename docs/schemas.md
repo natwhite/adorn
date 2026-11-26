@@ -38,6 +38,25 @@ Three deliberate shape decisions the tool schema makes:
 - **`additionalProperties: false`** — a method's parameter set is closed. This is the one keyword the tool schema
   asserts that runtime enforcement doesn't itself check, labelled honestly as producer-steering.
 
+### Exact objects
+
+`Fields({...})` accepts extra keys by default: `{id, debug}` passes `Fields({id})`, and its schema emits no
+`additionalProperties`. Pass `{extra: 'reject'}` to make one object exact. Once every declared field holds, the first
+own key that `fields` does not declare is refused at its path, and the schema emits `additionalProperties: false`,
+which is now a statement about enforcement rather than producer-steering. A declared optional key is never extra.
+Exactness belongs to the one `Fields` that opts in, not to the objects nested in it:
+
+```ts
+import {ArrayContracts, NumberContracts, ObjectContracts, Verify} from 'adorn';
+
+const items = ArrayContracts.ArrayOf(ObjectContracts.Fields({id: NumberContracts.Integer()}, {extra: 'reject'}));
+Verify.check(items, 'items', [{id: 1}, {id: 2, debug: true}]);
+// {ok: false, path: [1, 'debug'], expected: "no field 'debug' (exact object with fields id)", ...}
+```
+
+The tool schema closes every object anyway, so an exact `Fields` reads the same there; `{extra: 'allow'}` is the
+same as passing no options.
+
 ### String and time fragments
 
 Each descriptor emits the strongest fragment that never claims more than its check enforces. Where no keyword

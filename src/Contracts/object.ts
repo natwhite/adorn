@@ -264,6 +264,53 @@ type SerializedField = {
  */
 export interface FieldsParams extends JsonObject {
     fields: {[name: string]: SerializedField};
+    /**
+     * `'reject'` makes the object EXACT (DEC-107): an own enumerable key not in `fields` is refused. Stored only
+     * when set, so a default (width-subtyping) descriptor serialises exactly as it did before the option existed.
+     */
+    extra?: 'reject';
+}
+
+/**
+ * Options for {@link Fields} (DEC-107). `extra: 'reject'` refuses an own enumerable key that `fields` does not
+ * declare; `'allow'` (the default, the same as omitting it) lets extra keys pass, as before.
+ */
+export interface FieldsOptions {
+    readonly extra?: 'allow' | 'reject';
+}
+
+/** The `extra` modes, read by an own-property lookup so a prototype name (`constructor`) is unknown. */
+const EXTRA_MODES: {readonly [mode: string]: boolean} = Object.freeze({allow: false, reject: true});
+
+/**
+ * Whether `params` declares an EXACT object. A missing `extra` is the default (extra keys pass). Any other value
+ * than `'allow'`/`'reject'` throws, at construction and at rehydration alike (as DEC-102 does for format names):
+ * a descriptor whose stored mode is unknown would not state what it enforces.
+ */
+function isExactFields(params: Readonly<FieldsParams>): boolean {
+    if (!Object.prototype.hasOwnProperty.call(params, 'extra')) return false;
+    const mode: unknown = params.extra;
+    if (typeof mode !== 'string' || !Object.prototype.hasOwnProperty.call(EXTRA_MODES, mode)) {
+        throw new TypeError(
+            `Constraint 'fields': unknown extra mode ${typeof mode === 'string' ? JSON.stringify(mode) : String(mode)}. ` +
+                "Use 'allow' (extra keys pass, the default) or 'reject' (an exact object).",
+        );
+    }
+    return EXTRA_MODES[mode];
+}
+
+/** `id, name?` — the declared field names, an optional one marked `?`. */
+const fieldList = (params: Readonly<FieldsParams>): string =>
+    Object.keys(params.fields)
+        .map(name => (params.fields[name].optional ? `${name}?` : name))
+        .join(', ');
+
+/** The first own enumerable key of `value` that `fields` does not declare, in own-key order. */
+function firstExtraKey(value: {[key: string]: unknown}, declared: ReadonlySet<string>): string | undefined {
+    for (const key of Object.keys(value)) {
+        if (!declared.has(key)) return key;
+    }
+    return undefined;
 }
 
 /** A field spec — a descriptor, a stack of them (conjunction), or the {@link ToolParamSpec}-shaped inline form. */
@@ -301,6 +348,8 @@ type FieldsOut<T> = {[K in RequiredFieldKeys<T>]: SpecOut<T[K]>} & {
 };
 
 const isFields = (params: Readonly<FieldsParams>): Predicate => {
+    const exact = isExactFields(params);
+    const declared = new Set(Object.keys(params.fields));
     // Rebuild each field's predicate stack ONCE (DEC-050), not per call.
     const compiled = Object.keys(params.fields).map(name => {
         const field = params.fields[name];
@@ -320,7 +369,9 @@ const isFields = (params: Readonly<FieldsParams>): Predicate => {
             }
             if (!predicates.every(predicate => predicate(value[name]))) return false;
         }
-        return true; // extra keys pass — no enumeration, the same under-claim posture as `isShape`
+        // By default extra keys pass (width subtyping, as `isShape`). An EXACT object (DEC-107) refuses an own
+        // enumerable key `fields` does not declare; a declared optional key, present or absent, is never extra.
+        return !exact || firstExtraKey(value, declared) === undefined;
     };
 };
 
@@ -330,6 +381,9 @@ export const fieldsConstraint = defineConstraint<FieldsParams>({
     derive: isFields,
     // First failing FIELD (DEC-060), optional-aware, carrying the innermost `expected` (round-4 §2.2).
     locate: params => {
+        const exact = isExactFields(params);
+        const declared = new Set(Object.keys(params.fields));
+        const exactPhrase = `exact object with fields ${fieldList(params)}`;
         const compiled = Object.keys(params.fields).map(name => {
             const field = params.fields[name];
             const descriptors = field.stack.map(serialized => constraintFromJSON(serialized));
@@ -366,13 +420,23 @@ export const fieldsConstraint = defineConstraint<FieldsParams>({
                     }
                 }
             }
+            // Every declared field holds; an exact object's first extra key, in own-key order, is the refusal.
+            // `rejectedBy` is this descriptor itself (its toJSON): the rule that refused is the exactness.
+            const extra = exact ? firstExtraKey(value, declared) : undefined;
+            if (extra !== undefined) {
+                return {
+                    path: [extra],
+                    expected: `no field '${extra}' (${exactPhrase})`,
+                    rejectedBy: {kind: 'generic', constraint: 'fields', params},
+                };
+            }
             return undefined;
         };
     },
     describe: params =>
-        `an object with fields ${Object.keys(params.fields)
-            .map(name => (params.fields[name].optional ? `${name}?` : name))
-            .join(', ')}`,
+        isExactFields(params)
+            ? `an exact object with fields ${fieldList(params)}`
+            : `an object with fields ${fieldList(params)}`,
     schema: params => {
         // Emits its OWN `required` = the non-optional subset. The tool projection's `tightenObjects` respects
         // it (adds `additionalProperties:false`, closes recursively); descriptively it is an HONEST necessary
@@ -388,7 +452,11 @@ export const fieldsConstraint = defineConstraint<FieldsParams>({
             properties[name] = fragment;
             if (!field.optional) required.push(name);
         });
-        return {type: 'object', properties, required};
+        // An EXACT object (DEC-107) also emits `additionalProperties:false`, honest because `isFields` then
+        // refuses every undeclared key (a second narrow DEC-029 refinement). The default emits no such keyword.
+        return isExactFields(params)
+            ? {type: 'object', properties, required, additionalProperties: false}
+            : {type: 'object', properties, required};
     },
 });
 
@@ -401,15 +469,34 @@ export const fieldsConstraint = defineConstraint<FieldsParams>({
  * Each field is a {@link ConstraintDescriptor}, a stack of them (conjunction), or a `{descriptor, optional?,
  * description?, default?}` spec — the same inline shape `toolSchemaFrom`'s `ToolParamSpec` takes. A missing
  * REQUIRED field is a violation (unlike a bare field constraint, silent when absent); a missing `optional`
- * field passes. Extra keys pass at runtime (the tool schema's `additionalProperties:false` is
+ * field passes. Extra keys pass at runtime by default (the tool schema's `additionalProperties:false` is
  * prescriptive-only, DEC-055). A hand-written closure (no `toJSON`) is rejected loudly (DEC-050).
+ *
+ * `options.extra: 'reject'` makes this object EXACT (DEC-107): once every declared field holds, an own enumerable
+ * key not in `fields` is refused, localized to that key (`path: ['debug']`), and the schema emits
+ * `additionalProperties:false`. Exactness is per descriptor: a nested `Fields` is exact only if it opts in too.
+ * `{extra: 'allow'}` is the same as omitting the options.
  */
 export function Fields<const T extends Record<string, FieldSpec>>(
     fields: T,
+    options?: FieldsOptions,
 ): ConstraintDescriptor<FieldsParams, FieldsOut<T>> {
     if (!fields || typeof fields !== 'object' || Array.isArray(fields)) {
         throw new TypeError(
             'Fields: expected an object mapping field names to a descriptor, a stack, or a spec',
+        );
+    }
+    if (
+        options !== undefined &&
+        (options === null || typeof options !== 'object' || Array.isArray(options))
+    ) {
+        throw new TypeError("Fields: options must be an object such as {extra: 'reject'}");
+    }
+    const extra: unknown = options?.extra;
+    if (extra !== undefined && extra !== 'allow' && extra !== 'reject') {
+        throw new TypeError(
+            `Fields: unknown extra mode ${typeof extra === 'string' ? JSON.stringify(extra) : String(extra)}. ` +
+                "Use 'allow' (extra keys pass, the default) or 'reject' (an exact object).",
         );
     }
     const serialized: {[name: string]: SerializedField} = {};
@@ -422,7 +509,10 @@ export function Fields<const T extends Record<string, FieldSpec>>(
                 'an accept-anything schema (DEC-006/DEC-016).',
         );
     }
-    return fieldsConstraint({fields: serialized}) as ConstraintDescriptor<FieldsParams, FieldsOut<T>>;
+    // `extra` is stored only when it changes the meaning, so a default descriptor's JSON is unchanged.
+    return fieldsConstraint(
+        extra === 'reject' ? {fields: serialized, extra: 'reject'} : {fields: serialized},
+    ) as ConstraintDescriptor<FieldsParams, FieldsOut<T>>;
 }
 
 /** Normalise one field spec to its serialised form, validating every descriptor (DEC-050). */

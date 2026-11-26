@@ -168,6 +168,8 @@ import * as ArrayContracts from './src/Contracts/array';
 // `ObjectContracts.Dictionary(valueDescriptor)` yields an open-map descriptor for `Verify.that`/
 // `CreateFieldDecorator`, exactly as the array namespace exposes `ArrayOf`.
 import * as ObjectContracts from './src/Contracts/object';
+// `Fields(fields, {extra: 'reject'})` options (DEC-107), type-only; also reachable as `ObjectContracts.FieldsOptions`.
+export type {FieldsOptions} from './src/Contracts/object';
 // `@Nullable` (DEC-056) — the compositional null-widening combinator. `NullableContracts.Nullable(inner)`
 // yields a descriptor usable directly (`Verify.that`, `CreateFieldDecorator`, an `@ArrayOf` item).
 import * as NullableContracts from './src/Contracts/nullable';
