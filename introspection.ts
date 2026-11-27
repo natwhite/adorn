@@ -28,6 +28,10 @@ export type {EnablednessResult} from './src/Core/Enabledness';
 // Relational-clause normal form (DEC-105): tooling that compares clauses as data, not authoring.
 export {normalise, sameNormalForm} from './src/Contracts/normalise';
 
+// Descriptor implication (DEC-112): tooling that compares descriptors as data, next to the normal form.
+export {fragmentImplies} from './src/Core/implication';
+export type {FragmentLike, ImplicationAnswer} from './src/Core/implication';
+
 // `normalise` rehydrates the whole built-in vocabulary (a `Satisfies` over any descriptor, a time comparison),
 // and an identity is only rehydratable once its defining module has been evaluated. A tool that imports just
 // this subpath (a CI diff of two serialised clauses) has loaded nothing else, so the built-in vocabulary is

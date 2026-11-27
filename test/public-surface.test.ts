@@ -584,6 +584,8 @@ describe('DEC-097 surface curation: the subpaths carry exactly what the root she
             // DEC-105: the relational-clause normal form is tooling, so it joins this subpath, not the root.
             'normalise',
             'sameNormalForm',
+            // DEC-112: descriptor implication compares descriptors as data, so it is tooling.
+            'fragmentImplies',
         ]) {
             expect(typeof (introspection as Record<string, unknown>)[name]).toBe('function');
             notOnRoot(name);
