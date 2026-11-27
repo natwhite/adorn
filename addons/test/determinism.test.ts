@@ -190,6 +190,39 @@ describe('determinism oracle (DEC-109)', () => {
         expect(result.determinism).toEqual({compared: 5, notComparable: 0, notCloneable: 0});
     });
 
+    it('keeps a Date reached twice one Date in the clone (RE-REVIEW-040 F3)', () => {
+        const d = new Date(0);
+        const sameDate = contract({params: [null, null]}, function sameDate(x: unknown, y: unknown) {
+            return x === y;
+        });
+        const two = fuzzFunction(sameDate, {numRuns: 5, determinism: true, gapFill: fc.constant(d)});
+        expect(two.finding).toBeUndefined();
+        expect(two.determinism).toEqual({compared: 5, notComparable: 0, notCloneable: 0});
+
+        const inner = contract({params: [null]}, function inner(o: {a: Date; b: Date}) {
+            return o.a === o.b;
+        });
+        const held = fuzzFunction(inner, {numRuns: 5, determinism: true, gapFill: fc.constant({a: d, b: d})});
+        expect(held.finding).toBeUndefined();
+        expect(held.determinism).toEqual({compared: 5, notComparable: 0, notCloneable: 0});
+    });
+
+    it('does not run twice on an array whose length is read-only (RE-REVIEW-040 F3)', () => {
+        const fixed: unknown[] = [1, 2];
+        Object.defineProperty(fixed, 'length', {writable: false});
+        const push = contract({params: [null]}, function push(a: unknown[]) {
+            try {
+                a.push(3);
+                return 'pushed';
+            } catch {
+                return 'refused';
+            }
+        });
+        const r = fuzzFunction(push, {numRuns: 5, determinism: true, gapFill: fc.constant(fixed)});
+        expect(r.finding).toBeUndefined();
+        expect(r.determinism).toEqual({compared: 0, notComparable: 0, notCloneable: 5});
+    });
+
     it('compares the awaited results of an async body', async () => {
         const roll = contract({params: [NumberContracts.Between(0, 1)]}, async function roll(n: number) {
             return n + Math.random();

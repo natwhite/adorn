@@ -87,12 +87,21 @@ the params and ran it through the real checks of both versions before reporting 
 
 Arguments past the old version's declared arity are taken to be absent: an old caller does not pass a parameter it
 did not know about. So a new parameter that refuses `undefined` is breaking, and a new `@Optional()` one is not.
-Removing a parameter, or a constraint on one, is compatible.
+On the input side, removing a parameter, or a constraint on one, is compatible: the new version refuses no call the
+old one accepted. It does not make the output side compatible. An old caller still passes the argument the new
+version stopped declaring, so the output positions are read over the calls the old version accepts, with every
+argument the new version does not check read as any value. If the old version guaranteed `returns >= 0` and the new
+one drops both the second parameter and that guarantee, the diff is `breaking` with a call both versions accept.
+Only the old version's arity says what an old caller passes; the new version's never narrows it.
 
 The declared arity is read from the function's source, so a parameter with a default counts
 (`(name, retries = 3) => ...` declares two, although its `length` is 1). When the source cannot bound it, the
 snapshot's `arity` is `null` and a position past the checked ones may receive any value: a rest parameter, a body
-that reads `arguments`, a bound or native function, and a `ContractSpec` on its own (a spec has no function).
+that reads `arguments` (in the body or in a default), a bound or native function, and a `ContractSpec` on its own (a
+spec has no function). The scan is a lexer over the parameter list, not a parser: where it cannot be certain how a
+default reads (a `/` that could be either division or the start of a regular expression, for example), it gives up
+and the arity is `null`, read as any value, rather than guessing a count. An unknown arity can only make a position
+`unknown` or `breaking` where an exact one would say `compatible`; it never makes a break look compatible.
 
 Moving a rule between a parameter and a clause is not a change: `params: [N.Between(0, 10)]` and
 `params: [N.Finite()], requires: [R.Satisfies(R.Arg(0), N.Between(0, 10))]` diff as compatible both ways.

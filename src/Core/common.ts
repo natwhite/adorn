@@ -10,13 +10,74 @@ const STRIP_COMMENTS =
 const ARGUMENT_NAMES = /([^\s,]+)/g;
 
 const CLOSE: Readonly<Record<string, string>> = {'(': ')', '[': ']', '{': '}'};
-/** After one of these (or at the start), a `/` opens a regular expression rather than dividing. */
-const REGEX_AFTER = '(,=:[!&|?{};+-*%<>~^';
+
+/**
+ * What a `/` after the previous token is: the start of a regular expression, a division, or not certain.
+ * Only a reading that is certain is used; an uncertain one makes the scan give up (RE-REVIEW-040 F2).
+ */
+type Slash = 'regex' | 'div' | 'unknown';
+
+/** After one of these single-character punctuators an operand must follow, so a `/` opens a regex. */
+const OPERAND_NEXT = '=,:;?!~&|^*%<>+-/';
+/** Keywords after which an operand follows (when not a property name after `.`): a `/` opens a regex. */
+const REGEX_KEYWORDS = new Set([
+    'typeof',
+    'void',
+    'delete',
+    'in',
+    'instanceof',
+    'new',
+    'return',
+    'throw',
+    'case',
+    'do',
+    'else',
+]);
+/** Keywords that are operands themselves: a `/` after one divides. */
+const OPERAND_KEYWORDS = new Set(['this', 'super', 'null', 'true', 'false']);
+/**
+ * Other reserved and contextual words: a `/` after one is not certain (`yield` and `await` are keywords or
+ * identifiers depending on the enclosing function, `if (...)` and friends start a statement).
+ */
+const UNCERTAIN_WORDS = new Set([
+    'yield',
+    'await',
+    'async',
+    'of',
+    'let',
+    'static',
+    'get',
+    'set',
+    'break',
+    'continue',
+    'debugger',
+    'default',
+    'export',
+    'extends',
+    'finally',
+    'for',
+    'function',
+    'if',
+    'import',
+    'switch',
+    'try',
+    'var',
+    'while',
+    'with',
+    'class',
+    'const',
+    'enum',
+    'catch',
+]);
+const WORD_CHAR = /[A-Za-z0-9_$]/;
 
 /** A cursor over JavaScript source that steps over whole tokens: strings, templates, regexes, bracket groups. */
 class SourceScan {
     i = 0;
-    private prev = '';
+    /** How a `/` after the previous token reads. At the start, and after `(`, an operand follows. */
+    slash: Slash = 'regex';
+    /** The previous token was a member-access `.`: a word now is a property name, never a keyword. */
+    private memberDot = false;
 
     constructor(private readonly src: string) {}
 
@@ -41,22 +102,72 @@ class SourceScan {
         return this.skipToken();
     }
 
-    /** Past one token. `false` when the source ends inside it. */
+    /**
+     * Past one token. `false` when the source ends inside it, or when it is a `/` that cannot be read with
+     * certainty as either a division or a regular expression (the caller then gives up rather than guess).
+     */
     skipToken(): boolean {
         const s = this.src;
         const c = s[this.i];
         if (c === undefined) return false;
+        const afterDot = this.memberDot;
+        this.memberDot = false;
         if (CLOSE[c]) {
             this.i++;
-            this.prev = c;
+            this.slash = 'regex';
             return this.skipUntil(CLOSE[c]);
         }
         if (c === "'" || c === '"') return this.skipQuoted(c);
         if (c === '`') return this.skipTemplate();
-        if (c === '/' && (this.prev === '' || REGEX_AFTER.includes(this.prev))) return this.skipRegex();
+        if (c === '/') {
+            if (this.slash === 'unknown') return false;
+            if (this.slash === 'regex') return this.skipRegex();
+            this.i++;
+            this.slash = 'regex'; // a division operator: an operand follows
+            return true;
+        }
+        if (WORD_CHAR.test(c)) {
+            const start = this.i;
+            while (this.i < s.length && WORD_CHAR.test(s[this.i])) this.i++;
+            const word = s.slice(start, this.i);
+            this.slash =
+                /[0-9]/.test(c) || afterDot || OPERAND_KEYWORDS.has(word)
+                    ? 'div' // a number, a property name, or an operand keyword
+                    : REGEX_KEYWORDS.has(word)
+                      ? 'regex'
+                      : UNCERTAIN_WORDS.has(word)
+                        ? 'unknown'
+                        : 'div'; // an identifier
+            return true;
+        }
+        if (c === '.') {
+            if (s.startsWith('...', this.i)) {
+                this.i += 3;
+                this.slash = 'regex'; // spread: an operand follows
+            } else {
+                this.i++;
+                this.slash = 'unknown'; // member access: a property name follows; a `/` here is not read
+                this.memberDot = true;
+            }
+            return true;
+        }
+        if ((c === '+' || c === '-') && s[this.i + 1] === c) {
+            // `++`/`--`: postfix (`a++ / 2` divides) or prefix (`++/x/.lastIndex` is a regex): not certain.
+            this.i += 2;
+            this.slash = 'unknown';
+            return true;
+        }
         this.i++;
-        this.prev = c;
+        // Any other character (`#`, `@`, `\`, a non-ASCII letter) is not read: a `/` after it is not certain.
+        this.slash = OPERAND_NEXT.includes(c) ? 'regex' : 'unknown';
         return true;
+    }
+
+    /** Past a separator the caller handles itself (a top-level `,`): an operand follows it. */
+    separator(): void {
+        this.i++;
+        this.slash = 'regex';
+        this.memberDot = false;
     }
 
     private skipUntil(close: string): boolean {
@@ -66,7 +177,10 @@ class SourceScan {
             if (c === undefined) return false;
             if (c === close) {
                 this.i++;
-                this.prev = c;
+                // `]` ends an operand (an array literal or a member access). `)` and `}` may end an operand
+                // (a `/` then divides) or a statement header or block (a `/` then opens a regex): not certain.
+                this.slash = close === ']' ? 'div' : 'unknown';
+                this.memberDot = false;
                 return true;
             }
             if (c === ')' || c === ']' || c === '}') return false;
@@ -80,7 +194,7 @@ class SourceScan {
             if (s[this.i] === '\\') this.i++;
             else if (s[this.i] === quote) {
                 this.i++;
-                this.prev = quote;
+                this.slash = 'div'; // a string literal is an operand
                 return true;
             }
         }
@@ -94,11 +208,11 @@ class SourceScan {
             if (c === '\\') this.i += 2;
             else if (c === '`') {
                 this.i++;
-                this.prev = '`';
+                this.slash = 'div'; // a template literal is an operand
                 return true;
             } else if (c === '$' && s[this.i + 1] === '{') {
                 this.i += 2;
-                this.prev = '{';
+                this.slash = 'regex'; // a substitution starts with an operand
                 if (!this.skipUntil('}')) return false;
             } else this.i++;
         }
@@ -117,7 +231,7 @@ class SourceScan {
             else if (c === '/' && !inClass) {
                 this.i++;
                 while (this.i < s.length && /[a-z]/i.test(s[this.i])) this.i++;
-                this.prev = '/';
+                this.slash = 'div'; // a regex literal is an operand
                 return true;
             }
         }
@@ -140,9 +254,13 @@ export abstract class DecoratorFactory {
      * skipping strings, templates, comments, regular expressions and bracketed default values, and counts the
      * top-level parameters, defaulted ones included.
      *
-     * `null` means any number of arguments may be read: a rest parameter, a body that reads `arguments` (also
-     * what a down-levelled rest parameter compiles to), native or bound code, or a source this scan does not
-     * recognise. A caller that needs an upper bound must then treat every position as possibly read.
+     * `null` means any number of arguments may be read: a rest parameter, a function that reads `arguments`
+     * (also what a down-levelled rest parameter compiles to), native or bound code, or a source this scan does
+     * not recognise. A caller that needs an upper bound must then treat every position as possibly read.
+     *
+     * The scan is a lexer, not a parser, and never guesses: a `/` in the parameter list whose reading (division
+     * or the start of a regular expression) is not certain from the token before it, such as one after `)`,
+     * `}`, `++` or a contextual keyword, gives `null` rather than a count that may be short.
      */
     static getDeclaredArity(func: Function): number | null {
         let src: string;
@@ -169,7 +287,9 @@ export abstract class DecoratorFactory {
             }
             scan.i++;
         }
-        scan.i++; // past `(`
+        // `arguments` read anywhere, the parameter list included (`b = arguments[2]`), reads every position.
+        if (/\barguments\b/.test(src)) return null;
+        scan.separator(); // past `(`
         let count = 0;
         let inParam = false;
         for (;;) {
@@ -184,14 +304,14 @@ export abstract class DecoratorFactory {
             if (c === ',') {
                 if (inParam) count++;
                 inParam = false;
-                scan.i++;
+                scan.separator();
                 continue;
             }
             if (!inParam && src.startsWith('...', scan.i)) return null; // a rest parameter
             inParam = true;
+            // A token the scan cannot read with certainty (a `/` that may divide or open a regex) gives up.
             if (!scan.skipToken()) return null;
         }
-        if (/\barguments\b/.test(src.slice(scan.i))) return null;
         return Math.max(count, func.length);
     }
 

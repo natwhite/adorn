@@ -37,7 +37,10 @@ All notable changes to this project are documented here. The format is based on
   checks of both versions, and the direction: `narrowed-input` or `widened-output`), or `unknown` (with the reason).
   `contractSnapshot` turns a `contract()` function, a `ContractSpec`, or a decorated method into plain JSON, so a
   stored release can be diffed against the current code. Closures and `Old(...)` clauses are never proved. Two
-  descriptors can also be diffed, as an input or (`{as: 'output'}`) a return. Guide: `docs/contract-diff.md`.
+  descriptors can also be diffed, as an input or (`{as: 'output'}`) a return. `ContractSnapshot.arity` (the declared
+  parameter count, read from the function's source) is `number | null`: `null` when the source cannot bound it (a
+  rest parameter, `arguments`, a bound or native function, a `ContractSpec` alone, or a parameter list the scan cannot
+  read with certainty), and then any later position may receive any value. Guide: `docs/contract-diff.md`.
 - **Descriptor implication** (`fragmentImplies` on `adorn/introspection`): whether every value one descriptor (or
   stack) accepts also satisfies another, answered `implies`, `does-not-imply` with a checked witness, or `unknown`.
   Numeric intervals, code-point lengths, literal text, `OneOf` / `Const` / `Bool`, `Nullable`, `ArrayOf` and `Fields`
