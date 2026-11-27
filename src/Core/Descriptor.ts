@@ -487,7 +487,11 @@ function cloneSerializable(value: JsonValue, path: string): JsonValue {
                 `Constraint params at '${path}' must be a finite number, received ${String(value)}`,
             );
         }
-        return value;
+        // `-0` does not survive JSON (`JSON.stringify(-0)` is `'0'`), so it is canonicalised to `0` here:
+        // the params a predicate is derived from in this process are then exactly the params its wire form
+        // rebuilds (DEC-010), and nothing that keys or compares params by their JSON (the implication
+        // engine, DEC-112) can be told apart from what the predicate actually tests.
+        return Object.is(value, -0) ? 0 : value;
     }
 
     if (Array.isArray(value)) {

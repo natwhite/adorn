@@ -177,6 +177,21 @@ describe('params serialisability', () => {
         expect(build({min: Infinity})).toThrow(/finite number/);
     });
 
+    it('canonicalises -0 to 0, which is what the params JSON says (REVIEW-040 F2)', () => {
+        const sameValue = defineConstraint<MinParams>({
+            kind: 'number',
+            constraint: uniqueIdentity('sameValue'),
+            derive: params => value => Object.is(value, params.min),
+            describe: params => `exactly ${params.min}`,
+        });
+        const descriptor = sameValue({min: -0});
+        expect(Object.is(descriptor.params.min, 0)).toBe(true);
+        expect(descriptor.predicate(-0)).toBe(false);
+        expect(descriptor.predicate(0)).toBe(true);
+        const revived = constraintFromJSON(JSON.parse(JSON.stringify(descriptor)));
+        for (const v of [0, -0]) expect(revived.predicate(v)).toBe(descriptor.predicate(v));
+    });
+
     it('rejects non-object params', () => {
         expect(build([1, 2])).toThrow(/plain object/);
         expect(build(null)).toThrow(/plain object/);
