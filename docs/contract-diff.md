@@ -94,6 +94,20 @@ argument the new version does not check read as any value. If the old version gu
 one drops both the second parameter and that guarantee, the diff is `breaking` with a call both versions accept.
 Only the old version's arity says what an old caller passes; the new version's never narrows it.
 
+The old contract's own clauses receive every argument, so "an old caller does not pass it" holds only for a
+position the old contract never reads. What an old caller may pass is therefore the most of: the declared arity, the
+checked parameter positions, and one past the highest `Arg(k)` that any old `requires` or `ensures` relation names,
+nested ones (`All`, `Any`, `Not`, `Implies`) included. A position below that is read from the old contract (any value,
+narrowed by what its parameters and clauses state); only a position at or past it is read as absent. If any old
+`requires` or `ensures` clause is a closure, an `Old(...)` capture, or a relation adorn does not own (a consumer's
+relation is a predicate over the whole `{args}` record), its reads cannot be bounded, and every position past the
+checked ones may receive any value, as with an unknown arity. So
+`contract({requires: [GreaterThan(Arg(1), 0)]}, (a) => a)` against a new version that refuses a positive second
+argument is `breaking`, and so is `@Requires((_a, b) => b > 0) run(a)` against `run(a, @Optional() @GreaterThanEqual(10) b?)`.
+A new `@Optional()` parameter at a position the old contract does not read, with only relation clauses that read
+other positions, stays `compatible`. This rule is applied when two snapshots are diffed, so a snapshot stored as JSON
+is read by it too.
+
 The declared arity is read from the function's source, so a parameter with a default counts
 (`(name, retries = 3) => ...` declares two, although its `length` is 1). When the source cannot bound it, the
 snapshot's `arity` is `null` and a position past the checked ones may receive any value: a rest parameter, a body
