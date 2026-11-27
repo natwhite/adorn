@@ -110,6 +110,18 @@ import {
     premiseTally,
     premiseWarnings,
 } from './premises';
+// The opt-in determinism oracle (DEC-109): a second run on a deep clone, compared structurally.
+import {
+    cloneArgs,
+    compareRuns,
+    DeterminismReport,
+    determinismReport,
+    DeterminismTally,
+    determinismTally,
+    determinismWarnings,
+    NOT_CLONEABLE,
+    secondRunThrew,
+} from './determinism';
 
 /**
  * The oracle in force for a run.
@@ -126,7 +138,11 @@ export type FindingType =
     | 'postcondition-violation'
     // A `@EnabledWhen` guard that THREW while being evaluated during a sequence run (DEC-090) — a defect
     // in the guard (guards must be total over reachable state), distinct from a clean not-enabled skip.
-    | 'enabledness-guard-throw';
+    | 'enabledness-guard-throw'
+    // The opt-in determinism oracle (DEC-109): a second run on a deep clone of the same arguments (a fresh
+    // subject for a method) returned a structurally different result, or threw. Not a contract finding: it
+    // appears only with `determinism: true`, and only after the contract oracle passed the case.
+    | 'nondeterministic-result';
 
 /** A reproducible counterexample. The seed is the whole point — a finding you cannot replay is noise. */
 export interface FuzzFinding {
@@ -187,6 +203,9 @@ export interface FuzzResult {
     /** The clauses whose implications cannot be read and so were not counted: closures (opaque, Q-3) and
      *  consumer-defined relation descriptors. Never guessed at. Absent on a declined result. */
     readonly premisesNotCounted?: ReadonlyArray<string>;
+    /** With `determinism: true` (DEC-109): how many cases had their two runs' results compared, and how many
+     *  could not be. Absent when the option is off, and on a declined result. */
+    readonly determinism?: DeterminismReport;
     /** True when the oracle ran and found nothing. Distinct from `declined` (never ran). */
     readonly passed: boolean;
     readonly finding?: FuzzFinding;
@@ -218,6 +237,13 @@ export interface FuzzOptions {
      * postcondition exists. Force `'weak-invariant'` to skip the postcondition oracle deliberately.
      */
     readonly oracle?: OracleMode;
+    /**
+     * Opt in to the determinism oracle (DEC-109). Each case the contract oracle passes is run a second time,
+     * on a deep clone of its arguments and a fresh `subject()`, and the two results are compared structurally;
+     * a difference (or a throw on the second run) is a `nondeterministic-result` finding, reported apart from
+     * contract findings. Doubles the calls, side effects included. Default `false`.
+     */
+    readonly determinism?: boolean;
 }
 
 /**
@@ -243,6 +269,9 @@ export interface FuzzFunctionOptions {
     /** Override the oracle. Default is auto: `'postcondition'` when the spec has a `returns` or any
      *  `ensures`, else the `'weak-invariant'` floor (doesn't-throw). */
     readonly oracle?: OracleMode;
+    /** Opt in to the determinism oracle (DEC-109): each clean case is run again on a deep clone of its
+     *  arguments and the results compared structurally. See {@link FuzzOptions.determinism}. Default `false`. */
+    readonly determinism?: boolean;
 }
 
 /** The standing disclaimers every run carries — the warn-vs-trust line drawn in plain words (§7). */
@@ -387,10 +416,13 @@ interface RunPlan {
     readonly preconditionWarnings?: string[];
     /** The implication premise tally (DEC-108), also on `ctx.premises` where the oracle body updates it. */
     readonly premises: PremiseTally;
+    /** The determinism tally (DEC-109) when the option is on, also on `ctx.determinism`. */
+    readonly determinism?: DeterminismTally;
 }
 
 function prepareRun(options: FuzzOptions): PreparedRun {
     const {target, method, subject, numRuns = 100, seed, gapFill = fc.anything(), oracle} = options;
+    const determinism = options.determinism ? determinismTally() : undefined;
     const className = target.name || '(anonymous class)';
     const methodName = String(method);
 
@@ -511,6 +543,7 @@ function prepareRun(options: FuzzOptions): PreparedRun {
         returns,
         sawThenable: false,
         premises,
+        determinism,
     };
 
     return {
@@ -527,6 +560,7 @@ function prepareRun(options: FuzzOptions): PreparedRun {
         numRuns,
         preconditionWarnings: gate.warnings,
         premises,
+        determinism,
     };
 }
 
@@ -538,6 +572,7 @@ function prepareRun(options: FuzzOptions): PreparedRun {
  */
 function prepareFunctionRun(fn: Function, options: FuzzFunctionOptions): PreparedRun {
     const {numRuns = 100, seed, gapFill = fc.anything(), oracle} = options;
+    const determinism = options.determinism ? determinismTally() : undefined;
     const name = (typeof fn === 'function' && fn.name) || '(anonymous function)';
 
     const meta = contractMetaOf(fn);
@@ -618,6 +653,7 @@ function prepareFunctionRun(fn: Function, options: FuzzFunctionOptions): Prepare
         returns,
         sawThenable: false,
         premises,
+        determinism,
     };
 
     return {
@@ -635,6 +671,7 @@ function prepareFunctionRun(fn: Function, options: FuzzFunctionOptions): Prepare
         numRuns,
         preconditionWarnings: gate.warnings,
         premises,
+        determinism,
     };
 }
 
@@ -705,7 +742,10 @@ async function runAsyncCheck(p: RunPlan, probe: boolean): Promise<FuzzResult> {
  * shrink attempts and the classifying re-run are not counted (DEC-108): the counts stay over the cases run.
  */
 function settle(p: RunPlan, outcome: OracleOutcome | null): boolean {
-    if (outcome) p.premises.live = false;
+    if (outcome) {
+        p.premises.live = false;
+        if (p.determinism) p.determinism.live = false;
+    }
     return outcome === null;
 }
 
@@ -752,7 +792,7 @@ function assemblePassed(p: RunPlan, details: fc.RunDetails<[unknown[]]>): FuzzRe
         coverage: p.coverage,
         invariantsChecked: p.invariantsChecked,
         oraclesChecked: p.oraclesChecked,
-        ...premiseFields(p),
+        ...evidenceFields(p),
         passed: true,
         warnings: runWarnings(p),
     };
@@ -776,23 +816,28 @@ function assembleFinding(
         coverage: p.coverage,
         invariantsChecked: p.invariantsChecked,
         oraclesChecked: p.oraclesChecked,
-        ...premiseFields(p),
+        ...evidenceFields(p),
         passed: false,
         finding: describeFinding(outcome, counterexampleArgs, details),
         warnings: runWarnings(p),
     };
 }
 
-/** The premise fields of a run's result (DEC-108). */
-function premiseFields(p: RunPlan): Pick<FuzzResult, 'premises' | 'premisesNotCounted'> {
-    return {premises: premiseCounts(p.premises), premisesNotCounted: p.premises.notCounted};
+/** The evidence fields of a run's result: premise counts (DEC-108) and the determinism tally (DEC-109). */
+function evidenceFields(p: RunPlan): Pick<FuzzResult, 'premises' | 'premisesNotCounted' | 'determinism'> {
+    return {
+        premises: premiseCounts(p.premises),
+        premisesNotCounted: p.premises.notCounted,
+        ...(p.determinism ? {determinism: determinismReport(p.determinism)} : {}),
+    };
 }
 
-/** Standing + coverage + precondition-starvation warnings, then one per never-exercised implication. */
+/** Standing + coverage + precondition-starvation warnings, then the evidence warnings (DEC-108, DEC-109). */
 function runWarnings(p: RunPlan): string[] {
     return collectWarnings(p.coverage, [
         ...(p.preconditionWarnings ?? []),
         ...premiseWarnings(premiseCounts(p.premises)),
+        ...(p.determinism ? determinismWarnings(determinismReport(p.determinism)) : []),
     ]);
 }
 
@@ -825,6 +870,8 @@ export interface OracleContext {
     sawThenable: boolean;
     /** The implication premise tally this context's calls update (DEC-108). Absent: nothing is counted. */
     readonly premises?: PremiseTally;
+    /** Present when the opt-in determinism oracle is on (DEC-109): each clean case is run a second time. */
+    readonly determinism?: DeterminismTally;
 }
 
 export interface OracleOutcome {
@@ -845,6 +892,8 @@ export function oracleOutcomeSync(args: unknown[], ctx: OracleContext): OracleOu
     // Snapshot postcondition pre-state BEFORE the call — makeCall runs the real method, which may mutate args.
     const olds = captureOldState(ctx.posts, args);
     countRequires(ctx.premises, args);
+    // The determinism twin's arguments, cloned before the first run can mutate them (DEC-109).
+    const twin = ctx.determinism ? cloneArgs(args) : NOT_CLONEABLE;
     let call: CallResult;
     try {
         call = ctx.makeCall(args);
@@ -857,7 +906,68 @@ export function oracleOutcomeSync(args: unknown[], ctx: OracleContext): OracleOu
         return null;
     }
 
-    return checkSettled(call.receiver, call.result, args, ctx, olds);
+    const outcome = checkSettled(call.receiver, call.result, args, ctx, olds);
+    if (outcome || !ctx.determinism) return outcome;
+    return secondRunSync(ctx, ctx.determinism, twin, call.result);
+}
+
+/**
+ * The determinism oracle's second run (DEC-109), after a clean contract check: the same call on the cloned
+ * arguments (`makeCall` builds a fresh receiver), compared with the first result. Contract findings always come
+ * first, so this never masks one.
+ */
+function secondRunSync(
+    ctx: OracleContext,
+    tally: DeterminismTally,
+    twin: unknown[] | typeof NOT_CLONEABLE,
+    first: unknown,
+): OracleOutcome | null {
+    if (twin === NOT_CLONEABLE) {
+        if (tally.live) tally.notCloneable++;
+        return null;
+    }
+    let second: unknown;
+    try {
+        second = ctx.makeCall(twin).result;
+    } catch (error) {
+        return nondeterministic(secondRunThrew(error));
+    }
+    // The first run settled synchronously; a thenable from the second is itself a different result.
+    if (isThenable(second)) return nondeterministic(DIFFERENT_SETTLING);
+    return nondeterministicOrNull(compareRuns(tally, first, second));
+}
+
+/** The async twin of {@link secondRunSync}: awaits the second run when it returns a thenable. */
+async function secondRunAsync(
+    ctx: OracleContext,
+    tally: DeterminismTally,
+    twin: unknown[] | typeof NOT_CLONEABLE,
+    first: unknown,
+): Promise<OracleOutcome | null> {
+    if (twin === NOT_CLONEABLE) {
+        if (tally.live) tally.notCloneable++;
+        return null;
+    }
+    let second: unknown;
+    try {
+        second = ctx.makeCall(twin).result;
+        if (isThenable(second)) second = await Promise.resolve(second);
+    } catch (error) {
+        return nondeterministic(secondRunThrew(error));
+    }
+    return nondeterministicOrNull(compareRuns(tally, first, second));
+}
+
+const DIFFERENT_SETTLING =
+    'the first run returned a value and the second, on a deep clone of the same arguments, returned a ' +
+    'thenable (DEC-109).';
+
+function nondeterministic(message: string): OracleOutcome {
+    return {type: 'nondeterministic-result', message};
+}
+
+function nondeterministicOrNull(message: string | undefined): OracleOutcome | null {
+    return message === undefined ? null : nondeterministic(message);
 }
 
 /**
@@ -869,6 +979,7 @@ export async function oracleOutcomeAsync(args: unknown[], ctx: OracleContext): P
     // Snapshot postcondition pre-state BEFORE the call (see the sync twin).
     const olds = captureOldState(ctx.posts, args);
     countRequires(ctx.premises, args);
+    const twin = ctx.determinism ? cloneArgs(args) : NOT_CLONEABLE;
     let call: CallResult;
     try {
         call = ctx.makeCall(args);
@@ -876,17 +987,18 @@ export async function oracleOutcomeAsync(args: unknown[], ctx: OracleContext): P
         return classifyThrow(error);
     }
 
+    let settled: unknown = call.result;
     if (isThenable(call.result)) {
-        let settled: unknown;
         try {
             settled = await Promise.resolve(call.result);
         } catch (error) {
             return classifyThrow(error);
         }
-        return checkSettled(call.receiver, settled, args, ctx, olds);
     }
 
-    return checkSettled(call.receiver, call.result, args, ctx, olds);
+    const outcome = checkSettled(call.receiver, settled, args, ctx, olds);
+    if (outcome || !ctx.determinism) return outcome;
+    return secondRunAsync(ctx, ctx.determinism, twin, settled);
 }
 
 /**

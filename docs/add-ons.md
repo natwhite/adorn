@@ -29,6 +29,14 @@ held adds a warning and a `NEVER EXERCISED` line to the report. Closures cannot 
 `premisesNotCounted` instead. `fuzzSequence` counts per command. A count says how often the inputs reached the
 consequent, not that the consequent is right.
 
+**Determinism (opt-in).** `fuzzFunction(fn, {determinism: true})` (also `fuzzMethod`, `fuzzClass` and the async
+twins) runs every case that passed the contract a second time, on a deep clone of its arguments and a fresh
+`subject()`, and compares the two results structurally. A difference is a `nondeterministic-result` finding, kept
+apart from contract findings: the body depends on something other than its arguments, such as time, randomness or
+shared state. Arguments or results that are not plain data (class instances, `Map`s, functions, `NaN`) are counted
+in `result.determinism` as not cloneable or not comparable rather than guessed at. It doubles the calls, side
+effects included.
+
 **Optional peer:** `fast-check`.
 
 ```bash

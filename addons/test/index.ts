@@ -59,6 +59,8 @@ export type {
 } from './oracle';
 // Implication premise counts (DEC-108): the per-implication "premise held on k of n" a result carries.
 export type {PremiseCount} from './premises';
+// The opt-in determinism oracle's tally (DEC-109): `FuzzResult.determinism` when `determinism: true`.
+export type {DeterminismReport} from './determinism';
 
 // The stateful call-sequence tester (DEC-090) — the payoff of `@EnabledWhen` (DEC-089). Drives sequences
 // of ENABLED method calls against one evolving instance and checks invariants survive every transition;

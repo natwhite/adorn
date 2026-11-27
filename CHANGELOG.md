@@ -13,6 +13,11 @@ All notable changes to this project are documented here. The format is based on
   (`{band, clause, premise, held, evaluated}`, type `PremiseCount`); a premise that never held adds a warning, since
   its consequent was never checked. Closure clauses are listed in `premisesNotCounted`, not guessed at.
   `fuzzSequence` reports the same per command (`SequenceCommandReport.premises`).
+- **Opt-in determinism oracle** (`adorn/test`, DEC-109). `determinism: true` on `fuzzMethod`/`fuzzFunction` (and
+  `fuzzClass` and the async twins) runs each clean case again on a deep clone of its arguments and a fresh subject,
+  and compares the results structurally. A difference is a new `nondeterministic-result` finding, separate from
+  contract findings. `FuzzResult.determinism` (type `DeterminismReport`) counts the cases compared and those whose
+  arguments or results are not plain data. Default off.
 
 ## [0.3.0] — 2026-11-26
 

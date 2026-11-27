@@ -194,6 +194,16 @@ function renderMethod(result: FuzzResult): string[] {
         lines.push('    invariants re-checked: none (class declares no field contracts)');
     }
     lines.push(...renderPremises(result.premises, result.premisesNotCounted, '    '));
+    if (result.determinism) {
+        const d = result.determinism;
+        lines.push(
+            `    determinism (opt-in, second run on a deep clone): ${d.compared} case(s) compared` +
+                (d.notComparable ? `; ${d.notComparable} with results not comparable as data` : '') +
+                (d.notCloneable
+                    ? `; ${d.notCloneable} with arguments not cloneable as data, not run twice`
+                    : ''),
+        );
+    }
     return lines;
 }
 
