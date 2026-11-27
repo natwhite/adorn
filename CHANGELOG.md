@@ -15,15 +15,17 @@ All notable changes to this project are documented here. The format is based on
   the decorator weave, and requires the three to agree with the file and with each other.
 - `Verify.check` failures carry `expectation`, the checked descriptor's `describe()`.
 - **Implication premise counts in fuzz reports** (`adorn/test`, DEC-108). For every `Implies` in a unit's
-  relational pre- and postconditions, `FuzzResult.premises` reports on how many cases the premise held
-  (`{band, clause, premise, held, evaluated}`, type `PremiseCount`); a premise that never held adds a warning, since
+  relational pre- and postconditions, `FuzzResult.premises` reports on how many cases the evaluation reached it and
+  on how many of those the premise held (`{band, clause, premise, held, evaluated, negated?}`, type `PremiseCount`);
+  a nested implication is counted only where its clause reaches it. A premise that never held adds a warning, since
   its consequent was never checked. Closure clauses are listed in `premisesNotCounted`, not guessed at.
   `fuzzSequence` reports the same per command (`SequenceCommandReport.premises`).
 - **Opt-in determinism oracle** (`adorn/test`, DEC-109). `determinism: true` on `fuzzMethod`/`fuzzFunction` (and
   `fuzzClass` and the async twins) runs each clean case again on a deep clone of its arguments and a fresh subject,
   and compares the results structurally. A difference is a new `nondeterministic-result` finding, separate from
-  contract findings. `FuzzResult.determinism` (type `DeterminismReport`) counts the cases compared and those whose
-  arguments or results are not plain data. Default off.
+  contract findings, and reported as one even when the shrunk case's re-run does not repeat the difference.
+  `FuzzResult.determinism` (type `DeterminismReport`) counts the cases compared and those whose arguments or results
+  are not plain data (symbol keys, accessors and `Date` subclasses included). Default off.
 - **Boundary candidates from relation literals** (`adorn/test`, DEC-110). A relational clause that compares an
   argument with a literal now feeds that literal and its neighbours (`< 500` gives 499, 500, 501) into the
   argument's generator; every candidate still passes the parameter's descriptors and the precondition filter.
