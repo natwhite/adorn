@@ -234,7 +234,11 @@ export interface ViolationFacts {
      */
     readonly rejectedBy?: SerializedConstraint;
     readonly parameterName?: string;
-    readonly parameterIndex: number; // RETURN_INDEX for a postcondition on the return value
+    /**
+     * The argument position a per-parameter rule checked; `RETURN_INDEX` for the return value and for every
+     * requires/ensures clause or state guard, which is about no one argument (on every path, DEC-111).
+     */
+    readonly parameterIndex: number;
     readonly parameterType?: string;
     readonly trust: 'guard' | 'assert'; // the free guard-vs-assert dimension (DEC-008)
     readonly blame: 'caller' | 'callee'; // precondition blames the caller, postcondition the callee
