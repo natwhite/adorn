@@ -22,6 +22,26 @@ no-drift property.
 instance, skips calls whose [`@EnabledWhen`](decorators.md#contracts-pre--and-postconditions) guard says "not
 enabled here", and checks that field invariants and postconditions survive every transition.
 
+**Implication premises.** An `Implies(p, q)` clause holds whenever `p` does not, so a run that never makes `p`
+true never checks `q`. For every `Implies` in a relational `@Requires`/`@Ensures` (or `contract({requires,
+ensures})`), the result's `premises` says on how many of the run's cases the premise held, and a premise that never
+held adds a warning and a `NEVER EXERCISED` line to the report. Closures cannot be read, so they are listed in
+`premisesNotCounted` instead. `fuzzSequence` counts per command. A count says how often the inputs reached the
+consequent, not that the consequent is right.
+
+**Determinism (opt-in).** `fuzzFunction(fn, {determinism: true})` (also `fuzzMethod`, `fuzzClass` and the async
+twins) runs every case that passed the contract a second time, on a deep clone of its arguments and a fresh
+`subject()`, and compares the two results structurally. A difference is a `nondeterministic-result` finding, kept
+apart from contract findings: the body depends on something other than its arguments, such as time, randomness or
+shared state. Arguments or results that are not plain data (class instances, `Map`s, functions, `NaN`) are counted
+in `result.determinism` as not cloneable or not comparable rather than guessed at. It doubles the calls, side
+effects included.
+
+**Boundary candidates.** When a relational clause compares an argument with a literal (`LessThan(Arg(0), 500)`,
+`Equal(Arg(0, 'mode'), 'strict')`), the literal and its neighbours (499, 500, 501) are mixed into that argument's
+generator, so edge cases come up early and an `Implies` premise that names a literal gets exercised. A candidate the
+parameter's descriptors or the precondition refuse is never used. `result.boundaryCandidates` lists what was mixed in.
+
 **Optional peer:** `fast-check`.
 
 ```bash

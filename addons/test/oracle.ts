@@ -99,6 +99,37 @@ import {
 // no longer closure-captured and unreadable. The RAW target is run (not the wrapper) so the oracle stays
 // independent of the wrapper's own enforcement (see `prepareFunctionRun`).
 import {contractMetaOf} from '../../src/Functional/contract';
+// Implication premise counts (DEC-108): read from the relational clauses as data, tallied on the bindings the
+// oracle already builds. Add-on-internal; only the reported shape (`PremiseCount`) is public.
+import {
+    countEnsures,
+    countRequires,
+    PremiseCount,
+    premiseCounts,
+    PremiseTally,
+    premiseTally,
+    premiseWarnings,
+} from './premises';
+// The opt-in determinism oracle (DEC-109): a second run on a deep clone, compared structurally.
+import {
+    cloneArgs,
+    compareRuns,
+    DeterminismReport,
+    determinismReport,
+    DeterminismTally,
+    determinismTally,
+    determinismWarnings,
+    NOT_CLONEABLE,
+    secondRunThrew,
+} from './determinism';
+// Relation literals as boundary candidates (DEC-110).
+import {
+    BoundaryCandidates,
+    boundaryCandidates,
+    BoundaryPlan,
+    planBoundaries,
+    withBoundaries,
+} from './boundaries';
 
 /**
  * The oracle in force for a run.
@@ -115,7 +146,11 @@ export type FindingType =
     | 'postcondition-violation'
     // A `@EnabledWhen` guard that THREW while being evaluated during a sequence run (DEC-090) — a defect
     // in the guard (guards must be total over reachable state), distinct from a clean not-enabled skip.
-    | 'enabledness-guard-throw';
+    | 'enabledness-guard-throw'
+    // The opt-in determinism oracle (DEC-109): a second run on a deep clone of the same arguments (a fresh
+    // subject for a method) returned a structurally different result, or threw. Not a contract finding: it
+    // appears only with `determinism: true`, and only after the contract oracle passed the case.
+    | 'nondeterministic-result';
 
 /** A reproducible counterexample. The seed is the whole point — a finding you cannot replay is noise. */
 export interface FuzzFinding {
@@ -165,6 +200,26 @@ export interface FuzzResult {
      * over-claim (foundation §5.2 pt 3). Empty in weak-invariant mode.
      */
     readonly oraclesChecked: ReadonlyArray<string>;
+    /**
+     * Per implication (`relation.implies` node) in the effective pre- and postconditions: on how many of
+     * the run's cases its premise held (DEC-108). A premise that held on 0 cases also raises a warning: the
+     * implication was never exercised. Postcondition implications are counted only in postcondition mode,
+     * where that band is checked. A count describes the generated inputs, never correctness. Absent on a
+     * declined result.
+     */
+    readonly premises?: ReadonlyArray<PremiseCount>;
+    /** The clauses whose implications cannot be read and so were not counted: closures (opaque, Q-3) and
+     *  consumer-defined relation descriptors. Never guessed at. Absent on a declined result. */
+    readonly premisesNotCounted?: ReadonlyArray<string>;
+    /** With `determinism: true` (DEC-109): how many cases had their two runs' results compared, and how many
+     *  could not be. Absent when the option is off, and on a declined result. */
+    readonly determinism?: DeterminismReport;
+    /**
+     * The boundary candidates read from relational clauses and mixed into the argument arbitraries (DEC-110):
+     * for an argument (or a path into it) compared with a literal, the literal and its neighbours. Every
+     * candidate still passes the position's descriptors and the precondition filter. Absent on a declined result.
+     */
+    readonly boundaryCandidates?: ReadonlyArray<BoundaryCandidates>;
     /** True when the oracle ran and found nothing. Distinct from `declined` (never ran). */
     readonly passed: boolean;
     readonly finding?: FuzzFinding;
@@ -196,6 +251,13 @@ export interface FuzzOptions {
      * postcondition exists. Force `'weak-invariant'` to skip the postcondition oracle deliberately.
      */
     readonly oracle?: OracleMode;
+    /**
+     * Opt in to the determinism oracle (DEC-109). Each case the contract oracle passes is run a second time,
+     * on a deep clone of its arguments and a fresh `subject()`, and the two results are compared structurally;
+     * a difference (or a throw on the second run) is a `nondeterministic-result` finding, reported apart from
+     * contract findings. Doubles the calls, side effects included. Default `false`.
+     */
+    readonly determinism?: boolean;
 }
 
 /**
@@ -221,6 +283,9 @@ export interface FuzzFunctionOptions {
     /** Override the oracle. Default is auto: `'postcondition'` when the spec has a `returns` or any
      *  `ensures`, else the `'weak-invariant'` floor (doesn't-throw). */
     readonly oracle?: OracleMode;
+    /** Opt in to the determinism oracle (DEC-109): each clean case is run again on a deep clone of its
+     *  arguments and the results compared structurally. See {@link FuzzOptions.determinism}. Default `false`. */
+    readonly determinism?: boolean;
 }
 
 /** The standing disclaimers every run carries — the warn-vs-trust line drawn in plain words (§7). */
@@ -363,10 +428,17 @@ interface RunPlan {
     readonly numRuns: number;
     /** `@Requires` generate-and-filter starvation warnings, merged into the run's warnings (DEC-057 fuzzing). */
     readonly preconditionWarnings?: string[];
+    /** The implication premise tally (DEC-108), also on `ctx.premises` where the oracle body updates it. */
+    readonly premises: PremiseTally;
+    /** The determinism tally (DEC-109) when the option is on, also on `ctx.determinism`. */
+    readonly determinism?: DeterminismTally;
+    /** The boundary candidates mixed into the argument arbitraries (DEC-110). */
+    readonly boundaries: ReadonlyArray<BoundaryPlan>;
 }
 
 function prepareRun(options: FuzzOptions): PreparedRun {
     const {target, method, subject, numRuns = 100, seed, gapFill = fc.anything(), oracle} = options;
+    const determinism = options.determinism ? determinismTally() : undefined;
     const className = target.name || '(anonymous class)';
     const methodName = String(method);
 
@@ -445,14 +517,16 @@ function prepareRun(options: FuzzOptions): PreparedRun {
         oracle ?? (posts.length > 0 || returns.length > 0 ? 'postcondition' : 'weak-invariant');
     const oraclesChecked = describeOracles(posts, returns);
 
-    const baseArgs = buildArgsArbitrary(coverage, gapFill);
-
     // Cross-parameter `@Requires` (DEC-057): filter the composed tuple to the precondition-valid set, so the
     // fuzzer tests the method ONLY on tuples the installed guard accepts — never mistaking a precondition it
     // itself violated for a method crash (the deferred false positive DEC-057 named). `entry.target` +
     // `evaluatePreconditions`/`getEffectivePreconditions` are the EXACT read+oracle enforcement runs
     // (ContractInstaller.checkPreconditions), consumed from the public root like the postcondition reads above.
     const pres = getEffectivePreconditions(entry.target, method);
+    // Relation literals as boundary candidates (DEC-110), mixed into the per-position arbitraries BEFORE the
+    // precondition gate, so every candidate tuple still passes the same filter.
+    const boundaries = planBoundaries(pres, posts, positionDescriptors(entry, coverage.length));
+    const baseArgs = buildArgsArbitrary(coverage, gapFill, boundaries);
     const gate = preconditionGate(baseArgs, pres);
     if (gate.declined) {
         return {
@@ -471,6 +545,7 @@ function prepareRun(options: FuzzOptions): PreparedRun {
 
     const fieldContracts = isStatic ? [] : instanceFieldContracts(target);
     const invariantsChecked = fieldContracts.map(f => String(f.key));
+    const premises = premiseTally(pres, posts, mode === 'postcondition');
 
     const ctx: OracleContext = {
         // Instance method: a fresh receiver per case (state never leaks); static: the class itself. The
@@ -485,6 +560,8 @@ function prepareRun(options: FuzzOptions): PreparedRun {
         posts,
         returns,
         sawThenable: false,
+        premises,
+        determinism,
     };
 
     return {
@@ -500,7 +577,23 @@ function prepareRun(options: FuzzOptions): PreparedRun {
         seed,
         numRuns,
         preconditionWarnings: gate.warnings,
+        premises,
+        determinism,
+        boundaries,
     };
+}
+
+/** The descriptors each argument position carries, as `buildCoverage` reads them (DEC-110's soundness check). */
+export function positionDescriptors(
+    entry: ClassMethodContract,
+    arity: number,
+): ReadonlyArray<ReadonlyArray<ConstraintDescriptor>> {
+    const out: Array<ReadonlyArray<ConstraintDescriptor>> = [];
+    for (let index = 0; index < arity; index++) {
+        const match = entry.contract.params.filter(p => p.index === index)[0];
+        out.push(match ? match.constraints : []);
+    }
+    return out;
 }
 
 /**
@@ -511,6 +604,7 @@ function prepareRun(options: FuzzOptions): PreparedRun {
  */
 function prepareFunctionRun(fn: Function, options: FuzzFunctionOptions): PreparedRun {
     const {numRuns = 100, seed, gapFill = fc.anything(), oracle} = options;
+    const determinism = options.determinism ? determinismTally() : undefined;
     const name = (typeof fn === 'function' && fn.name) || '(anonymous function)';
 
     const meta = contractMetaOf(fn);
@@ -570,8 +664,14 @@ function prepareFunctionRun(fn: Function, options: FuzzFunctionOptions): Prepare
         oracle ?? (posts.length > 0 || returns.length > 0 ? 'postcondition' : 'weak-invariant');
     const oraclesChecked = describeOracles(posts, returns);
 
-    // Cross-parameter `requires`, gated whole-tuple exactly as the method path gates `@Requires` (DEC-057).
-    const baseArgs = buildArgsArbitrary(coverage, gapFill);
+    // Cross-parameter `requires`, gated whole-tuple exactly as the method path gates `@Requires` (DEC-057), with
+    // the relation literals mixed in as boundary candidates first (DEC-110).
+    const boundaries = planBoundaries(
+        meta.pres,
+        posts,
+        coverage.map((_, index) => (declared[index] ? [declared[index]!] : [])),
+    );
+    const baseArgs = buildArgsArbitrary(coverage, gapFill, boundaries);
     const gate = preconditionGate(baseArgs, meta.pres);
     if (gate.declined) {
         return {
@@ -581,6 +681,7 @@ function prepareFunctionRun(fn: Function, options: FuzzFunctionOptions): Prepare
     const argsArbitrary = gate.arbitrary!;
 
     const target = meta.target;
+    const premises = premiseTally(meta.pres, posts, mode === 'postcondition');
     const ctx: OracleContext = {
         // Run the RAW function — no receiver, no field invariants, no enforcement to suppress.
         makeCall: (args: unknown[]): CallResult => ({receiver: null, result: target(...args)}),
@@ -589,6 +690,8 @@ function prepareFunctionRun(fn: Function, options: FuzzFunctionOptions): Prepare
         posts,
         returns,
         sawThenable: false,
+        premises,
+        determinism,
     };
 
     return {
@@ -605,6 +708,9 @@ function prepareFunctionRun(fn: Function, options: FuzzFunctionOptions): Prepare
         seed,
         numRuns,
         preconditionWarnings: gate.warnings,
+        premises,
+        determinism,
+        boundaries,
     };
 }
 
@@ -622,7 +728,7 @@ function runSyncCheck(p: RunPlan, probe: boolean): FuzzResult {
     try {
         details = withPostconditionProbe(active, () =>
             fc.check(
-                fc.property(p.argsArbitrary, (args: unknown[]) => oracleOutcomeSync(args, p.ctx) === null),
+                fc.property(p.argsArbitrary, (args: unknown[]) => settle(p, oracleOutcomeSync(args, p.ctx))),
                 p.seed === undefined ? {numRuns: p.numRuns} : {numRuns: p.numRuns, seed: p.seed},
             ),
         );
@@ -651,9 +757,8 @@ async function runAsyncCheck(p: RunPlan, probe: boolean): Promise<FuzzResult> {
     try {
         details = await withPostconditionProbeAsync(active, () =>
             fc.check(
-                fc.asyncProperty(
-                    p.argsArbitrary,
-                    async (args: unknown[]) => (await oracleOutcomeAsync(args, p.ctx)) === null,
+                fc.asyncProperty(p.argsArbitrary, async (args: unknown[]) =>
+                    settle(p, await oracleOutcomeAsync(args, p.ctx)),
                 ),
                 p.seed === undefined ? {numRuns: p.numRuns} : {numRuns: p.numRuns, seed: p.seed},
             ),
@@ -669,6 +774,18 @@ async function runAsyncCheck(p: RunPlan, probe: boolean): Promise<FuzzResult> {
         oracleOutcomeAsync(counterexampleArgs, p.ctx),
     );
     return assembleFinding(p, details, outcome, counterexampleArgs);
+}
+
+/**
+ * The property's verdict for one case. The first failing case stops the premise tally, so fast-check's
+ * shrink attempts and the classifying re-run are not counted (DEC-108): the counts stay over the cases run.
+ */
+function settle(p: RunPlan, outcome: OracleOutcome | null): boolean {
+    if (outcome) {
+        p.premises.live = false;
+        if (p.determinism) p.determinism.live = false;
+    }
+    return outcome === null;
 }
 
 /** fast-check threw during generation (not filter starvation — that is a measured up-front decline). §7.2. */
@@ -714,8 +831,9 @@ function assemblePassed(p: RunPlan, details: fc.RunDetails<[unknown[]]>): FuzzRe
         coverage: p.coverage,
         invariantsChecked: p.invariantsChecked,
         oraclesChecked: p.oraclesChecked,
+        ...evidenceFields(p),
         passed: true,
-        warnings: collectWarnings(p.coverage, p.preconditionWarnings),
+        warnings: runWarnings(p),
     };
 }
 
@@ -737,10 +855,32 @@ function assembleFinding(
         coverage: p.coverage,
         invariantsChecked: p.invariantsChecked,
         oraclesChecked: p.oraclesChecked,
+        ...evidenceFields(p),
         passed: false,
         finding: describeFinding(outcome, counterexampleArgs, details),
-        warnings: collectWarnings(p.coverage, p.preconditionWarnings),
+        warnings: runWarnings(p),
     };
+}
+
+/** The evidence fields of a run's result: premise counts (DEC-108) and the determinism tally (DEC-109). */
+function evidenceFields(
+    p: RunPlan,
+): Pick<FuzzResult, 'premises' | 'premisesNotCounted' | 'determinism' | 'boundaryCandidates'> {
+    return {
+        premises: premiseCounts(p.premises),
+        premisesNotCounted: p.premises.notCounted,
+        boundaryCandidates: boundaryCandidates(p.boundaries),
+        ...(p.determinism ? {determinism: determinismReport(p.determinism)} : {}),
+    };
+}
+
+/** Standing + coverage + precondition-starvation warnings, then the evidence warnings (DEC-108, DEC-109). */
+function runWarnings(p: RunPlan): string[] {
+    return collectWarnings(p.coverage, [
+        ...(p.preconditionWarnings ?? []),
+        ...premiseWarnings(premiseCounts(p.premises)),
+        ...(p.determinism ? determinismWarnings(determinismReport(p.determinism)) : []),
+    ]);
 }
 
 // ---------------------------------------------------------------------------
@@ -770,6 +910,10 @@ export interface OracleContext {
     readonly returns: ReadonlyArray<ConstraintDescriptor>;
     /** Set by the sync oracle when it observes a thenable return — the run then declines as async. */
     sawThenable: boolean;
+    /** The implication premise tally this context's calls update (DEC-108). Absent: nothing is counted. */
+    readonly premises?: PremiseTally;
+    /** Present when the opt-in determinism oracle is on (DEC-109): each clean case is run a second time. */
+    readonly determinism?: DeterminismTally;
 }
 
 export interface OracleOutcome {
@@ -789,6 +933,9 @@ export interface OracleOutcome {
 export function oracleOutcomeSync(args: unknown[], ctx: OracleContext): OracleOutcome | null {
     // Snapshot postcondition pre-state BEFORE the call — makeCall runs the real method, which may mutate args.
     const olds = captureOldState(ctx.posts, args);
+    countRequires(ctx.premises, args);
+    // The determinism twin's arguments, cloned before the first run can mutate them (DEC-109).
+    const twin = ctx.determinism ? cloneArgs(args) : NOT_CLONEABLE;
     let call: CallResult;
     try {
         call = ctx.makeCall(args);
@@ -801,7 +948,68 @@ export function oracleOutcomeSync(args: unknown[], ctx: OracleContext): OracleOu
         return null;
     }
 
-    return checkSettled(call.receiver, call.result, args, ctx, olds);
+    const outcome = checkSettled(call.receiver, call.result, args, ctx, olds);
+    if (outcome || !ctx.determinism) return outcome;
+    return secondRunSync(ctx, ctx.determinism, twin, call.result);
+}
+
+/**
+ * The determinism oracle's second run (DEC-109), after a clean contract check: the same call on the cloned
+ * arguments (`makeCall` builds a fresh receiver), compared with the first result. Contract findings always come
+ * first, so this never masks one.
+ */
+function secondRunSync(
+    ctx: OracleContext,
+    tally: DeterminismTally,
+    twin: unknown[] | typeof NOT_CLONEABLE,
+    first: unknown,
+): OracleOutcome | null {
+    if (twin === NOT_CLONEABLE) {
+        if (tally.live) tally.notCloneable++;
+        return null;
+    }
+    let second: unknown;
+    try {
+        second = ctx.makeCall(twin).result;
+    } catch (error) {
+        return nondeterministic(secondRunThrew(error));
+    }
+    // The first run settled synchronously; a thenable from the second is itself a different result.
+    if (isThenable(second)) return nondeterministic(DIFFERENT_SETTLING);
+    return nondeterministicOrNull(compareRuns(tally, first, second));
+}
+
+/** The async twin of {@link secondRunSync}: awaits the second run when it returns a thenable. */
+async function secondRunAsync(
+    ctx: OracleContext,
+    tally: DeterminismTally,
+    twin: unknown[] | typeof NOT_CLONEABLE,
+    first: unknown,
+): Promise<OracleOutcome | null> {
+    if (twin === NOT_CLONEABLE) {
+        if (tally.live) tally.notCloneable++;
+        return null;
+    }
+    let second: unknown;
+    try {
+        second = ctx.makeCall(twin).result;
+        if (isThenable(second)) second = await Promise.resolve(second);
+    } catch (error) {
+        return nondeterministic(secondRunThrew(error));
+    }
+    return nondeterministicOrNull(compareRuns(tally, first, second));
+}
+
+const DIFFERENT_SETTLING =
+    'the first run returned a value and the second, on a deep clone of the same arguments, returned a ' +
+    'thenable (DEC-109).';
+
+function nondeterministic(message: string): OracleOutcome {
+    return {type: 'nondeterministic-result', message};
+}
+
+function nondeterministicOrNull(message: string | undefined): OracleOutcome | null {
+    return message === undefined ? null : nondeterministic(message);
 }
 
 /**
@@ -812,6 +1020,8 @@ export function oracleOutcomeSync(args: unknown[], ctx: OracleContext): OracleOu
 export async function oracleOutcomeAsync(args: unknown[], ctx: OracleContext): Promise<OracleOutcome | null> {
     // Snapshot postcondition pre-state BEFORE the call (see the sync twin).
     const olds = captureOldState(ctx.posts, args);
+    countRequires(ctx.premises, args);
+    const twin = ctx.determinism ? cloneArgs(args) : NOT_CLONEABLE;
     let call: CallResult;
     try {
         call = ctx.makeCall(args);
@@ -819,17 +1029,18 @@ export async function oracleOutcomeAsync(args: unknown[], ctx: OracleContext): P
         return classifyThrow(error);
     }
 
+    let settled: unknown = call.result;
     if (isThenable(call.result)) {
-        let settled: unknown;
         try {
             settled = await Promise.resolve(call.result);
         } catch (error) {
             return classifyThrow(error);
         }
-        return checkSettled(call.receiver, settled, args, ctx, olds);
     }
 
-    return checkSettled(call.receiver, call.result, args, ctx, olds);
+    const outcome = checkSettled(call.receiver, settled, args, ctx, olds);
+    if (outcome || !ctx.determinism) return outcome;
+    return secondRunAsync(ctx, ctx.determinism, twin, settled);
 }
 
 /**
@@ -854,6 +1065,7 @@ function checkSettled(
     }
 
     if (ctx.mode === 'postcondition') {
+        countEnsures(ctx.premises, result, args, olds);
         return checkPostconditionBands(result, args, ctx, olds);
     }
 
@@ -1075,13 +1287,22 @@ function makeOptional(plan: ParameterArbitrary): ParameterArbitrary {
     };
 }
 
-/** Compose the per-position arbitraries into the argument tuple, gap-filling positions with no generator. */
+/**
+ * Compose the per-position arbitraries into the argument tuple, gap-filling positions with no generator, and
+ * mixing in each position's relation-literal boundary candidates (DEC-110).
+ */
 export function buildArgsArbitrary(
     coverage: ReadonlyArray<ParameterArbitrary>,
     gapFill: Arbitrary<unknown>,
+    boundaries: ReadonlyArray<BoundaryPlan> = [],
 ): Arbitrary<unknown[]> {
     if (coverage.length === 0) return fc.constant([] as unknown[]);
-    const positions = coverage.map(plan => plan.arbitrary ?? gapFill);
+    const positions = coverage.map(plan =>
+        withBoundaries(
+            plan.arbitrary ?? gapFill,
+            boundaries.filter(b => b.index === plan.index),
+        ),
+    );
     return fc.tuple(...positions);
 }
 

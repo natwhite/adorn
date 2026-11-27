@@ -80,10 +80,15 @@ import {
     OracleOutcome,
     oracleOutcomeAsync,
     oracleOutcomeSync,
+    positionDescriptors,
     preconditionGate,
     withPostconditionProbe,
     withPostconditionProbeAsync,
 } from './oracle';
+// Implication premise counts per command (DEC-108) — the same tally the single-method run keeps.
+import {PremiseCount, premiseCounts, PremiseTally, premiseTally, premiseWarnings} from './premises';
+// Relation literals as boundary candidates (DEC-110), mixed into each command's argument arbitrary.
+import {BoundaryCandidates, boundaryCandidates, BoundaryPlan, planBoundaries} from './boundaries';
 
 // ---------------------------------------------------------------------------
 // Public types
@@ -145,6 +150,13 @@ export interface SequenceCommandReport {
     readonly oraclesChecked: ReadonlyArray<string>;
     /** Whether this command carries an `@EnabledWhen` guard (so it was enabledness-gated during the run). */
     readonly enabledness: boolean;
+    /** Per implication in this command's pre- and postconditions: on how many of its ENABLED executions the
+     *  premise held (DEC-108). Counts describe the generated sequences, never correctness. */
+    readonly premises: ReadonlyArray<PremiseCount>;
+    /** This command's clauses whose implications cannot be read (closures, consumer relations): not counted. */
+    readonly premisesNotCounted: ReadonlyArray<string>;
+    /** The relation-literal boundary candidates mixed into this command's arguments (DEC-110). */
+    readonly boundaryCandidates: ReadonlyArray<BoundaryCandidates>;
 }
 
 export interface SequenceResult {
@@ -184,6 +196,10 @@ interface SequenceCommand {
     readonly oraclesChecked: string[];
     /** `@Requires` generate-and-filter starvation warnings for this command (merged into the run's). */
     readonly warnings: string[];
+    /** The implication premise tally for this command's enabled executions (DEC-108). */
+    readonly premises: PremiseTally;
+    /** The boundary candidates mixed into this command's argument arbitrary (DEC-110). */
+    readonly boundaries: ReadonlyArray<BoundaryPlan>;
 }
 
 type PreparedSequence = {readonly declined: SequenceResult} | SequencePlan;
@@ -371,13 +387,18 @@ function buildCommand(
     // `@Requires` gate (DEC-057): filter the tuple to the precondition-valid set. Read from the prototype
     // (instance methods), the same key band enforcement reads. 0% acceptance excludes the command honestly.
     const pres = proto ? getEffectivePreconditions(proto, key) : [];
-    const gate = preconditionGate(buildArgsArbitrary(coverage, gapFill), pres);
+    const posts = proto ? getEffectivePostconditions(proto, key) : [];
+    const boundaries = planBoundaries(
+        pres,
+        posts,
+        entry ? positionDescriptors(entry, coverage.length) : coverage.map(() => []),
+    );
+    const gate = preconditionGate(buildArgsArbitrary(coverage, gapFill, boundaries), pres);
     if (gate.declined) {
         return {excluded: true, reason: `${name}: ${gate.reason}`};
     }
 
     const guards = proto ? getEffectiveEnablednessGuards(proto, key) : [];
-    const posts = proto ? getEffectivePostconditions(proto, key) : [];
     const returns = entry ? entry.contract.post : [];
     const mode: OracleMode =
         oracleOverride ?? (posts.length > 0 || returns.length > 0 ? 'postcondition' : 'weak-invariant');
@@ -394,6 +415,8 @@ function buildCommand(
             mode,
             oraclesChecked: describeOracles(posts, returns),
             warnings: collectWarnings(coverage, gate.warnings).slice(2), // drop the two STANDING_WARNINGS
+            premises: premiseTally(pres, posts, mode === 'postcondition'),
+            boundaries,
         },
     };
 }
@@ -411,9 +434,8 @@ function runSequenceSyncCheck(p: SequencePlan): SequenceResult {
     try {
         details = withPostconditionProbe(p.active, () =>
             fc.check(
-                fc.property(
-                    sequenceArb,
-                    (steps: GeneratedStep[]) => runStepsSync(steps, p, flags, executions).outcome === null,
+                fc.property(sequenceArb, (steps: GeneratedStep[]) =>
+                    settleSequence(p, runStepsSync(steps, p, flags, executions)),
                 ),
                 p.seed === undefined ? {numRuns: p.numRuns} : {numRuns: p.numRuns, seed: p.seed},
             ),
@@ -478,10 +500,8 @@ async function runSequenceAsyncCheck(p: SequencePlan): Promise<SequenceResult> {
     try {
         details = await withPostconditionProbeAsync(p.active, () =>
             fc.check(
-                fc.asyncProperty(
-                    sequenceArb,
-                    async (steps: GeneratedStep[]) =>
-                        (await runStepsAsync(steps, p, executions)).outcome === null,
+                fc.asyncProperty(sequenceArb, async (steps: GeneratedStep[]) =>
+                    settleSequence(p, await runStepsAsync(steps, p, executions)),
                 ),
                 p.seed === undefined ? {numRuns: p.numRuns} : {numRuns: p.numRuns, seed: p.seed},
             ),
@@ -533,6 +553,13 @@ async function runStepsAsync(
 // Shared run helpers
 // ---------------------------------------------------------------------------
 
+/** A sequence's verdict. The first failing sequence stops every command's premise tally (DEC-108), so
+ *  shrink attempts and the classifying re-run are not counted. */
+function settleSequence(p: SequencePlan, run: SequenceRunResult): boolean {
+    if (run.outcome) for (const cmd of p.commands) cmd.premises.live = false;
+    return run.outcome === null;
+}
+
 function buildSequenceArbitrary(p: SequencePlan): Arbitrary<GeneratedStep[]> {
     const commandArbs = p.commands.map(cmd =>
         fc.record({key: fc.constant(cmd.key), args: cmd.argsArbitrary}),
@@ -557,6 +584,7 @@ function commandContext(
         posts: cmd.posts,
         returns: cmd.returns,
         sawThenable: false,
+        premises: cmd.premises,
     };
 }
 
@@ -592,6 +620,9 @@ function commandReports(p: SequencePlan): SequenceCommandReport[] {
         oracle: cmd.mode,
         oraclesChecked: cmd.oraclesChecked,
         enabledness: cmd.guards.length > 0,
+        premises: premiseCounts(cmd.premises),
+        premisesNotCounted: cmd.premises.notCounted,
+        boundaryCandidates: boundaryCandidates(cmd.boundaries),
     }));
 }
 
@@ -605,8 +636,9 @@ function sequenceWarnings(p: SequencePlan, executions: Map<string | symbol, numb
                 `command '${cmd.name}' was never enabled in any generated sequence — it may be dead in ` +
                 'this state space, or its @EnabledWhen guard/args need widening (foundation §7.2).',
         );
+    const unexercised = p.commands.flatMap(cmd => premiseWarnings(premiseCounts(cmd.premises), cmd.name));
     // `collectWarnings([], extra)` prepends the two STANDING_WARNINGS once, then appends the extras.
-    return collectWarnings([], [...perCommand, ...dead]);
+    return collectWarnings([], [...perCommand, ...dead, ...unexercised]);
 }
 
 function assemblePassedSequence(

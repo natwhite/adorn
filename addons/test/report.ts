@@ -20,6 +20,8 @@
 import {FuzzResult} from './oracle';
 import {SequenceResult} from './sequence';
 import {GenerationStrategy, ParameterArbitrary} from './arbitraries';
+import {PremiseCount} from './premises';
+import {BoundaryCandidates} from './boundaries';
 // The same disclosure discipline core uses (DEC-030). A fuzz report is an adorn emission, so the
 // counterexample redacts by default and the value-free seed/path carries replay instead — the raw
 // value returns only under setValueDisclosure('all'), and @Sensitive would still veto (via the switch).
@@ -135,6 +137,8 @@ export function formatSequenceReport(result: SequenceResult, options: FuzzReport
     for (const command of result.commands) {
         lines.push(`    ${command.method}:`);
         lines.push(...renderCoverage(command.coverage, '      '));
+        lines.push(...renderBoundaries(command.boundaryCandidates, '      '));
+        lines.push(...renderPremises(command.premises, command.premisesNotCounted, '      '));
     }
     if (result.invariantsChecked.length > 0) {
         lines.push(`    invariants re-checked each step: ${result.invariantsChecked.join(', ')}`);
@@ -191,6 +195,54 @@ function renderMethod(result: FuzzResult): string[] {
     } else if (!result.isStatic && !result.free) {
         lines.push('    invariants re-checked: none (class declares no field contracts)');
     }
+    lines.push(...renderBoundaries(result.boundaryCandidates, '    '));
+    lines.push(...renderPremises(result.premises, result.premisesNotCounted, '    '));
+    if (result.determinism) {
+        const d = result.determinism;
+        lines.push(
+            `    determinism (opt-in, second run on a deep clone): ${d.compared} case(s) compared` +
+                (d.notComparable ? `; ${d.notComparable} with results not comparable as data` : '') +
+                (d.notCloneable
+                    ? `; ${d.notCloneable} with arguments not cloneable as data, not run twice`
+                    : ''),
+        );
+    }
+    return lines;
+}
+
+/**
+ * The relation-literal boundary candidates mixed into generation (DEC-110), one line per argument (or path into
+ * it). Counts only: the values are the contract's own literals and their neighbours, already in its description.
+ */
+function renderBoundaries(candidates: ReadonlyArray<BoundaryCandidates> = [], indent: string): string[] {
+    if (candidates.length === 0) return [];
+    const where = (c: BoundaryCandidates) =>
+        `[${c.index}]${c.path.map(s => (typeof s === 'number' ? `[${s}]` : `.${s}`)).join('')}`;
+    return [
+        `${indent}boundary candidates from relational clauses (mixed in, still filtered): ` +
+            candidates.map(c => `${where(c)} ${c.values.length} value(s)`).join('; '),
+    ];
+}
+
+/**
+ * The implication premise counts (DEC-108): "premise held on k of n" per implication, and the clauses that
+ * could not be read. Prints nothing when there is neither. A count says how often the generated inputs reached
+ * the implication's consequent; it is not a claim that the consequent is right (DEC-031).
+ */
+function renderPremises(
+    premises: ReadonlyArray<PremiseCount> = [],
+    notCounted: ReadonlyArray<string> = [],
+    indent: string,
+): string[] {
+    if (premises.length === 0 && notCounted.length === 0) return [];
+    const lines: string[] = [`${indent}implication premises (how often each premise held, NOT correctness):`];
+    for (const c of premises) {
+        const never = c.held === 0 ? ' — NEVER EXERCISED' : '';
+        lines.push(
+            `${indent}  [${c.band}] "${c.premise}" held on ${c.held} of ${c.evaluated}${never}  (in: ${c.clause})`,
+        );
+    }
+    for (const clause of notCounted) lines.push(`${indent}  not counted (opaque clause): ${clause}`);
     return lines;
 }
 
