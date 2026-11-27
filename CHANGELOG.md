@@ -4,6 +4,16 @@ All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and adorn follows
 [Semantic Versioning](https://semver.org/). Pre-1.0, minor releases may include breaking changes.
 
+## [Unreleased]
+
+### Added
+
+- **Implication premise counts in fuzz reports** (`adorn/test`, DEC-108). For every `Implies` in a unit's
+  relational pre- and postconditions, `FuzzResult.premises` reports on how many cases the premise held
+  (`{band, clause, premise, held, evaluated}`, type `PremiseCount`); a premise that never held adds a warning, since
+  its consequent was never checked. Closure clauses are listed in `premisesNotCounted`, not guessed at.
+  `fuzzSequence` reports the same per command (`SequenceCommandReport.premises`).
+
 ## [0.3.0] — 2026-11-26
 
 Opt-in exact objects. Additive: nothing that worked in 0.2.0 changes meaning.

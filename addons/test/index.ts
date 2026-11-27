@@ -57,6 +57,8 @@ export type {
     FindingType,
     OracleMode,
 } from './oracle';
+// Implication premise counts (DEC-108): the per-implication "premise held on k of n" a result carries.
+export type {PremiseCount} from './premises';
 
 // The stateful call-sequence tester (DEC-090) — the payoff of `@EnabledWhen` (DEC-089). Drives sequences
 // of ENABLED method calls against one evolving instance and checks invariants survive every transition;

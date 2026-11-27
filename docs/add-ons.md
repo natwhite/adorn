@@ -22,6 +22,13 @@ no-drift property.
 instance, skips calls whose [`@EnabledWhen`](decorators.md#contracts-pre--and-postconditions) guard says "not
 enabled here", and checks that field invariants and postconditions survive every transition.
 
+**Implication premises.** An `Implies(p, q)` clause holds whenever `p` does not, so a run that never makes `p`
+true never checks `q`. For every `Implies` in a relational `@Requires`/`@Ensures` (or `contract({requires,
+ensures})`), the result's `premises` says on how many of the run's cases the premise held, and a premise that never
+held adds a warning and a `NEVER EXERCISED` line to the report. Closures cannot be read, so they are listed in
+`premisesNotCounted` instead. `fuzzSequence` counts per command. A count says how often the inputs reached the
+consequent, not that the consequent is right.
+
 **Optional peer:** `fast-check`.
 
 ```bash

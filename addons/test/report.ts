@@ -20,6 +20,7 @@
 import {FuzzResult} from './oracle';
 import {SequenceResult} from './sequence';
 import {GenerationStrategy, ParameterArbitrary} from './arbitraries';
+import {PremiseCount} from './premises';
 // The same disclosure discipline core uses (DEC-030). A fuzz report is an adorn emission, so the
 // counterexample redacts by default and the value-free seed/path carries replay instead — the raw
 // value returns only under setValueDisclosure('all'), and @Sensitive would still veto (via the switch).
@@ -135,6 +136,7 @@ export function formatSequenceReport(result: SequenceResult, options: FuzzReport
     for (const command of result.commands) {
         lines.push(`    ${command.method}:`);
         lines.push(...renderCoverage(command.coverage, '      '));
+        lines.push(...renderPremises(command.premises, command.premisesNotCounted, '      '));
     }
     if (result.invariantsChecked.length > 0) {
         lines.push(`    invariants re-checked each step: ${result.invariantsChecked.join(', ')}`);
@@ -191,6 +193,29 @@ function renderMethod(result: FuzzResult): string[] {
     } else if (!result.isStatic && !result.free) {
         lines.push('    invariants re-checked: none (class declares no field contracts)');
     }
+    lines.push(...renderPremises(result.premises, result.premisesNotCounted, '    '));
+    return lines;
+}
+
+/**
+ * The implication premise counts (DEC-108): "premise held on k of n" per implication, and the clauses that
+ * could not be read. Prints nothing when there is neither. A count says how often the generated inputs reached
+ * the implication's consequent; it is not a claim that the consequent is right (DEC-031).
+ */
+function renderPremises(
+    premises: ReadonlyArray<PremiseCount> = [],
+    notCounted: ReadonlyArray<string> = [],
+    indent: string,
+): string[] {
+    if (premises.length === 0 && notCounted.length === 0) return [];
+    const lines: string[] = [`${indent}implication premises (how often each premise held, NOT correctness):`];
+    for (const c of premises) {
+        const never = c.held === 0 ? ' — NEVER EXERCISED' : '';
+        lines.push(
+            `${indent}  [${c.band}] "${c.premise}" held on ${c.held} of ${c.evaluated}${never}  (in: ${c.clause})`,
+        );
+    }
+    for (const clause of notCounted) lines.push(`${indent}  not counted (opaque clause): ${clause}`);
     return lines;
 }
 
