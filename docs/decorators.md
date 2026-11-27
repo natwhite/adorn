@@ -111,7 +111,7 @@ violation, never a bare `TypeError`) — which matters because a fuzzer feeds it
   fragment>, …}`, nests, and round-trips through JSON.
 - **`@Dictionary(value)`** — an **open** map (`Record<string, V>`): arbitrary string keys, every value
   satisfying an inner descriptor. Projects to `{type:'object', additionalProperties: <value fragment>}`.
-- **`@Shape(FieldClass)`** — a **closed** DTO validated against another class's `@Contract`ed instance fields.
+- **`@Shape(FieldClass)`** — a DTO validated against another class's `@Contract`ed instance fields. Extra keys pass at runtime; only the prescriptive tool schema closes it (DEC-055). For a runtime-exact object use `Fields(..., {extra: 'reject'})` (DEC-107).
   `toolSchemaForMethod` tightens it recursively (`required` = every field, `additionalProperties: false`),
   descending array items and dictionary values.
 - **`@Nullable(item)`** — a compositional combinator widening any constraint to also accept `null`, distinct

@@ -63,7 +63,7 @@ console.log(
 
 // 3. OpenAI strict mode: every property required + closed at every level. An "optional" field is
 // declared Nullable(...) (the model sends null), so schema and validator both accept it — no drift.
-console.log('\n=== providerStrict: true ===');
+console.log("\n=== {provider: 'openai', strict: true} ===");
 const strict = toolSchemaFrom(
     {
         name: 'scheduleReminder',
@@ -72,6 +72,6 @@ const strict = toolSchemaFrom(
             note: NullableContracts.Nullable(StringContracts.NotEmpty()),
         },
     },
-    {providerStrict: true},
+    {provider: 'openai', strict: true},
 );
 console.log(JSON.stringify(strict, null, 2));

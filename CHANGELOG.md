@@ -139,8 +139,8 @@ drift by construction.
   inheritance: a subclass strengthens, never weakens.
 - **Constraint vocabulary** — numeric and string constraints (length, pattern, and the validating
   formats `@Uuid` / `@DateTime` / `@Ipv4` / `@Format`), `@OneOf` / `@Const` membership, and the
-  compositional `@ArrayOf`, `@Dictionary` (open maps), `@Shape` (class-backed DTOs), `@Fields`
-  (optional-aware object literals), and `@Nullable`. Author your own with `defineConstraint`.
+  compositional `@ArrayOf`, `@Dictionary` (open maps), `@Shape` (class-backed DTOs), the `Fields`
+  descriptor (optional-aware object literals), and `@Nullable`. Author your own with `defineConstraint`.
 - **LLM tool-calling** — `toolSchemaForMethod` (from a decorated method) and `toolSchemaFrom`
   (descriptor-first, so a per-session enum needs no class) emit the prescriptive `parameters` object a
   function-calling API expects; the same declaration validates the model's reply. Both take

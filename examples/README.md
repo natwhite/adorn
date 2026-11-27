@@ -12,8 +12,8 @@ it is `from 'adorn'`** — the exact same public surface.
 
 | # | File | Shows |
 | --- | --- | --- |
-| 01 | [`01-llm-tool-decorated.ts`](01-llm-tool-decorated.ts) | A contracted method **is** an LLM tool: one signature → the JSON Schema the model reads **and** the runtime validation its arguments face. |
-| 02 | [`02-llm-tool-descriptor-first.ts`](02-llm-tool-descriptor-first.ts) | Tools whose permitted values are known only at **runtime** — `toolSchemaFrom` + `Verify.check(Fields(...))`, and OpenAI `providerStrict`. |
+| 01 | [`01-llm-tool-decorated.ts`](01-llm-tool-decorated.ts) | A contracted method projected as an LLM tool (one consumer of the contract): one signature → the JSON Schema the model reads **and** the runtime validation its arguments face. |
+| 02 | [`02-llm-tool-descriptor-first.ts`](02-llm-tool-descriptor-first.ts) | Tools whose permitted values are known only at **runtime** — `toolSchemaFrom` + `Verify.check(Fields(...))`, and OpenAI strict mode (`{provider: 'openai', strict: true}`). |
 | 03 | [`03-boundary-validation.ts`](03-boundary-validation.ts) | `Verify.check` / `Verify.that` at an untrusted boundary — typed result, localized `path` + `expected`, compositional descriptors. |
 | 04 | [`04-functional-contract.ts`](04-functional-contract.ts) | `contract(spec, fn)` — enforcement (params / requires / ensures / returns, sync **and** async) with no class or decorator. |
 | 05 | [`05-pre-post-conditions.ts`](05-pre-post-conditions.ts) | Decorated `@Requires` (precondition), `@Ensures` / `@Returns` (postconditions) firing on bad input **and** a bad return. |
