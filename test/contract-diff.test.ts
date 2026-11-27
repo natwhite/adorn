@@ -393,6 +393,60 @@ describe('the declared arity (REVIEW-040 F1)', () => {
         expect(arity(K.prototype.m)).toBe(2);
         expect(arity(K.prototype.n)).toBe(1);
     });
+
+    describe('a `/` is read only where its reading is certain; otherwise the arity is unknown (RE-REVIEW-040 F2)', () => {
+        // Built from source text, so the scan sees exactly this source (no compiler in between).
+        const fromSource = (src: string) => new Function(`return (${src});`)() as Function;
+        const arity = (src: string) => DecoratorFactory.getDeclaredArity(fromSource(src));
+
+        it.each([
+            ["(a, b = typeof /'/, c, d = /'/) => 0", 4],
+            ["(a, b = a in /'/, c, d = /'/) => 0", 4],
+            ["(a, b = void /'/, c, d = /'/) => 0", 4],
+            ['(a, b = a instanceof /,/, c) => 0', 3],
+            ['(a, b = new /,/.constructor, c) => 0', 3],
+            ['(a, b = a / 2, c = a / 3, d) => 0', 4],
+            ['(a, b = 4 / 2, c = 1 / 2, d) => 0', 4],
+            ['(a, b = 1e3/2/1, c) => 0', 3],
+            ['(a, b = x[0] / 2, c) => 0', 3],
+            ['(a, b = 2 /1/ 1, c) => 0', 3],
+            ['(a, b = a /=/ 1/, c) => 0', 3],
+            ['(a, b = x.return /2/ 1, c) => 0', 3],
+            ['(a, b = x. return /2/ 1, c) => 0', 3],
+            ['(a, b = "x"/2, c) => 0', 3],
+            ['(a, b = 1 + +/,/.source.length, c) => 0', 3],
+            ['(a, b = [...a, /,/], c) => 0', 3],
+        ])('exact: %s', (src, expected) => {
+            expect(arity(src)).toBe(expected);
+        });
+
+        it.each([
+            '(a, b = a++ / 2, c = a / 3, d) => 0',
+            '(a, b = a-- / 2, c = a / 3, d) => 0',
+            '(a, b = a.x++ / 2, c = 1 / 3, d) => 0',
+            '(a, b = ++/,/.lastIndex, c, d) => 0',
+            '(a, b = {}/2, c = 1/ 3, d) => 0',
+            '(a, b = (1) / 2, c = 1 / 3, d) => 0',
+            '(a, b = await / 2, c = 1 / 3, d) => 0',
+            'function f(a, b = arguments[2]) {}',
+        ])('unknown: %s', src => {
+            expect(arity(src)).toBeNull();
+        });
+
+        it('an old function the scan cannot count is never read as passing fewer arguments', () => {
+            const oldFn = fromSource('function (a, b = a++ / 2, c = a / 3, d) { return d; }');
+            expect(oldFn.length).toBe(1);
+            const before = contract({params: [N.Finite()]}, oldFn as (a: number) => unknown);
+            const after = contract(
+                {params: [N.Finite(), null, null, optNonNeg]},
+                oldFn as (a: number) => unknown,
+            );
+            const d = contractDiff(before, after);
+            expect(d.verdict).not.toBe('compatible');
+            expect(throws(() => (before as (...a: unknown[]) => unknown)(1, 1, 1, -5))).toBe(false);
+            expect(throws(() => (after as (...a: unknown[]) => unknown)(1, 1, 1, -5))).toBe(true);
+        });
+    });
 });
 
 describe("the new version's arity never narrows what old callers pass (RE-REVIEW-040 F1)", () => {
