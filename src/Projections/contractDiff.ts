@@ -597,6 +597,20 @@ function inputReading(s: ContractSnapshot, count: number): Bindings {
     return b;
 }
 
+/**
+ * The calls an input contract admits, over `count` arguments: each checked position reads its stack, every
+ * other position any value. This is the NEW version's side of the calls both versions accept: its arity says
+ * what its own callers pass, never what an old caller passes, so it must not narrow a position to `undefined`
+ * (an old caller still passes the arguments the new version stopped declaring).
+ */
+function admittedReading(s: ContractSnapshot, count: number): Bindings {
+    const b: Bindings = {args: [], result: TOP};
+    for (let i = 0; i < count; i++)
+        b.args.push(i < s.params.length ? paramDom(s.params[i], 'producer') : TOP);
+    s.requires.forEach(c => 'relation' in c && producerFacts(c.relation).forEach(f => applyFact(b, f)));
+    return b;
+}
+
 /** What survives the body: a primitive cannot be mutated, an array or object can (postconditions read post-state). */
 function afterBody(dom: Dom): Dom {
     if (dom === TOP) return TOP;
@@ -854,7 +868,8 @@ function outputPositions(before: ContractSnapshot, after: ContractSnapshot): Dif
     );
     const count = Math.max(declared(before), declared(after), ...referenced.map(i => i + 1));
     const old = inputReading(before, count);
-    const next = inputReading(after, count);
+    // What old callers pass (old arity), met with what the new version admits (never its arity: see above).
+    const next = admittedReading(after, count);
     // The calls both contracts accept, at entry; then what the body may leave of them.
     const entry: Bindings = {args: old.args.map((d, i) => meet(d, next.args[i] ?? TOP)), result: TOP};
     // No call both versions accept: no old caller reaches the new body, so no old guarantee is relied on.

@@ -395,6 +395,90 @@ describe('the declared arity (REVIEW-040 F1)', () => {
     });
 });
 
+describe("the new version's arity never narrows what old callers pass (RE-REVIEW-040 F1)", () => {
+    const call = (f: unknown, args: ReadonlyArray<unknown>) => (f as (...a: unknown[]) => unknown)(...args);
+    const accepts = (f: unknown, args: ReadonlyArray<unknown>) => {
+        try {
+            call(f, args);
+            return true;
+        } catch {
+            return false;
+        }
+    };
+    const abs2 = (a: number, b: number) => Math.abs(a) + Math.abs(b);
+
+    it('a dropped parameter still reaches the new body from an old caller: a dropped returns breaks', () => {
+        const old = contract({params: [N.Finite(), N.Finite()], returns: N.GreaterThanEqual(0)}, abs2);
+        const next = contract({params: [N.Finite()]}, (a: number) => a);
+        // A real old call the new body breaks the old guarantee on.
+        expect(call(old, [-1, 2])).toBe(3);
+        expect(call(next, [-1, 2])).toBe(-1);
+        const d = contractDiff(old, next);
+        expect(d.verdict).toBe('breaking');
+        const p = at(d, 'returns');
+        expect(p).toMatchObject({verdict: 'breaking', direction: 'widened-output'});
+        const w = p.witness!;
+        expect(w.args).toHaveLength(2);
+        expect(accepts(old, w.args!)).toBe(true);
+        expect(accepts(next, w.args!)).toBe(true);
+        expect(N.GreaterThanEqual(0).predicate(w.result)).toBe(false);
+        // Kept, the guarantee is still compatible.
+        const kept = contract({params: [N.Finite()], returns: N.GreaterThanEqual(0)}, (a: number) =>
+            Math.abs(a),
+        );
+        expect(at(contractDiff(old, kept), 'returns').verdict).toBe('compatible');
+    });
+
+    it('an ensures clause on the dropped argument breaks, with a witness both wrappers accept', () => {
+        const old = contract(
+            {params: [N.Finite(), N.Finite()], ensures: [R.GreaterThanEqual(R.Result(), R.Arg(1))]},
+            (a: number, b: number) => a + Math.abs(b),
+        );
+        const next = contract({params: [N.Finite()]}, (a: number) => a);
+        const p = at(contractDiff(old, next), 'ensures[0]');
+        expect(p).toMatchObject({verdict: 'breaking', direction: 'widened-output'});
+        const w = p.witness!;
+        expect(w.args).toHaveLength(2);
+        expect(accepts(old, w.args!)).toBe(true);
+        expect(accepts(next, w.args!)).toBe(true);
+    });
+
+    it('a decorated method that drops a parameter', () => {
+        @Contract()
+        class V1 {
+            @Returns(N.GreaterThanEqual(0))
+            run(@GreaterThanEqual(-100) a: number, @GreaterThanEqual(-100) b: number) {
+                return abs2(a, b);
+            }
+        }
+        @Contract()
+        class V2 {
+            run(@GreaterThanEqual(-100) a: number) {
+                return a;
+            }
+        }
+        const d = contractDiff(contractSnapshot(V1.prototype, 'run'), contractSnapshot(V2.prototype, 'run'));
+        const p = at(d, 'returns');
+        expect(p.verdict).toBe('breaking');
+        expect(p.witness!.args).toHaveLength(2);
+        expect(accepts(new V1().run.bind(new V1()), p.witness!.args!)).toBe(true);
+        expect(accepts(new V2().run.bind(new V2()), p.witness!.args!)).toBe(true);
+    });
+
+    it('an old rest parameter checked past the new arity', () => {
+        const old = contract(
+            {params: [N.Finite(), N.Finite()], returns: N.GreaterThanEqual(0)},
+            (a: number, ...rest: number[]) => Math.abs(a) + Math.abs(rest[0]),
+        );
+        expect(contractSnapshot(old).arity).toBeNull();
+        const next = contract({params: [N.Finite()]}, (a: number) => a);
+        const p = at(contractDiff(old, next), 'returns');
+        expect(p.verdict).toBe('breaking');
+        expect(accepts(old, p.witness!.args!)).toBe(true);
+        expect(accepts(next, p.witness!.args!)).toBe(true);
+    });
+});
+
 describe('decorated methods (the registry)', () => {
     // One class here is left uninstalled on purpose; its missing-@Contract() warning is expected.
     beforeAll(() => setContractDiagnosticsEnabled(false));
