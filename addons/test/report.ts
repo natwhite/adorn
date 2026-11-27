@@ -226,8 +226,9 @@ function renderBoundaries(candidates: ReadonlyArray<BoundaryCandidates> = [], in
 
 /**
  * The implication premise counts (DEC-108): "premise held on k of n" per implication, and the clauses that
- * could not be read. Prints nothing when there is neither. A count says how often the generated inputs reached
- * the implication's consequent; it is not a claim that the consequent is right (DEC-031).
+ * could not be read. Prints nothing when there is neither. `n` is how often the evaluation reached the
+ * implication and `k` how often its consequent was then evaluated; it is not a claim that the consequent is
+ * right (DEC-031).
  */
 function renderPremises(
     premises: ReadonlyArray<PremiseCount> = [],
@@ -238,9 +239,9 @@ function renderPremises(
     const lines: string[] = [`${indent}implication premises (how often each premise held, NOT correctness):`];
     for (const c of premises) {
         const never = c.held === 0 ? ' — NEVER EXERCISED' : '';
-        lines.push(
-            `${indent}  [${c.band}] "${c.premise}" held on ${c.held} of ${c.evaluated}${never}  (in: ${c.clause})`,
-        );
+        const tally = c.evaluated === 0 ? 'never reached' : `held on ${c.held} of ${c.evaluated}`;
+        const negated = c.negated ? ' (under not: its consequent is checked negated)' : '';
+        lines.push(`${indent}  [${c.band}] "${c.premise}" ${tally}${never}${negated}  (in: ${c.clause})`);
     }
     for (const clause of notCounted) lines.push(`${indent}  not counted (opaque clause): ${clause}`);
     return lines;
