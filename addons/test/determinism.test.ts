@@ -148,6 +148,48 @@ describe('determinism oracle (DEC-109)', () => {
         expect(result.determinism).toEqual({compared: 0, notComparable: 0, notCloneable: 20});
     });
 
+    it('reports a determinism failure as nondeterministic-result even when the classifying re-run agrees', () => {
+        // Different only on every third call: the shrunk case's re-run (two calls) usually agrees, which used to
+        // be reported as an unexpected-throw "did not reproduce" (REVIEW-040 F4).
+        let calls = 0;
+        const sometimes = contract({params: [NumberContracts.Between(0, 10)]}, function sometimes(x: number) {
+            return ++calls % 3 === 0 ? -1 : x;
+        });
+
+        for (let seed = 1; seed <= 20; seed++) {
+            calls = 0;
+            const result = fuzzFunction(sometimes, {numRuns: 50, seed, determinism: true});
+            expect(result.finding!.type).toBe('nondeterministic-result');
+        }
+        calls = 0;
+        const one = fuzzFunction(sometimes, {numRuns: 50, seed: 1, determinism: true});
+        expect(one.finding!.message).toMatch(/structurally different results/);
+        expect(one.finding!.message).toMatch(/did not reproduce when the shrunk case was re-run/);
+    });
+
+    it('does not run twice on arguments a clone would change: symbol keys, accessors, Date subclasses', () => {
+        const id = contract({params: [null]}, function id(v: unknown) {
+            return typeof v;
+        });
+        class Stamp extends Date {}
+        const tagged = {n: 1, [Symbol('tag')]: 2};
+        const computed = Object.defineProperty({}, 'n', {get: () => 1, enumerable: true});
+        const hidden = Object.defineProperty({}, 'n', {value: 1, enumerable: false});
+        const frozen = Object.freeze({n: 1});
+
+        const values = [tagged, computed, new Stamp(0), hidden, frozen, [tagged]];
+        const counts = values.map(
+            value =>
+                fuzzFunction(id, {numRuns: 5, determinism: true, gapFill: fc.constant(value)}).determinism,
+        );
+        expect(counts).toEqual(values.map(() => ({compared: 0, notComparable: 0, notCloneable: 5})));
+
+        // Plain data (a plain Date and a null-prototype object included) is still cloned and compared.
+        const plain = Object.assign(Object.create(null), {d: new Date(0), xs: [1, 2]});
+        const result = fuzzFunction(id, {numRuns: 5, determinism: true, gapFill: fc.constant(plain)});
+        expect(result.determinism).toEqual({compared: 5, notComparable: 0, notCloneable: 0});
+    });
+
     it('compares the awaited results of an async body', async () => {
         const roll = contract({params: [NumberContracts.Between(0, 1)]}, async function roll(n: number) {
             return n + Math.random();

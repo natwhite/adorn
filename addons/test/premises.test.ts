@@ -15,12 +15,15 @@ import {EnabledWhen} from '../../src/MethodDecorators/EnabledWhen';
 import {Between} from '../../src/ParameterDecorators/Constraints';
 import {
     All,
+    Any,
     Arg,
     GreaterThan,
     GreaterThanEqual,
     Implies,
     LessThan,
+    Not,
     Result,
+    Satisfies,
 } from '../../src/Contracts/relation';
 import {resetConfiguration} from '../../src/Core/Configuration';
 import {fuzzFunction, fuzzFunctionAsync, fuzzMethod} from './oracle';
@@ -111,6 +114,78 @@ describe('premise counts (DEC-108)', () => {
         // Forced weak-invariant: the postcondition band is not checked, so its implications are not counted.
         const weak = fuzzFunction(clamp, {numRuns: 50, seed: 5, oracle: 'weak-invariant'});
         expect(weak.premises).toEqual([]);
+    });
+
+    const q = () => Satisfies(Arg(0), NumberContracts.Finite());
+
+    it('counts a nested implication only where its enclosing premise held (REVIEW-040 F5)', () => {
+        // The outer premise never holds on [0, 10], so the inner implication is never reached.
+        const nested = contract(
+            {
+                params: [NumberContracts.Between(0, 10)],
+                requires: [Implies(GreaterThan(Arg(0), 100), Implies(GreaterThanEqual(Arg(0), 0), q()))],
+            },
+            function nested(x: number) {
+                return x;
+            },
+        );
+        const result = fuzzFunction(nested, {numRuns: 50, seed: 1});
+        expect(result.premises!.map(c => [c.premise, c.held, c.evaluated])).toEqual([
+            ['args[0] > 100', 0, 50],
+            ['args[0] >= 0', 0, 0],
+        ]);
+        expect(result.warnings.join('\n')).toMatch(/premise "args\[0\] >= 0" was never reached/);
+        expect(formatFuzzReport(result)).toMatch(/"args\[0\] >= 0" never reached — NEVER EXERCISED/);
+    });
+
+    it('counts an implication under Any only when the earlier disjuncts failed', () => {
+        const either = contract(
+            {
+                params: [NumberContracts.Between(0, 10)],
+                requires: [Any(GreaterThanEqual(Arg(0), 5), Implies(GreaterThanEqual(Arg(0), 0), q()))],
+            },
+            function either(x: number) {
+                return x;
+            },
+        );
+        const any = fuzzFunction(either, {numRuns: 80, seed: 2});
+        const low = any.premises![0];
+        expect(low.evaluated).toBeGreaterThan(0);
+        expect(low.evaluated).toBeLessThan(80);
+        expect(low.held).toBe(low.evaluated);
+    });
+
+    it('counts an implication under Not as reached, and marks its consequent as checked negated', () => {
+        const negated = contract(
+            {
+                params: [NumberContracts.Between(0, 10)],
+                requires: [Not(Implies(GreaterThanEqual(Arg(0), 0), LessThan(Arg(0), 0)))],
+            },
+            function negated(x: number) {
+                return x;
+            },
+        );
+        const not = fuzzFunction(negated, {numRuns: 20, seed: 3});
+        expect(not.premises![0]).toMatchObject({held: 20, evaluated: 20, negated: true});
+        expect(formatFuzzReport(not)).toMatch(/under not: its consequent is checked negated/);
+    });
+
+    it('does not count an ensures clause after the first one that failed on the case', () => {
+        const wrong = contract(
+            {
+                params: [NumberContracts.Between(0, 10)],
+                ensures: [
+                    LessThan(Result(), 0),
+                    Implies(GreaterThanEqual(Arg(0), 0), GreaterThan(Result(), 0)),
+                ],
+            },
+            function wrong(x: number) {
+                return x; // fails the first postcondition on every case
+            },
+        );
+        const result = fuzzFunction(wrong, {numRuns: 20, seed: 4});
+        expect(result.passed).toBe(false);
+        expect(result.premises![0]).toMatchObject({held: 0, evaluated: 0});
     });
 
     it('lists a closure as not counted, and never guesses its premises', () => {
