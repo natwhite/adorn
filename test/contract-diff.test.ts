@@ -433,6 +433,45 @@ describe('the declared arity (REVIEW-040 F1)', () => {
             expect(arity(src)).toBeNull();
         });
 
+        // A word the ASCII word rule cannot read whole (RE-REVIEW-2-040 F2): each of these once read as ending in
+        // a keyword (`in`, `return`, ...), took the `/` for a regex and swallowed parameters.
+        it.each([
+            'function (a = Δin / 2, b, c = 1 / 2) {}',
+            'function (a = éreturn / 2, b, c = 1 / 2) {}',
+            `function (a = x${String.fromCharCode(0x200c)}in / 2, b, c = 1 / 2) {}`, // a zero-width non-joiner
+            'function (a = \\u{e9}in / 2, b, c = 1 / 2) {}',
+            'function (a = \\u00e9in / 2, b, c = 1 / 2) {}',
+            'function (a = Δdo / 2, b, c = 1 / 2) {}',
+            'function (a = Δnew / 2, b, c = 1 / 2) {}',
+            'function (a = πcase / 2, b, c = 1 / 2) {}',
+            '{m(a = Δin / 2, b, c = 1 / 2) {}}.m',
+            ...[
+                'typeof',
+                'in',
+                'do',
+                'new',
+                'return',
+                'delete',
+                'case',
+                'else',
+                'void',
+                'throw',
+                'instanceof',
+            ].map(k => `class { #${k} = 4; m(a = this.#${k} / 2, b, c = 1 / 2) { return a; } }.prototype.m`),
+            'function (a) { return \\u0061rguments[1]; }',
+            'function (a) { return eval("argu" + "ments")[1]; }',
+        ])('unknown: %s', src => {
+            expect(arity(src)).toBeNull();
+        });
+
+        it.each([
+            ['function (a = "Δin" / 2, b, c = 1 / 2) {}', 3],
+            ['function (a = `Δin` / 2, b, c = /Δ,/) {}', 3],
+            ['function (a /* Δin */, b, c = 1 / 2) {}', 3],
+        ])('exact, non-ASCII inside a literal or comment: %s', (src, expected) => {
+            expect(arity(src)).toBe(expected);
+        });
+
         it('an old function the scan cannot count is never read as passing fewer arguments', () => {
             const oldFn = fromSource('function (a, b = a++ / 2, c = a / 3, d) { return d; }');
             expect(oldFn.length).toBe(1);

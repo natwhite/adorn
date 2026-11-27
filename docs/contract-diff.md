@@ -114,7 +114,10 @@ snapshot's `arity` is `null` and a position past the checked ones may receive an
 that reads `arguments` (in the body or in a default), a bound or native function, and a `ContractSpec` on its own (a
 spec has no function). The scan is a lexer over the parameter list, not a parser: where it cannot be certain how a
 default reads (a `/` that could be either division or the start of a regular expression, for example), it gives up
-and the arity is `null`, read as any value, rather than guessing a count. An unknown arity can only make a position
+and the arity is `null`, read as any value, rather than guessing a count. It reads ASCII words only, so a parameter
+list with a non-ASCII character, a `\` or a `#` outside a string, template or regular expression (`Δin`,
+`\u{e9}in`, `this.#typeof`, any of which once read as ending in a keyword) is `null` too, as is a source that may
+name `arguments` without spelling it (a unicode escape, a direct `eval`). An unknown arity can only make a position
 `unknown` or `breaking` where an exact one would say `compatible`; it never makes a break look compatible.
 
 Moving a rule between a parameter and a clause is not a change: `params: [N.Between(0, 10)]` and
