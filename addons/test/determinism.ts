@@ -9,7 +9,8 @@
  * "the contract oracle flags an input exactly when the enforced wrapper throws" is unchanged.
  *
  * It compares only what it can compare honestly. An input that is not plain data (a class instance, a function,
- * a `Map`) cannot be cloned without changing what the body sees, so that case is not run twice; a result that is
+ * a `Map`, a `Date` subclass, an object with a symbol key or an accessor property) cannot be cloned without
+ * changing what the body sees, so that case is not run twice; a result that is
  * not plain data (a class instance compares by identity, `NaN` equals nothing) cannot be compared by value, so it
  * is counted as not comparable. Both are reported as counts, never as a pass.
  */
@@ -47,9 +48,14 @@ export function determinismReport(tally: DeterminismTally): DeterminismReport {
 export const NOT_CLONEABLE: unique symbol = Symbol('not cloneable');
 
 /**
- * Plain data: a primitive other than a symbol, an array, a plain object (prototype `Object.prototype` or
- * `null`), or a `Date`, all the way down. With `comparable`, `NaN` and an invalid `Date` are excluded too,
- * since structural equality says neither equals itself.
+ * Plain data: a primitive other than a symbol, a plain array (prototype `Array.prototype`), a plain object
+ * (prototype `Object.prototype` or `null`), or a `Date` (prototype exactly `Date.prototype`, no own properties),
+ * all the way down, where every own property is an ordinary data property (string-keyed, enumerable, writable,
+ * configurable; an array's `length` aside) on an extensible object. That is exactly what {@link clone}
+ * reproduces: a symbol key, an accessor, a non-enumerable or read-only property, a frozen or sealed object, or a
+ * subclass prototype would be lost or changed by the copy, so an object with any of them is not plain data.
+ * With `comparable`, `NaN` and an invalid `Date` are excluded too, since structural equality says neither
+ * equals itself.
  */
 function isPlainData(value: unknown, comparable: boolean, seen: Set<object> = new Set()): boolean {
     switch (typeof value) {
@@ -66,13 +72,32 @@ function isPlainData(value: unknown, comparable: boolean, seen: Set<object> = ne
             return false; // function, symbol
     }
     if (value === null) return true;
-    if (value instanceof Date) return !comparable || !Number.isNaN(value.getTime());
     if (seen.has(value)) return true;
-    if (!Array.isArray(value) && !isPlainObject(value)) return false;
+    const proto: unknown = Object.getPrototypeOf(value);
+    if (value instanceof Date) {
+        return (
+            proto === Date.prototype &&
+            Reflect.ownKeys(value).length === 0 &&
+            Object.isExtensible(value) &&
+            (!comparable || !Number.isNaN(value.getTime()))
+        );
+    }
+    const array = Array.isArray(value);
+    if (array ? proto !== Array.prototype : !isPlainObject(value)) return false;
+    if (!Object.isExtensible(value)) return false;
     seen.add(value);
-    return Object.keys(value).every(k =>
-        isPlainData((value as Record<string, unknown>)[k], comparable, seen),
-    );
+    return Reflect.ownKeys(value).every(key => {
+        if (typeof key === 'symbol') return false;
+        if (array && key === 'length') return true;
+        const descriptor = Object.getOwnPropertyDescriptor(value, key)!;
+        return (
+            'value' in descriptor &&
+            descriptor.enumerable === true &&
+            descriptor.writable === true &&
+            descriptor.configurable === true &&
+            isPlainData(descriptor.value, comparable, seen)
+        );
+    });
 }
 
 /** Deep-clone plain data, keeping a `null` prototype, array holes, and cycles. */
