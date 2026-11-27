@@ -4,6 +4,21 @@ All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and adorn follows
 [Semantic Versioning](https://semver.org/). Pre-1.0, minor releases may include breaking changes.
 
+## [Unreleased]
+
+### Added
+
+- **Contract diff** (`contractDiff`, `contractSnapshot` on `adorn/introspection`): is a change between two versions
+  of a contract breaking? Each position of the new input contract (`params[i]`, `requires[j]`) and of the old output
+  contract (`returns`, `ensures[j]`) is `compatible` (proved), `breaking` (with a witness call, run through the real
+  checks of both versions, and the direction: `narrowed-input` or `widened-output`), or `unknown` (with the reason).
+  `contractSnapshot` turns a `contract()` function, a `ContractSpec`, or a decorated method into plain JSON, so a
+  stored release can be diffed against the current code. Closures and `Old(...)` clauses are never proved. Two
+  descriptors can also be diffed, as an input or (`{as: 'output'}`) a return. Guide: `docs/contract-diff.md`.
+- **Descriptor implication** (`fragmentImplies` on `adorn/introspection`): whether every value one descriptor (or
+  stack) accepts also satisfies another, answered `implies`, `does-not-imply` with a checked witness, or `unknown`.
+  Numeric intervals, code-point lengths, literal text, `OneOf` / `Const` / `Bool`, `Nullable`, `ArrayOf` and `Fields`
+  (exact or open) are read; any other descriptor is matched only by identity.
 ## [0.3.0] — 2026-11-26
 
 Opt-in exact objects. Additive: nothing that worked in 0.2.0 changes meaning.

@@ -173,7 +173,8 @@ revised** by what survived scrutiny.
    through `@Ensures` (options form), `contract()`, `contract.checked`, AND the `@adorn/test` oracle (which
    snapshots before `makeCall` — no capture drift). Reads arguments only; object/field pre-state (via the
    receiver) stays with #4.
-4. **Contract-diff projection + its `fragmentImplies` engine** — **UN-GATED by the owner 2026-11-27.**
+4. **Contract-diff projection + its `fragmentImplies` engine** — **UN-GATED by the owner 2026-11-27; BUILT (DEC-112 +
+   DEC-113).**
    Originally deferred because the seam static-checker's decidable subset is low-value while real seams are
    opaque `@Ensures` (harvest covers them soundly). Two things changed: DEC-098 made relations data, and the
    contract diff (breaking-change detection between two versions of a contract: semver, tool-schema changes)

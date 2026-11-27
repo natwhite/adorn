@@ -163,7 +163,7 @@ it uses and a bundler can tree-shake the rest. Each subpath also exports the Typ
 | --- | --- |
 | `adorn` | Decorators; the descriptor factories + the `Contracts` facade; `contract` / `contract.checked`; `Verify` / `Enforce`; `defineConstraint`; and the configuration setters (`setViolationPolicy`, `setObservationSink`, …). |
 | `adorn/schema` | The projections — `toolSchemaForMethod`, `toolSchemaFrom`, `schemaForClass`, and the docs generators. |
-| `adorn/introspection` | The registry reads (`getContractsForClass`, `getEffective*`), the shared evaluators, and `normalise` / `sameNormalForm` for comparing relational clauses. |
+| `adorn/introspection` | The registry reads (`getContractsForClass`, `getEffective*`), the shared evaluators, `normalise` / `sameNormalForm` for comparing relational clauses, and `contractDiff` / `contractSnapshot` / `fragmentImplies` for breaking-change checks between two versions of a contract. |
 | `adorn/observe` | Observation plumbing — `getObservationSink`, `nextCallId`, `settle`, `violationFromCheck`, `numericBoundOf`, and the `ObservationSink` model. |
 | `adorn/privacy` | The telemetry / privacy-review projection — `telemetryForClass`, `generateTelemetryReport`. |
 | `adorn/otel` | An OpenTelemetry `ObservationSink` (optional peer `@opentelemetry/api`). |
@@ -182,6 +182,9 @@ The guides below cover the full surface; the website hosts an interactive refere
   `Contracts` facade, and the two authoring paths — decorator-free authoring and validation.
 - **[Observability & privacy](docs/observability.md)** — the neutral observation sink, `@Sensitive` /
   `@Telemetry`, and safe-by-default redaction.
+- **[Contract diff](docs/contract-diff.md)** — is a change breaking? `contractDiff` compares two versions of a
+  contract (a stored release against the current one) and says which positions narrowed an input or widened an
+  output, with a checked witness.
 - **[Add-ons](docs/add-ons.md)** — `adorn/otel` (OpenTelemetry sink) and `adorn/test` (property-based testing).
 - **Interactive reference & playground:** [adorn-ts.dev](https://adorn-ts.dev)
 - **Runnable examples:** [`examples/`](examples/README.md) · **Decision log:** [`docs/DECISIONS.md`](docs/DECISIONS.md) · **Releases:** [`CHANGELOG.md`](CHANGELOG.md)

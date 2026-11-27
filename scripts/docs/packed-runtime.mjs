@@ -49,6 +49,43 @@ const SAT_COMPOSITE = {
     },
 };
 
+// Two stored contract snapshots (DEC-113): the return's `total` loses its lower bound between them.
+const RETURNS_V1 = {
+    kind: 'generic',
+    constraint: 'fields',
+    params: {
+        fields: {
+            id: {stack: [{kind: 'string', constraint: 'uuid', params: {}}]},
+            total: {stack: [{kind: 'number', constraint: 'min', params: {min: 0}}]},
+        },
+    },
+};
+const SNAP_V1 = {
+    format: 'adorn.contract/1',
+    arity: 1,
+    params: [{stack: [{kind: 'number', constraint: 'between', params: {min: 0, max: 10}}]}],
+    requires: [],
+    returns: [RETURNS_V1],
+    ensures: [],
+};
+const SNAP_V2 = {
+    format: 'adorn.contract/1',
+    arity: 1,
+    params: [{stack: [{kind: 'number', constraint: 'finite', params: {}}]}],
+    requires: [],
+    returns: [
+        {
+            ...RETURNS_V1,
+            params: {
+                fields: {
+                    ...RETURNS_V1.params.fields,
+                    total: {stack: [{kind: 'number', constraint: 'finite', params: {}}]},
+                },
+            },
+        },
+    ],
+    ensures: [],
+};
 /* eslint-disable no-undef -- the bodies run in the fixture, where `expect` is defined by the wrapper */
 
 // root + adorn/introspection: normalise clauses the root built, and their JSON, and the result still checks.
@@ -130,6 +167,59 @@ function withObserve(root, observe) {
     expect('numericBoundOf(relation.time)', () => observe.numericBoundOf(time), undefined);
 }
 
+// root + adorn/introspection: the contract diff (DEC-113) and the implication engine (DEC-112) over contracts the
+// root built, a stored snapshot of one, and a consumer-defined identity read by identity through the subpath.
+function withContractDiff(root, intro) {
+    const {contract, NumberContracts: N, StringContracts: S, ObjectContracts: O, RelationContracts: R} = root;
+    const id = x => x;
+    const v1 = contract({params: [O.Fields({n: N.Between(0, 10)})], returns: S.Uuid()}, id);
+    const narrower = contract({params: [O.Fields({n: N.Between(0, 5)})], returns: S.Uuid()}, id);
+    const moved = contract(
+        {
+            params: [O.Fields({n: N.Finite()})],
+            requires: [R.Satisfies(R.Arg(0, 'n'), N.Between(0, 10))],
+            returns: S.Uuid(),
+        },
+        id,
+    );
+    expect('contractDiff narrowed', () => intro.contractDiff(v1, narrower).positions[0], {
+        position: 'params[0]',
+        band: 'params',
+        index: 0,
+        verdict: 'breaking',
+        direction: 'narrowed-input',
+        witness: {args: [{n: 10}]},
+    });
+    expect('contractDiff moved into requires', () => intro.contractDiff(v1, moved).verdict, 'compatible');
+    const stored = JSON.parse(JSON.stringify(intro.contractSnapshot(v1)));
+    expect('contractDiff stored snapshot', () => intro.contractDiff(stored, narrower).verdict, 'breaking');
+    const even = root.defineConstraint({
+        kind: 'number',
+        constraint: 'probe.diff-even',
+        derive: () => value => typeof value === 'number' && value % 2 === 0,
+        describe: () => 'an even number',
+    });
+    expect('fragmentImplies by identity', () => intro.fragmentImplies(even({}), even({})).verdict, 'implies');
+    expect('fragmentImplies witness', () => intro.fragmentImplies(N.Integer(), even({})), {
+        verdict: 'does-not-imply',
+        witness: 1,
+    });
+}
+
+// adorn/introspection alone: diff two stored snapshots whose identities no other entry point loaded.
+function contractDiffOnly(intro, json) {
+    expect('contractDiff(stored, stored)', () => intro.contractDiff(json.SNAP_V1, json.SNAP_V2).positions, [
+        {position: 'params[0]', band: 'params', index: 0, verdict: 'compatible'},
+        {
+            position: 'returns',
+            band: 'returns',
+            verdict: 'breaking',
+            direction: 'widened-output',
+            witness: {result: {id: '00000000-0000-4000-8000-000000000000', total: -1}, args: [0]},
+        },
+    ]);
+}
+
 // DEC-096 isolation under split chunks: walk the static import graph of each packed ESM entry. No core entry
 // may reach an add-on's optional peer; each add-on must reach its own (which also proves the walk sees imports).
 function esmIsolation(fs, path) {
@@ -178,7 +268,7 @@ function finish() {
 }
 `;
 
-const JSON_FIXTURES = `const json = ${JSON.stringify({TIME, SAT_UUID, SAT_COMPOSITE})};`;
+const JSON_FIXTURES = `const json = ${JSON.stringify({TIME, SAT_UUID, SAT_COMPOSITE, SNAP_V1, SNAP_V2})};`;
 
 /** The probe files to write into a fixture: `{file, source}`, run with `node <file>` from the fixture. */
 export const PROBES = [
@@ -205,6 +295,22 @@ export const PROBES = [
     {
         file: 'probe-observe.cjs',
         source: `const root = require('adorn');\nconst observe = require('adorn/observe');\n${HARNESS}${withObserve}\nwithObserve(root, observe);\nfinish();\n`,
+    },
+    {
+        file: 'probe-contract-diff.mjs',
+        source: `import * as root from 'adorn';\nimport * as intro from 'adorn/introspection';\n${HARNESS}${withContractDiff}\nwithContractDiff(root, intro);\nfinish();\n`,
+    },
+    {
+        file: 'probe-contract-diff.cjs',
+        source: `const root = require('adorn');\nconst intro = require('adorn/introspection');\n${HARNESS}${withContractDiff}\nwithContractDiff(root, intro);\nfinish();\n`,
+    },
+    {
+        file: 'probe-contract-diff-only.mjs',
+        source: `import * as intro from 'adorn/introspection';\n${HARNESS}${JSON_FIXTURES}\n${contractDiffOnly}\ncontractDiffOnly(intro, json);\nfinish();\n`,
+    },
+    {
+        file: 'probe-contract-diff-only.cjs',
+        source: `const intro = require('adorn/introspection');\n${HARNESS}${JSON_FIXTURES}\n${contractDiffOnly}\ncontractDiffOnly(intro, json);\nfinish();\n`,
     },
     {
         file: 'probe-esm-isolation.cjs',
