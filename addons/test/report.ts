@@ -21,6 +21,7 @@ import {FuzzResult} from './oracle';
 import {SequenceResult} from './sequence';
 import {GenerationStrategy, ParameterArbitrary} from './arbitraries';
 import {PremiseCount} from './premises';
+import {BoundaryCandidates} from './boundaries';
 // The same disclosure discipline core uses (DEC-030). A fuzz report is an adorn emission, so the
 // counterexample redacts by default and the value-free seed/path carries replay instead — the raw
 // value returns only under setValueDisclosure('all'), and @Sensitive would still veto (via the switch).
@@ -136,6 +137,7 @@ export function formatSequenceReport(result: SequenceResult, options: FuzzReport
     for (const command of result.commands) {
         lines.push(`    ${command.method}:`);
         lines.push(...renderCoverage(command.coverage, '      '));
+        lines.push(...renderBoundaries(command.boundaryCandidates, '      '));
         lines.push(...renderPremises(command.premises, command.premisesNotCounted, '      '));
     }
     if (result.invariantsChecked.length > 0) {
@@ -193,6 +195,7 @@ function renderMethod(result: FuzzResult): string[] {
     } else if (!result.isStatic && !result.free) {
         lines.push('    invariants re-checked: none (class declares no field contracts)');
     }
+    lines.push(...renderBoundaries(result.boundaryCandidates, '    '));
     lines.push(...renderPremises(result.premises, result.premisesNotCounted, '    '));
     if (result.determinism) {
         const d = result.determinism;
@@ -205,6 +208,20 @@ function renderMethod(result: FuzzResult): string[] {
         );
     }
     return lines;
+}
+
+/**
+ * The relation-literal boundary candidates mixed into generation (DEC-110), one line per argument (or path into
+ * it). Counts only: the values are the contract's own literals and their neighbours, already in its description.
+ */
+function renderBoundaries(candidates: ReadonlyArray<BoundaryCandidates> = [], indent: string): string[] {
+    if (candidates.length === 0) return [];
+    const where = (c: BoundaryCandidates) =>
+        `[${c.index}]${c.path.map(s => (typeof s === 'number' ? `[${s}]` : `.${s}`)).join('')}`;
+    return [
+        `${indent}boundary candidates from relational clauses (mixed in, still filtered): ` +
+            candidates.map(c => `${where(c)} ${c.values.length} value(s)`).join('; '),
+    ];
 }
 
 /**

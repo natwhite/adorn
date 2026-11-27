@@ -122,6 +122,14 @@ import {
     NOT_CLONEABLE,
     secondRunThrew,
 } from './determinism';
+// Relation literals as boundary candidates (DEC-110).
+import {
+    BoundaryCandidates,
+    boundaryCandidates,
+    BoundaryPlan,
+    planBoundaries,
+    withBoundaries,
+} from './boundaries';
 
 /**
  * The oracle in force for a run.
@@ -206,6 +214,12 @@ export interface FuzzResult {
     /** With `determinism: true` (DEC-109): how many cases had their two runs' results compared, and how many
      *  could not be. Absent when the option is off, and on a declined result. */
     readonly determinism?: DeterminismReport;
+    /**
+     * The boundary candidates read from relational clauses and mixed into the argument arbitraries (DEC-110):
+     * for an argument (or a path into it) compared with a literal, the literal and its neighbours. Every
+     * candidate still passes the position's descriptors and the precondition filter. Absent on a declined result.
+     */
+    readonly boundaryCandidates?: ReadonlyArray<BoundaryCandidates>;
     /** True when the oracle ran and found nothing. Distinct from `declined` (never ran). */
     readonly passed: boolean;
     readonly finding?: FuzzFinding;
@@ -418,6 +432,8 @@ interface RunPlan {
     readonly premises: PremiseTally;
     /** The determinism tally (DEC-109) when the option is on, also on `ctx.determinism`. */
     readonly determinism?: DeterminismTally;
+    /** The boundary candidates mixed into the argument arbitraries (DEC-110). */
+    readonly boundaries: ReadonlyArray<BoundaryPlan>;
 }
 
 function prepareRun(options: FuzzOptions): PreparedRun {
@@ -501,14 +517,16 @@ function prepareRun(options: FuzzOptions): PreparedRun {
         oracle ?? (posts.length > 0 || returns.length > 0 ? 'postcondition' : 'weak-invariant');
     const oraclesChecked = describeOracles(posts, returns);
 
-    const baseArgs = buildArgsArbitrary(coverage, gapFill);
-
     // Cross-parameter `@Requires` (DEC-057): filter the composed tuple to the precondition-valid set, so the
     // fuzzer tests the method ONLY on tuples the installed guard accepts — never mistaking a precondition it
     // itself violated for a method crash (the deferred false positive DEC-057 named). `entry.target` +
     // `evaluatePreconditions`/`getEffectivePreconditions` are the EXACT read+oracle enforcement runs
     // (ContractInstaller.checkPreconditions), consumed from the public root like the postcondition reads above.
     const pres = getEffectivePreconditions(entry.target, method);
+    // Relation literals as boundary candidates (DEC-110), mixed into the per-position arbitraries BEFORE the
+    // precondition gate, so every candidate tuple still passes the same filter.
+    const boundaries = planBoundaries(pres, posts, positionDescriptors(entry, coverage.length));
+    const baseArgs = buildArgsArbitrary(coverage, gapFill, boundaries);
     const gate = preconditionGate(baseArgs, pres);
     if (gate.declined) {
         return {
@@ -561,7 +579,21 @@ function prepareRun(options: FuzzOptions): PreparedRun {
         preconditionWarnings: gate.warnings,
         premises,
         determinism,
+        boundaries,
     };
+}
+
+/** The descriptors each argument position carries, as `buildCoverage` reads them (DEC-110's soundness check). */
+export function positionDescriptors(
+    entry: ClassMethodContract,
+    arity: number,
+): ReadonlyArray<ReadonlyArray<ConstraintDescriptor>> {
+    const out: Array<ReadonlyArray<ConstraintDescriptor>> = [];
+    for (let index = 0; index < arity; index++) {
+        const match = entry.contract.params.filter(p => p.index === index)[0];
+        out.push(match ? match.constraints : []);
+    }
+    return out;
 }
 
 /**
@@ -632,8 +664,14 @@ function prepareFunctionRun(fn: Function, options: FuzzFunctionOptions): Prepare
         oracle ?? (posts.length > 0 || returns.length > 0 ? 'postcondition' : 'weak-invariant');
     const oraclesChecked = describeOracles(posts, returns);
 
-    // Cross-parameter `requires`, gated whole-tuple exactly as the method path gates `@Requires` (DEC-057).
-    const baseArgs = buildArgsArbitrary(coverage, gapFill);
+    // Cross-parameter `requires`, gated whole-tuple exactly as the method path gates `@Requires` (DEC-057), with
+    // the relation literals mixed in as boundary candidates first (DEC-110).
+    const boundaries = planBoundaries(
+        meta.pres,
+        posts,
+        coverage.map((_, index) => (declared[index] ? [declared[index]!] : [])),
+    );
+    const baseArgs = buildArgsArbitrary(coverage, gapFill, boundaries);
     const gate = preconditionGate(baseArgs, meta.pres);
     if (gate.declined) {
         return {
@@ -672,6 +710,7 @@ function prepareFunctionRun(fn: Function, options: FuzzFunctionOptions): Prepare
         preconditionWarnings: gate.warnings,
         premises,
         determinism,
+        boundaries,
     };
 }
 
@@ -824,10 +863,13 @@ function assembleFinding(
 }
 
 /** The evidence fields of a run's result: premise counts (DEC-108) and the determinism tally (DEC-109). */
-function evidenceFields(p: RunPlan): Pick<FuzzResult, 'premises' | 'premisesNotCounted' | 'determinism'> {
+function evidenceFields(
+    p: RunPlan,
+): Pick<FuzzResult, 'premises' | 'premisesNotCounted' | 'determinism' | 'boundaryCandidates'> {
     return {
         premises: premiseCounts(p.premises),
         premisesNotCounted: p.premises.notCounted,
+        boundaryCandidates: boundaryCandidates(p.boundaries),
         ...(p.determinism ? {determinism: determinismReport(p.determinism)} : {}),
     };
 }
@@ -1245,13 +1287,22 @@ function makeOptional(plan: ParameterArbitrary): ParameterArbitrary {
     };
 }
 
-/** Compose the per-position arbitraries into the argument tuple, gap-filling positions with no generator. */
+/**
+ * Compose the per-position arbitraries into the argument tuple, gap-filling positions with no generator, and
+ * mixing in each position's relation-literal boundary candidates (DEC-110).
+ */
 export function buildArgsArbitrary(
     coverage: ReadonlyArray<ParameterArbitrary>,
     gapFill: Arbitrary<unknown>,
+    boundaries: ReadonlyArray<BoundaryPlan> = [],
 ): Arbitrary<unknown[]> {
     if (coverage.length === 0) return fc.constant([] as unknown[]);
-    const positions = coverage.map(plan => plan.arbitrary ?? gapFill);
+    const positions = coverage.map(plan =>
+        withBoundaries(
+            plan.arbitrary ?? gapFill,
+            boundaries.filter(b => b.index === plan.index),
+        ),
+    );
     return fc.tuple(...positions);
 }
 

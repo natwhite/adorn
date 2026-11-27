@@ -18,6 +18,11 @@ All notable changes to this project are documented here. The format is based on
   and compares the results structurally. A difference is a new `nondeterministic-result` finding, separate from
   contract findings. `FuzzResult.determinism` (type `DeterminismReport`) counts the cases compared and those whose
   arguments or results are not plain data. Default off.
+- **Boundary candidates from relation literals** (`adorn/test`, DEC-110). A relational clause that compares an
+  argument with a literal now feeds that literal and its neighbours (`< 500` gives 499, 500, 501) into the
+  argument's generator; every candidate still passes the parameter's descriptors and the precondition filter.
+  `FuzzResult.boundaryCandidates` (type `BoundaryCandidates`) lists them. A seed recorded before this change may
+  replay a different case for a unit whose relations name literals.
 
 ## [0.3.0] — 2026-11-26
 

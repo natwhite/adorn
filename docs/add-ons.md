@@ -37,6 +37,11 @@ shared state. Arguments or results that are not plain data (class instances, `Ma
 in `result.determinism` as not cloneable or not comparable rather than guessed at. It doubles the calls, side
 effects included.
 
+**Boundary candidates.** When a relational clause compares an argument with a literal (`LessThan(Arg(0), 500)`,
+`Equal(Arg(0, 'mode'), 'strict')`), the literal and its neighbours (499, 500, 501) are mixed into that argument's
+generator, so edge cases come up early and an `Implies` premise that names a literal gets exercised. A candidate the
+parameter's descriptors or the precondition refuse is never used. `result.boundaryCandidates` lists what was mixed in.
+
 **Optional peer:** `fast-check`.
 
 ```bash

@@ -80,12 +80,15 @@ import {
     OracleOutcome,
     oracleOutcomeAsync,
     oracleOutcomeSync,
+    positionDescriptors,
     preconditionGate,
     withPostconditionProbe,
     withPostconditionProbeAsync,
 } from './oracle';
 // Implication premise counts per command (DEC-108) — the same tally the single-method run keeps.
 import {PremiseCount, premiseCounts, PremiseTally, premiseTally, premiseWarnings} from './premises';
+// Relation literals as boundary candidates (DEC-110), mixed into each command's argument arbitrary.
+import {BoundaryCandidates, boundaryCandidates, BoundaryPlan, planBoundaries} from './boundaries';
 
 // ---------------------------------------------------------------------------
 // Public types
@@ -152,6 +155,8 @@ export interface SequenceCommandReport {
     readonly premises: ReadonlyArray<PremiseCount>;
     /** This command's clauses whose implications cannot be read (closures, consumer relations): not counted. */
     readonly premisesNotCounted: ReadonlyArray<string>;
+    /** The relation-literal boundary candidates mixed into this command's arguments (DEC-110). */
+    readonly boundaryCandidates: ReadonlyArray<BoundaryCandidates>;
 }
 
 export interface SequenceResult {
@@ -193,6 +198,8 @@ interface SequenceCommand {
     readonly warnings: string[];
     /** The implication premise tally for this command's enabled executions (DEC-108). */
     readonly premises: PremiseTally;
+    /** The boundary candidates mixed into this command's argument arbitrary (DEC-110). */
+    readonly boundaries: ReadonlyArray<BoundaryPlan>;
 }
 
 type PreparedSequence = {readonly declined: SequenceResult} | SequencePlan;
@@ -380,13 +387,18 @@ function buildCommand(
     // `@Requires` gate (DEC-057): filter the tuple to the precondition-valid set. Read from the prototype
     // (instance methods), the same key band enforcement reads. 0% acceptance excludes the command honestly.
     const pres = proto ? getEffectivePreconditions(proto, key) : [];
-    const gate = preconditionGate(buildArgsArbitrary(coverage, gapFill), pres);
+    const posts = proto ? getEffectivePostconditions(proto, key) : [];
+    const boundaries = planBoundaries(
+        pres,
+        posts,
+        entry ? positionDescriptors(entry, coverage.length) : coverage.map(() => []),
+    );
+    const gate = preconditionGate(buildArgsArbitrary(coverage, gapFill, boundaries), pres);
     if (gate.declined) {
         return {excluded: true, reason: `${name}: ${gate.reason}`};
     }
 
     const guards = proto ? getEffectiveEnablednessGuards(proto, key) : [];
-    const posts = proto ? getEffectivePostconditions(proto, key) : [];
     const returns = entry ? entry.contract.post : [];
     const mode: OracleMode =
         oracleOverride ?? (posts.length > 0 || returns.length > 0 ? 'postcondition' : 'weak-invariant');
@@ -404,6 +416,7 @@ function buildCommand(
             oraclesChecked: describeOracles(posts, returns),
             warnings: collectWarnings(coverage, gate.warnings).slice(2), // drop the two STANDING_WARNINGS
             premises: premiseTally(pres, posts, mode === 'postcondition'),
+            boundaries,
         },
     };
 }
@@ -609,6 +622,7 @@ function commandReports(p: SequencePlan): SequenceCommandReport[] {
         enabledness: cmd.guards.length > 0,
         premises: premiseCounts(cmd.premises),
         premisesNotCounted: cmd.premises.notCounted,
+        boundaryCandidates: boundaryCandidates(cmd.boundaries),
     }));
 }
 
