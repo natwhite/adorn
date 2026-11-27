@@ -439,12 +439,18 @@ function rangeSubset(a0: NumRange, b0: NumRange): boolean {
     return loOk && hiOk;
 }
 
-/** The members of a range when it is a small finite set (a pinned real, or a short run of integers). */
+/**
+ * The members of a range when it is a small finite set (a pinned real, or a short run of integers). A run is
+ * enumerated only between safe integers: past `2 ** 53` the doubles are spaced more than 1 apart, so `v + 1`
+ * can equal `v` and the run is not the integers between its ends; it is left not enumerable (the caller then
+ * answers without a proof), never walked.
+ */
 function rangeMembers(r0: NumRange, limit: number): number[] | undefined {
     if (rangeEmpty(r0)) return [];
     const r = normaliseRange(r0);
     if (r.lo === r.hi) return [r.lo];
-    if (!r.int || !Number.isFinite(r.lo) || !Number.isFinite(r.hi) || r.hi - r.lo >= limit) return undefined;
+    if (!r.int || !Number.isSafeInteger(r.lo) || !Number.isSafeInteger(r.hi) || r.hi - r.lo >= limit)
+        return undefined;
     const out: number[] = [];
     for (let v = r.lo; v <= r.hi; v++) out.push(v);
     return out;

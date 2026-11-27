@@ -41,6 +41,16 @@ All notable changes to this project are documented here. The format is based on
   Numeric intervals, code-point lengths, literal text, `OneOf` / `Const` / `Bool`, `Nullable`, `ArrayOf` and `Fields`
   (exact or open) are read; any other descriptor is matched only by identity.
 
+### Changed
+
+- **`CheckResult` failures gain an `expectation` key** (the checked descriptor's `describe()`). A test that asserts
+  the exact shape of a failure with `toEqual` will now see the extra key.
+- **`violationFromCheck` on a hand-built failure without `expectation`** now gives `expectation: ''`. It used to
+  fall back to the rendered message, which could carry the value (see Fixed).
+- **`-0` in constraint params is stored as `0`.** `defineConstraint` canonicalises it before the predicate is
+  derived, so the params a predicate runs on are exactly what their JSON rebuilds. Only a consumer constraint that
+  tells `-0` from `0` in its params (with `Object.is`) sees a difference; no built-in does.
+
 ### Fixed
 
 - **Violation facts from `contract()` and `contract.checked` could carry the value.** For a `params` or

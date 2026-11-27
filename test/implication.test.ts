@@ -112,6 +112,37 @@ describe('numeric intervals', () => {
         expect(verdict(N.Between(2, 2), E.Const(2))).toBe('implies');
     });
 
+    it('does not enumerate an integer run past 2^53, where +1 stops stepping (REVIEW-040 F3)', () => {
+        const big = 2 ** 53;
+        const started = Date.now();
+        const answer = fragmentImplies([N.Integer(), N.Between(big, big + 4)], E.OneOf([big]));
+        expect(Date.now() - started).toBeLessThan(2000);
+        expect(answer.verdict).not.toBe('implies');
+        if (answer.verdict === 'does-not-imply') {
+            expect(N.Between(big, big + 4).predicate(answer.witness)).toBe(true);
+            expect(E.OneOf([big]).predicate(answer.witness)).toBe(false);
+        }
+    });
+
+    it('reads -0 in params as 0, as the predicate and the wire form do (REVIEW-040 F2)', () => {
+        const same = defineConstraint<{z: number}>({
+            kind: 'number',
+            constraint: 'test.implication.sameValue',
+            derive: p => v => Object.is(v, p.z),
+            describe: p => `exactly ${p.z}`,
+        });
+        const negZero = same({z: -0});
+        const zero = same({z: 0});
+        // The params are canonicalised before the predicate is derived, so both test the same value.
+        expect(Object.is(negZero.params.z, 0)).toBe(true);
+        expect(negZero.predicate(-0)).toBe(zero.predicate(-0));
+        expect(negZero.predicate(0)).toBe(true);
+        const answer = fragmentImplies(negZero, zero);
+        if (answer.verdict === 'implies') {
+            for (const v of [0, -0]) expect(!negZero.predicate(v) || zero.predicate(v)).toBe(true);
+        }
+    });
+
     it('keeps NaN out of every numeric reading, and finds it where a producer accepts it', () => {
         expect(Number.isNaN(witnessOf(onlyNaN({}), N.GreaterThanEqual(0)))).toBe(true);
         expect(verdict(onlyNaN({}), onlyNaN({}))).toBe('implies');
