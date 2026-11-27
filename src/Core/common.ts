@@ -9,11 +9,190 @@ const STRIP_COMMENTS =
     /(\/\/.*$)|(\/\*[\s\S]*?\*\/)|(\s*=[^,)]*(('(?:\\'|[^'\r\n])*')|("(?:\\"|[^"\r\n])*"))|(\s*=[^,)]*))/gm;
 const ARGUMENT_NAMES = /([^\s,]+)/g;
 
+const CLOSE: Readonly<Record<string, string>> = {'(': ')', '[': ']', '{': '}'};
+/** After one of these (or at the start), a `/` opens a regular expression rather than dividing. */
+const REGEX_AFTER = '(,=:[!&|?{};+-*%<>~^';
+
+/** A cursor over JavaScript source that steps over whole tokens: strings, templates, regexes, bracket groups. */
+class SourceScan {
+    i = 0;
+    private prev = '';
+
+    constructor(private readonly src: string) {}
+
+    /** Whitespace and comments. */
+    skipTrivia(): void {
+        const s = this.src;
+        for (;;) {
+            const c = s[this.i];
+            if (c !== undefined && /\s/.test(c)) this.i++;
+            else if (c === '/' && s[this.i + 1] === '/') {
+                const end = s.indexOf('\n', this.i);
+                this.i = end < 0 ? s.length : end + 1;
+            } else if (c === '/' && s[this.i + 1] === '*') {
+                const end = s.indexOf('*/', this.i + 2);
+                this.i = end < 0 ? s.length : end + 2;
+            } else return;
+        }
+    }
+
+    /** At an opening bracket or quote: past its matching close. `false` when it is unterminated or mismatched. */
+    skipBalanced(): boolean {
+        return this.skipToken();
+    }
+
+    /** Past one token. `false` when the source ends inside it. */
+    skipToken(): boolean {
+        const s = this.src;
+        const c = s[this.i];
+        if (c === undefined) return false;
+        if (CLOSE[c]) {
+            this.i++;
+            this.prev = c;
+            return this.skipUntil(CLOSE[c]);
+        }
+        if (c === "'" || c === '"') return this.skipQuoted(c);
+        if (c === '`') return this.skipTemplate();
+        if (c === '/' && (this.prev === '' || REGEX_AFTER.includes(this.prev))) return this.skipRegex();
+        this.i++;
+        this.prev = c;
+        return true;
+    }
+
+    private skipUntil(close: string): boolean {
+        for (;;) {
+            this.skipTrivia();
+            const c = this.src[this.i];
+            if (c === undefined) return false;
+            if (c === close) {
+                this.i++;
+                this.prev = c;
+                return true;
+            }
+            if (c === ')' || c === ']' || c === '}') return false;
+            if (!this.skipToken()) return false;
+        }
+    }
+
+    private skipQuoted(quote: string): boolean {
+        const s = this.src;
+        for (this.i++; this.i < s.length; this.i++) {
+            if (s[this.i] === '\\') this.i++;
+            else if (s[this.i] === quote) {
+                this.i++;
+                this.prev = quote;
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private skipTemplate(): boolean {
+        const s = this.src;
+        for (this.i++; this.i < s.length;) {
+            const c = s[this.i];
+            if (c === '\\') this.i += 2;
+            else if (c === '`') {
+                this.i++;
+                this.prev = '`';
+                return true;
+            } else if (c === '$' && s[this.i + 1] === '{') {
+                this.i += 2;
+                this.prev = '{';
+                if (!this.skipUntil('}')) return false;
+            } else this.i++;
+        }
+        return false;
+    }
+
+    private skipRegex(): boolean {
+        const s = this.src;
+        let inClass = false;
+        for (this.i++; this.i < s.length; this.i++) {
+            const c = s[this.i];
+            if (c === '\\') this.i++;
+            else if (c === '\n') return false;
+            else if (c === '[') inClass = true;
+            else if (c === ']') inClass = false;
+            else if (c === '/' && !inClass) {
+                this.i++;
+                while (this.i < s.length && /[a-z]/i.test(s[this.i])) this.i++;
+                this.prev = '/';
+                return true;
+            }
+        }
+        return false;
+    }
+}
+
 export abstract class DecoratorFactory {
     static getParamNames(func: Function): string[] {
         const fnStr = func.toString().replace(STRIP_COMMENTS, '');
         const result = fnStr.slice(fnStr.indexOf('(') + 1, fnStr.indexOf(')')).match(ARGUMENT_NAMES);
         return result === null ? [] : result;
+    }
+
+    /**
+     * How many parameters a function DECLARES, read from its source; `null` when the source cannot say.
+     *
+     * `Function.length` is not that count: it stops at the first default parameter and leaves out a rest
+     * parameter, so `(name, retries = 3) => ...` has `length` 1. This scans the parameter list instead,
+     * skipping strings, templates, comments, regular expressions and bracketed default values, and counts the
+     * top-level parameters, defaulted ones included.
+     *
+     * `null` means any number of arguments may be read: a rest parameter, a body that reads `arguments` (also
+     * what a down-levelled rest parameter compiles to), native or bound code, or a source this scan does not
+     * recognise. A caller that needs an upper bound must then treat every position as possibly read.
+     */
+    static getDeclaredArity(func: Function): number | null {
+        let src: string;
+        try {
+            src = String(func.toString());
+        } catch {
+            return null;
+        }
+        if (src.includes('[native code]')) return null;
+        const scan = new SourceScan(src);
+        // Up to the parameter list: a name, keywords (`async`, `function`, `get`, `*`), or a computed key.
+        for (;;) {
+            scan.skipTrivia();
+            const c = src[scan.i];
+            if (c === undefined || c === '{' || c === ')') return null;
+            if (c === '(') break;
+            if (c === '=' && src[scan.i + 1] === '>') {
+                // `x => ...`: one parameter, no parentheses.
+                return /\barguments\b/.test(src.slice(scan.i)) ? null : 1;
+            }
+            if (c === '[' || c === "'" || c === '"' || c === '`') {
+                if (!scan.skipBalanced()) return null;
+                continue;
+            }
+            scan.i++;
+        }
+        scan.i++; // past `(`
+        let count = 0;
+        let inParam = false;
+        for (;;) {
+            scan.skipTrivia();
+            const c = src[scan.i];
+            if (c === undefined) return null;
+            if (c === ')') {
+                if (inParam) count++;
+                scan.i++;
+                break;
+            }
+            if (c === ',') {
+                if (inParam) count++;
+                inParam = false;
+                scan.i++;
+                continue;
+            }
+            if (!inParam && src.startsWith('...', scan.i)) return null; // a rest parameter
+            inParam = true;
+            if (!scan.skipToken()) return null;
+        }
+        if (/\barguments\b/.test(src.slice(scan.i))) return null;
+        return Math.max(count, func.length);
     }
 
     /**

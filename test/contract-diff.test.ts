@@ -12,6 +12,7 @@ import 'reflect-metadata';
 import {
     Contract,
     contract,
+    defineConstraint,
     EnabledWhen,
     Ensures,
     GreaterThanEqual,
@@ -29,6 +30,7 @@ import {
 import {contractDiff, contractSnapshot} from '../introspection';
 import type {ContractDiff, ContractSnapshot, DiffPosition} from '../introspection';
 import {ParameterDecoratorFactory} from '../src/Adapters/legacy/ParameterDecoratorFactory';
+import {DecoratorFactory} from '../src/Core/common';
 
 const at = (d: ContractDiff, position: string): DiffPosition => {
     const found = d.positions.find(p => p.position === position);
@@ -286,9 +288,110 @@ describe('stored snapshots (the semver use)', () => {
         ).toThrow(/requires\[0\]/);
     });
 
-    it('reads a ContractSpec as contract() would', () => {
+    it('reads a ContractSpec as contract() would, except that a spec has no function and so no arity', () => {
         const spec = {params: [N.Integer()], requires: [R.LessThan(R.Arg(0), 5)]};
-        expect(contractSnapshot(spec)).toEqual(contractSnapshot(contract(spec, (x: number) => x)));
+        expect(contractSnapshot(spec)).toEqual({
+            ...contractSnapshot(contract(spec, (x: number) => x)),
+            arity: null,
+        });
+    });
+});
+
+describe('the declared arity (REVIEW-040 F1)', () => {
+    // Absent or a non-negative number: a new optional parameter that still refuses some present values.
+    const optNonNeg = defineConstraint<Record<string, never>>({
+        kind: 'generic',
+        constraint: 'test.optNonNeg',
+        derive: () => (v: unknown) => v === undefined || (typeof v === 'number' && v >= 0),
+        describe: () => 'absent or >= 0',
+    })({});
+    const throws = (f: () => unknown) => {
+        try {
+            f();
+            return false;
+        } catch {
+            return true;
+        }
+    };
+
+    it('counts defaulted parameters, which Function.length stops at', () => {
+        const v1 = contract({params: [S.Str()]}, (a: string, b: number = 1) => [a, b]);
+        expect(v1.length).toBe(1);
+        expect(contractSnapshot(v1).arity).toBe(2);
+        const v2 = contract({params: [S.Str(), optNonNeg]}, (a: string, b: number = 1) => [a, b]);
+        const p = at(contractDiff(v1, v2), 'params[1]');
+        expect(p).toMatchObject({verdict: 'breaking', direction: 'narrowed-input'});
+        const w = p.witness!.args!;
+        expect(throws(() => (v1 as (...a: unknown[]) => unknown)(...w))).toBe(false);
+        expect(throws(() => (v2 as (...a: unknown[]) => unknown)(...w))).toBe(true);
+    });
+
+    it('a contract() function with a default against a decorated method that now checks it breaks', () => {
+        const v1 = contract({params: [S.NotEmpty()]}, (name: string, retries: number = 3) => [name, retries]);
+        @Contract()
+        class Api {
+            call(@NotEmpty() name: string, @Optional() @GreaterThanEqual(0) retries: number = 3) {
+                return [name, retries];
+            }
+        }
+        const d = contractDiff(v1, contractSnapshot(Api.prototype, 'call'));
+        expect(d.verdict).toBe('breaking');
+        const w = at(d, 'params[1]').witness!.args!;
+        expect(throws(() => (v1 as (...a: unknown[]) => unknown)(...w))).toBe(false);
+        expect(throws(() => (new Api().call as (...a: unknown[]) => unknown)(...w))).toBe(true);
+    });
+
+    it('a rest parameter leaves the arity unknown: a later position may receive any value', () => {
+        const v1 = contract({params: [S.Str()]}, (a: string, ...rest: unknown[]) => [a, rest]);
+        const snap = contractSnapshot(v1);
+        expect(snap.arity).toBeNull();
+        expect(stored(snap)).toEqual(snap);
+        const v2 = contract({params: [S.Str(), optNonNeg]}, (a: string, ...rest: unknown[]) => [a, rest]);
+        const d = contractDiff(v1, v2);
+        expect(d.verdict).not.toBe('compatible');
+        expect(contractDiff(stored(snap), v2)).toEqual(d);
+        const w = at(d, 'params[1]').witness!.args!;
+        expect(throws(() => (v1 as (...a: unknown[]) => unknown)(...w))).toBe(false);
+        expect(throws(() => (v2 as (...a: unknown[]) => unknown)(...w))).toBe(true);
+    });
+
+    it('a ContractSpec alone has no arity: a new optional parameter past its checks is not compatible', () => {
+        const d = contractDiff({params: [S.Str()]}, contract({params: [S.Str(), optNonNeg]}, id));
+        expect(at(d, 'params[1]').verdict).not.toBe('compatible');
+        expect(stored(contractSnapshot({params: [S.Str()]})).arity).toBeNull();
+    });
+
+    it('the source scan: defaults with brackets, strings, templates and regexes; rest and arguments are unknown', () => {
+        const arity = (f: Function) => DecoratorFactory.getDeclaredArity(f);
+        expect(arity(() => 0)).toBe(0);
+        expect(arity((a: unknown) => a)).toBe(1);
+        expect(
+            arity(function (a: unknown, b = 1) {
+                return [a, b];
+            }),
+        ).toBe(2);
+        expect(arity((a: unknown, b = () => 1, c?: unknown) => [a, b, c])).toBe(3);
+        expect(arity((a = [1, 2], b = {x: ')'}, c = `,${'('}`, d = /[,)]/) => [a, b, c, d])).toBe(4);
+        expect(arity((a: unknown, b = 'x,)', /* c, d */ e?: unknown) => [a, b, e])).toBe(3);
+        expect(arity((a: unknown, ...rest: unknown[]) => [a, rest])).toBeNull();
+        expect(
+            arity(function (a: unknown) {
+                // eslint-disable-next-line prefer-rest-params
+                return [a, arguments];
+            }),
+        ).toBeNull();
+        expect(arity(((a: unknown, b: unknown) => [a, b]).bind(null))).toBeNull();
+        expect(arity(Math.max)).toBeNull();
+        class K {
+            m(a: unknown, b = 2) {
+                return [a, b];
+            }
+            async n(a: unknown) {
+                return a;
+            }
+        }
+        expect(arity(K.prototype.m)).toBe(2);
+        expect(arity(K.prototype.n)).toBe(1);
     });
 });
 

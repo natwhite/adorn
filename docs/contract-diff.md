@@ -89,6 +89,11 @@ Arguments past the old version's declared arity are taken to be absent: an old c
 did not know about. So a new parameter that refuses `undefined` is breaking, and a new `@Optional()` one is not.
 Removing a parameter, or a constraint on one, is compatible.
 
+The declared arity is read from the function's source, so a parameter with a default counts
+(`(name, retries = 3) => ...` declares two, although its `length` is 1). When the source cannot bound it, the
+snapshot's `arity` is `null` and a position past the checked ones may receive any value: a rest parameter, a body
+that reads `arguments`, a bound or native function, and a `ContractSpec` on its own (a spec has no function).
+
 Moving a rule between a parameter and a clause is not a change: `params: [N.Between(0, 10)]` and
 `params: [N.Finite()], requires: [R.Satisfies(R.Arg(0), N.Between(0, 10))]` diff as compatible both ways.
 
@@ -142,13 +147,15 @@ Under it is `fragmentImplies(a, b)`: does every value `a` accepts also satisfy `
 Read exactly: numeric bounds (inclusive or exclusive, `Integer`, `Finite`, and `Infinity`, which a bound accepts and
 `Finite` refuses; `NaN` is refused by every numeric descriptor), string length in code points, `StartsWith` /
 `EndsWith` / `Contains`, the finite sets `OneOf` / `Const` / `Bool` (decided by enumeration, as is a short run of
-integers), `Nullable`, `ArrayOf` with its item counts, and `Fields` with required, optional and exact
+safe integers; past `2 ** 53` a run is not enumerated), `Nullable`, `ArrayOf` with its item counts, and `Fields` with required, optional and exact
 (`extra: 'reject'`) fields. An integer range with no integer in it, such as `Integer` and `GreaterThan(0)` and
 `LessThan(1)`, is empty and implies anything.
 
-A relation clause is read where it states a fact about one reference: `Satisfies(ref, d)`, a reference compared with
-a literal, and `All` / `Any` of those. Two clauses with the same normal form (`normalise`) match, and `a < b` gives
-`a <= b`.
+A relation clause is read where it states a fact about one reference: `Satisfies(ref, d)` and a reference compared
+with a literal. On the side being checked (the new `requires`, the old `ensures`), `All` and `Any` of those are read
+too: `All` is proved when every child is, `Any` when one is. On the side the facts come from (the old `requires`, the
+new `ensures`), only `All` contributes its children's facts; an `Any` states no single fact, so it is left out.
+Two clauses with the same normal form (`normalise`) match, and `a < b` gives `a <= b`.
 
 Any other descriptor (a pattern, a format, `MultipleOf`, `Dictionary`, `Shape`, one of your own from
 `defineConstraint`) is read only by identity: the same descriptor (the same JSON) on both sides is compatible,

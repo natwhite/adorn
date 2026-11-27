@@ -16,7 +16,10 @@
  *
  * Arguments past the old contract's declared arity are taken to be absent (`undefined`): an old caller does
  * not pass a parameter it did not know about. So a new parameter that refuses `undefined` is breaking, and a
- * new optional one is not.
+ * new optional one is not. The declared arity is read from the function's source (defaulted parameters
+ * count; `Function.length` stops at the first one). When it cannot be read (a rest parameter, a body that
+ * reads `arguments`, a {@link ContractSpec} with no function, a source the scan does not recognise) the
+ * snapshot's `arity` is `null`, and a position past the checked ones may receive any value.
  *
  * ## How a position is decided
  *
@@ -128,8 +131,12 @@ export type ClauseSnapshot =
  */
 export interface ContractSnapshot {
     readonly format: typeof CONTRACT_SNAPSHOT_FORMAT;
-    /** The declared parameter count: a position at or past it is one an old caller does not pass. */
-    readonly arity: number;
+    /**
+     * The declared parameter count (defaulted parameters included): a position at or past it is one an old
+     * caller does not pass. `null` when it is not known or not bounded (a rest parameter, `arguments`, a
+     * {@link ContractSpec} with no function): then a position past `params` may receive any value.
+     */
+    readonly arity: number | null;
     /** Per position; `null` is a position with nothing checked. */
     readonly params: ReadonlyArray<ParamSnapshot | null>;
     readonly requires: ReadonlyArray<ClauseSnapshot>;
@@ -170,7 +177,7 @@ function snapshotFromMeta(
     spec: ContractSpec,
     pres: ReadonlyArray<Precondition>,
     posts: ReadonlyArray<Postcondition>,
-    arity: number,
+    arity: number | null,
 ): ContractSnapshot {
     const params = (spec.params ?? []).map(d => (d ? {stack: [d.toJSON()]} : null));
     // A bare non-relation descriptor in `requires`/`ensures` keeps its pre-DEC-098 meaning, `predicate(...args)`
@@ -197,7 +204,7 @@ function snapshotFromMeta(
     });
     const snapshot: ContractSnapshot = {
         format: CONTRACT_SNAPSHOT_FORMAT,
-        arity: Math.max(arity, params.length),
+        arity: arity === null ? null : Math.max(arity, params.length),
         params,
         requires,
         ...(spec.returns ? {returns: [spec.returns.toJSON()]} : {}),
@@ -219,7 +226,8 @@ function snapshotOfMethod(target: object, key: MethodKey): ContractSnapshot {
             throw new TypeError(`contractSnapshot: ${String(key)} is not a method with a recorded contract`);
         }
     }
-    const names = typeof fn === 'function' ? DecoratorFactory.getParamNames(fn) : [];
+    // The installed wrapper reports the original's source, so this reads the method as declared.
+    const arity = typeof fn === 'function' ? DecoratorFactory.getDeclaredArity(fn) : null;
     const closureIndices = facts ? facts.closureIndices : [];
     const indices = [...(method?.params.map(p => p.index) ?? []), ...closureIndices];
     const size = indices.length ? Math.max(...indices) + 1 : 0;
@@ -251,7 +259,7 @@ function snapshotOfMethod(target: object, key: MethodKey): ContractSnapshot {
     });
     const snapshot: ContractSnapshot = {
         format: CONTRACT_SNAPSHOT_FORMAT,
-        arity: Math.max(names.length, size),
+        arity: arity === null ? null : Math.max(arity, size),
         params,
         requires,
         ...(returns.length ? {returns: returns.map(r => r.toJSON())} : {}),
@@ -275,7 +283,8 @@ function validated(v: ContractSnapshot): ContractSnapshot {
     const bad = (what: string) => {
         throw new TypeError(`contractSnapshot: not a valid ${CONTRACT_SNAPSHOT_FORMAT} snapshot (${what})`);
     };
-    if (typeof v.arity !== 'number' || !Number.isInteger(v.arity) || v.arity < 0) bad('arity');
+    if (v.arity !== null && (typeof v.arity !== 'number' || !Number.isInteger(v.arity) || v.arity < 0))
+        bad('arity');
     if (!Array.isArray(v.params) || !Array.isArray(v.requires) || !Array.isArray(v.ensures)) bad('bands');
     v.params.forEach((p, i) => {
         if (p === null) return;
@@ -329,13 +338,14 @@ export function contractSnapshot(source: unknown, key?: MethodKey): ContractSnap
             meta.spec,
             meta.pres,
             meta.posts,
-            Math.max(source.length, meta.target.length),
+            DecoratorFactory.getDeclaredArity(meta.target),
         );
     }
     if (isRecord(source)) {
         const meta = contractMetaOf(contract(source as ContractSpec, () => undefined));
         if (!meta) throw new TypeError('contractSnapshot: could not read the spec');
-        return snapshotFromMeta(meta.spec, meta.pres, meta.posts, 0);
+        // A spec has no function, so nothing says how many arguments a caller passes.
+        return snapshotFromMeta(meta.spec, meta.pres, meta.posts, null);
     }
     throw new TypeError(
         'contractSnapshot: expected a contract() function, a ContractSpec, a snapshot, or (target, key)',
@@ -569,13 +579,20 @@ function paramDom(p: ParamSnapshot | null | undefined, side: 'producer' | 'consu
         : dom;
 }
 
-const declared = (s: ContractSnapshot) => Math.max(s.arity, s.params.length);
+/** The positions a contract states: its declared arity, or its checked positions when the arity is unknown. */
+const declared = (s: ContractSnapshot) => Math.max(s.arity ?? 0, s.params.length);
 
-/** The producer reading of an input contract over `count` arguments: positions past its arity read `undefined`. */
+/**
+ * The producer reading of an input contract over `count` arguments. A position past its declared arity reads
+ * `undefined` (an old caller does not pass it); past its checked positions when the arity is unknown (`null`),
+ * any value (a rest parameter or `arguments` may read it).
+ */
 function inputReading(s: ContractSnapshot, count: number): Bindings {
     const b: Bindings = {args: [], result: TOP};
     for (let i = 0; i < count; i++)
-        b.args.push(i < declared(s) ? paramDom(s.params[i], 'producer') : {undef: []});
+        b.args.push(
+            i < declared(s) ? paramDom(s.params[i], 'producer') : s.arity === null ? TOP : {undef: []},
+        );
     s.requires.forEach(c => 'relation' in c && producerFacts(c.relation).forEach(f => applyFact(b, f)));
     return b;
 }
