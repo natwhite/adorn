@@ -1,0 +1,1777 @@
+{
+  "format": "adorn.verdict-vectors",
+  "version": 1,
+  "owner": "adorn",
+  "about": "adorn's band semantics as data (DEC-111): the verdict a call gets from a contract, on every enforcement path. adorn owns this file and changes it with its own DECs; others may copy it byte for byte (test/vectors/PROVENANCE.md).",
+  "case": {
+    "spec": "The contract as serialised descriptors (toJSON() output; rehydrate with constraintFromJSON). params is positional, null is an argument with no contract. requires and ensures entries are {relation, id?}; an ensures entry may add capture: \"args\", a snapshot of the arguments taken at call entry and read by Old(...) (Old(0, \"raw\") is args[0].raw at entry). returns is one descriptor.",
+    "args": "The call arguments, encoded as below.",
+    "body": "{\"returns\": v} returns v; {\"throws\": true} throws; {\"mutate\": [path, value], \"returns\": v} first sets args[path[0]][path[1]]... to value, then returns v.",
+    "expect": "first is the verdict under first-failure. all is the verdict under evaluate \"all\" when it differs: its failures list every failure in the evaluated bands, its top-level fields are failures[0], and value is present when the body ran. When all is absent it equals first, with failures [first] for a contract failure.",
+    "verdict": "{\"ok\": true, \"value\": v}, {\"ok\": false, \"band\": \"body\"} when the body threw, or a failure: band (params, requires, returns, ensures), index (the argument position for params, the clause position for requires and ensures, -1 for returns), id when the clause declares one, facts (constraint and params of the rule, path and rejectedBy exactly when present), blame (caller before the call, callee after it), and value when the body ran."
+  },
+  "paths": {
+    "checked": "contract.checked(spec, body), with and without {evaluate: \"all\"}: every field of first and all.",
+    "contract": "contract(spec, body): first-failure only. A failure throws; its facts are read from the violation event, its band and index from the facts and whether the body ran. ids are not observable.",
+    "decorator": "A class built from the case: one parameter constraint per params slot, @Requires, @Returns, @Ensures (capture in the options form), and @Contract(). First-failure only, read as for contract. ids are not observable: @Requires takes no id, and violation facts carry none."
+  },
+  "encoding": {
+    "$adorn": "A value JSON cannot hold is written as an object with one $adorn key: {\"$adorn\": \"NaN\"}, {\"$adorn\": \"Infinity\"}, {\"$adorn\": \"-Infinity\"}, {\"$adorn\": \"-0\"}, {\"$adorn\": \"undefined\"}, or {\"$adorn\": \"date\", \"value\": \"<ISO 8601 or invalid>\"} for a Date. Any other object or array is plain data."
+  },
+  "groups": [
+    {
+      "name": "band-order",
+      "why": "Bands run params, requires, the body, returns, ensures; the first failure is the verdict.",
+      "cases": [
+        {
+          "id": "all-bands-hold",
+          "why": "Every band holds: ok, with the settled value.",
+          "spec": {
+            "params": [
+              {
+                "kind": "number",
+                "constraint": "integer",
+                "params": {}
+              }
+            ],
+            "requires": [
+              {
+                "relation": {
+                  "kind": "generic",
+                  "constraint": "relation.compare",
+                  "params": {
+                    "op": "lt",
+                    "left": {
+                      "ref": ["args", 0]
+                    },
+                    "right": {
+                      "value": 10
+                    }
+                  }
+                }
+              }
+            ],
+            "returns": {
+              "kind": "number",
+              "constraint": "greaterThan",
+              "params": {
+                "exclusiveMin": 0
+              }
+            },
+            "ensures": [
+              {
+                "relation": {
+                  "kind": "generic",
+                  "constraint": "relation.compare",
+                  "params": {
+                    "op": "eq",
+                    "left": {
+                      "ref": ["result"]
+                    },
+                    "right": {
+                      "ref": ["args", 0]
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          "args": [5],
+          "body": {
+            "returns": 5
+          },
+          "expect": {
+            "first": {
+              "ok": true,
+              "value": 5
+            }
+          }
+        },
+        {
+          "id": "params-first-of-every-band",
+          "why": "Every band would fail; params is reported. Under all, every pre-call failure is listed and the body still does not run.",
+          "spec": {
+            "params": [
+              {
+                "kind": "number",
+                "constraint": "between",
+                "params": {
+                  "min": 0,
+                  "max": 10
+                }
+              }
+            ],
+            "requires": [
+              {
+                "relation": {
+                  "kind": "generic",
+                  "constraint": "relation.compare",
+                  "params": {
+                    "op": "lt",
+                    "left": {
+                      "ref": ["args", 0]
+                    },
+                    "right": {
+                      "value": 0
+                    }
+                  }
+                },
+                "id": "neg"
+              }
+            ],
+            "returns": {
+              "kind": "number",
+              "constraint": "greaterThan",
+              "params": {
+                "exclusiveMin": 0
+              }
+            },
+            "ensures": [
+              {
+                "relation": {
+                  "kind": "generic",
+                  "constraint": "relation.compare",
+                  "params": {
+                    "op": "eq",
+                    "left": {
+                      "ref": ["result"]
+                    },
+                    "right": {
+                      "ref": ["args", 0]
+                    }
+                  }
+                },
+                "id": "same"
+              }
+            ]
+          },
+          "args": [20],
+          "body": {
+            "returns": -1
+          },
+          "expect": {
+            "first": {
+              "ok": false,
+              "band": "params",
+              "index": 0,
+              "facts": {
+                "constraint": "between",
+                "params": {
+                  "min": 0,
+                  "max": 10
+                }
+              },
+              "blame": "caller"
+            },
+            "all": {
+              "failures": [
+                {
+                  "ok": false,
+                  "band": "params",
+                  "index": 0,
+                  "facts": {
+                    "constraint": "between",
+                    "params": {
+                      "min": 0,
+                      "max": 10
+                    }
+                  },
+                  "blame": "caller"
+                },
+                {
+                  "ok": false,
+                  "band": "requires",
+                  "index": 0,
+                  "id": "neg",
+                  "facts": {
+                    "constraint": "relation.compare",
+                    "params": {
+                      "op": "lt",
+                      "left": {
+                        "ref": ["args", 0]
+                      },
+                      "right": {
+                        "value": 0
+                      }
+                    }
+                  },
+                  "blame": "caller"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "id": "requires-before-the-body",
+          "why": "Params hold and a precondition fails: the body does not run, so returns and ensures are not evaluated.",
+          "spec": {
+            "params": [
+              {
+                "kind": "number",
+                "constraint": "integer",
+                "params": {}
+              }
+            ],
+            "requires": [
+              {
+                "relation": {
+                  "kind": "generic",
+                  "constraint": "relation.compare",
+                  "params": {
+                    "op": "lt",
+                    "left": {
+                      "ref": ["args", 0]
+                    },
+                    "right": {
+                      "value": 0
+                    }
+                  }
+                },
+                "id": "neg"
+              }
+            ],
+            "returns": {
+              "kind": "number",
+              "constraint": "greaterThan",
+              "params": {
+                "exclusiveMin": 0
+              }
+            },
+            "ensures": [
+              {
+                "relation": {
+                  "kind": "generic",
+                  "constraint": "relation.compare",
+                  "params": {
+                    "op": "eq",
+                    "left": {
+                      "ref": ["result"]
+                    },
+                    "right": {
+                      "ref": ["args", 0]
+                    }
+                  }
+                },
+                "id": "same"
+              }
+            ]
+          },
+          "args": [5],
+          "body": {
+            "returns": -1
+          },
+          "expect": {
+            "first": {
+              "ok": false,
+              "band": "requires",
+              "index": 0,
+              "id": "neg",
+              "facts": {
+                "constraint": "relation.compare",
+                "params": {
+                  "op": "lt",
+                  "left": {
+                    "ref": ["args", 0]
+                  },
+                  "right": {
+                    "value": 0
+                  }
+                }
+              },
+              "blame": "caller"
+            }
+          }
+        },
+        {
+          "id": "returns-before-ensures",
+          "why": "The body ran; returns is checked before ensures. Under all, both are listed and the value is carried.",
+          "spec": {
+            "params": [
+              {
+                "kind": "number",
+                "constraint": "integer",
+                "params": {}
+              }
+            ],
+            "requires": [
+              {
+                "relation": {
+                  "kind": "generic",
+                  "constraint": "relation.compare",
+                  "params": {
+                    "op": "lt",
+                    "left": {
+                      "ref": ["args", 0]
+                    },
+                    "right": {
+                      "value": 10
+                    }
+                  }
+                }
+              }
+            ],
+            "returns": {
+              "kind": "number",
+              "constraint": "greaterThan",
+              "params": {
+                "exclusiveMin": 0
+              }
+            },
+            "ensures": [
+              {
+                "relation": {
+                  "kind": "generic",
+                  "constraint": "relation.compare",
+                  "params": {
+                    "op": "eq",
+                    "left": {
+                      "ref": ["result"]
+                    },
+                    "right": {
+                      "ref": ["args", 0]
+                    }
+                  }
+                },
+                "id": "same"
+              }
+            ]
+          },
+          "args": [5],
+          "body": {
+            "returns": -1
+          },
+          "expect": {
+            "first": {
+              "ok": false,
+              "band": "returns",
+              "index": -1,
+              "facts": {
+                "constraint": "greaterThan",
+                "params": {
+                  "exclusiveMin": 0
+                }
+              },
+              "blame": "callee",
+              "value": -1
+            },
+            "all": {
+              "value": -1,
+              "failures": [
+                {
+                  "ok": false,
+                  "band": "returns",
+                  "index": -1,
+                  "facts": {
+                    "constraint": "greaterThan",
+                    "params": {
+                      "exclusiveMin": 0
+                    }
+                  },
+                  "blame": "callee"
+                },
+                {
+                  "ok": false,
+                  "band": "ensures",
+                  "index": 0,
+                  "id": "same",
+                  "facts": {
+                    "constraint": "relation.compare",
+                    "params": {
+                      "op": "eq",
+                      "left": {
+                        "ref": ["result"]
+                      },
+                      "right": {
+                        "ref": ["args", 0]
+                      }
+                    }
+                  },
+                  "blame": "callee"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "id": "ensures-last",
+          "why": "Only a postcondition fails; it blames the callee and the value is carried.",
+          "spec": {
+            "params": [
+              {
+                "kind": "number",
+                "constraint": "integer",
+                "params": {}
+              }
+            ],
+            "returns": {
+              "kind": "number",
+              "constraint": "greaterThan",
+              "params": {
+                "exclusiveMin": 0
+              }
+            },
+            "ensures": [
+              {
+                "relation": {
+                  "kind": "generic",
+                  "constraint": "relation.compare",
+                  "params": {
+                    "op": "eq",
+                    "left": {
+                      "ref": ["result"]
+                    },
+                    "right": {
+                      "ref": ["args", 0]
+                    }
+                  }
+                },
+                "id": "same"
+              }
+            ]
+          },
+          "args": [5],
+          "body": {
+            "returns": 6
+          },
+          "expect": {
+            "first": {
+              "ok": false,
+              "band": "ensures",
+              "index": 0,
+              "id": "same",
+              "facts": {
+                "constraint": "relation.compare",
+                "params": {
+                  "op": "eq",
+                  "left": {
+                    "ref": ["result"]
+                  },
+                  "right": {
+                    "ref": ["args", 0]
+                  }
+                }
+              },
+              "blame": "callee",
+              "value": 6
+            }
+          }
+        },
+        {
+          "id": "params-left-to-right",
+          "why": "Parameters are checked left to right; under all, every failing position is listed.",
+          "spec": {
+            "params": [
+              {
+                "kind": "number",
+                "constraint": "integer",
+                "params": {}
+              },
+              {
+                "kind": "number",
+                "constraint": "integer",
+                "params": {}
+              }
+            ]
+          },
+          "args": [1.5, 2.5],
+          "body": {
+            "returns": 0
+          },
+          "expect": {
+            "first": {
+              "ok": false,
+              "band": "params",
+              "index": 0,
+              "facts": {
+                "constraint": "integer",
+                "params": {}
+              },
+              "blame": "caller"
+            },
+            "all": {
+              "failures": [
+                {
+                  "ok": false,
+                  "band": "params",
+                  "index": 0,
+                  "facts": {
+                    "constraint": "integer",
+                    "params": {}
+                  },
+                  "blame": "caller"
+                },
+                {
+                  "ok": false,
+                  "band": "params",
+                  "index": 1,
+                  "facts": {
+                    "constraint": "integer",
+                    "params": {}
+                  },
+                  "blame": "caller"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "id": "params-hole",
+          "why": "A null slot is an argument with no contract; the index is the argument position.",
+          "spec": {
+            "params": [
+              null,
+              {
+                "kind": "number",
+                "constraint": "integer",
+                "params": {}
+              }
+            ]
+          },
+          "args": ["anything", 1.5],
+          "body": {
+            "returns": 0
+          },
+          "expect": {
+            "first": {
+              "ok": false,
+              "band": "params",
+              "index": 1,
+              "facts": {
+                "constraint": "integer",
+                "params": {}
+              },
+              "blame": "caller"
+            }
+          }
+        },
+        {
+          "id": "requires-in-order",
+          "why": "Preconditions run in declaration order; the index is the clause position.",
+          "spec": {
+            "requires": [
+              {
+                "relation": {
+                  "kind": "generic",
+                  "constraint": "relation.compare",
+                  "params": {
+                    "op": "gt",
+                    "left": {
+                      "ref": ["args", 0]
+                    },
+                    "right": {
+                      "value": 0
+                    }
+                  }
+                },
+                "id": "r0"
+              },
+              {
+                "relation": {
+                  "kind": "generic",
+                  "constraint": "relation.compare",
+                  "params": {
+                    "op": "lt",
+                    "left": {
+                      "ref": ["args", 0]
+                    },
+                    "right": {
+                      "value": 5
+                    }
+                  }
+                },
+                "id": "r1"
+              },
+              {
+                "relation": {
+                  "kind": "generic",
+                  "constraint": "relation.compare",
+                  "params": {
+                    "op": "eq",
+                    "left": {
+                      "ref": ["args", 0]
+                    },
+                    "right": {
+                      "value": 1
+                    }
+                  }
+                },
+                "id": "r2"
+              }
+            ]
+          },
+          "args": [7],
+          "body": {
+            "returns": 0
+          },
+          "expect": {
+            "first": {
+              "ok": false,
+              "band": "requires",
+              "index": 1,
+              "id": "r1",
+              "facts": {
+                "constraint": "relation.compare",
+                "params": {
+                  "op": "lt",
+                  "left": {
+                    "ref": ["args", 0]
+                  },
+                  "right": {
+                    "value": 5
+                  }
+                }
+              },
+              "blame": "caller"
+            },
+            "all": {
+              "failures": [
+                {
+                  "ok": false,
+                  "band": "requires",
+                  "index": 1,
+                  "id": "r1",
+                  "facts": {
+                    "constraint": "relation.compare",
+                    "params": {
+                      "op": "lt",
+                      "left": {
+                        "ref": ["args", 0]
+                      },
+                      "right": {
+                        "value": 5
+                      }
+                    }
+                  },
+                  "blame": "caller"
+                },
+                {
+                  "ok": false,
+                  "band": "requires",
+                  "index": 2,
+                  "id": "r2",
+                  "facts": {
+                    "constraint": "relation.compare",
+                    "params": {
+                      "op": "eq",
+                      "left": {
+                        "ref": ["args", 0]
+                      },
+                      "right": {
+                        "value": 1
+                      }
+                    }
+                  },
+                  "blame": "caller"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "id": "ensures-in-order",
+          "why": "Postconditions run in declaration order; the index is the clause position.",
+          "spec": {
+            "ensures": [
+              {
+                "relation": {
+                  "kind": "generic",
+                  "constraint": "relation.compare",
+                  "params": {
+                    "op": "gt",
+                    "left": {
+                      "ref": ["result"]
+                    },
+                    "right": {
+                      "value": 0
+                    }
+                  }
+                },
+                "id": "e0"
+              },
+              {
+                "relation": {
+                  "kind": "generic",
+                  "constraint": "relation.compare",
+                  "params": {
+                    "op": "lt",
+                    "left": {
+                      "ref": ["result"]
+                    },
+                    "right": {
+                      "value": 5
+                    }
+                  }
+                },
+                "id": "e1"
+              },
+              {
+                "relation": {
+                  "kind": "generic",
+                  "constraint": "relation.compare",
+                  "params": {
+                    "op": "eq",
+                    "left": {
+                      "ref": ["result"]
+                    },
+                    "right": {
+                      "value": 1
+                    }
+                  }
+                },
+                "id": "e2"
+              }
+            ]
+          },
+          "args": [],
+          "body": {
+            "returns": 7
+          },
+          "expect": {
+            "first": {
+              "ok": false,
+              "band": "ensures",
+              "index": 1,
+              "id": "e1",
+              "facts": {
+                "constraint": "relation.compare",
+                "params": {
+                  "op": "lt",
+                  "left": {
+                    "ref": ["result"]
+                  },
+                  "right": {
+                    "value": 5
+                  }
+                }
+              },
+              "blame": "callee",
+              "value": 7
+            },
+            "all": {
+              "value": 7,
+              "failures": [
+                {
+                  "ok": false,
+                  "band": "ensures",
+                  "index": 1,
+                  "id": "e1",
+                  "facts": {
+                    "constraint": "relation.compare",
+                    "params": {
+                      "op": "lt",
+                      "left": {
+                        "ref": ["result"]
+                      },
+                      "right": {
+                        "value": 5
+                      }
+                    }
+                  },
+                  "blame": "callee"
+                },
+                {
+                  "ok": false,
+                  "band": "ensures",
+                  "index": 2,
+                  "id": "e2",
+                  "facts": {
+                    "constraint": "relation.compare",
+                    "params": {
+                      "op": "eq",
+                      "left": {
+                        "ref": ["result"]
+                      },
+                      "right": {
+                        "value": 1
+                      }
+                    }
+                  },
+                  "blame": "callee"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "id": "params-then-requires-under-all",
+          "why": "Under all, a parameter failure does not stop the precondition band; holding clauses are not listed.",
+          "spec": {
+            "params": [
+              {
+                "kind": "number",
+                "constraint": "integer",
+                "params": {}
+              }
+            ],
+            "requires": [
+              {
+                "relation": {
+                  "kind": "generic",
+                  "constraint": "relation.compare",
+                  "params": {
+                    "op": "gt",
+                    "left": {
+                      "ref": ["args", 0]
+                    },
+                    "right": {
+                      "value": 2
+                    }
+                  }
+                },
+                "id": "r0"
+              },
+              {
+                "relation": {
+                  "kind": "generic",
+                  "constraint": "relation.compare",
+                  "params": {
+                    "op": "gt",
+                    "left": {
+                      "ref": ["args", 0]
+                    },
+                    "right": {
+                      "value": 0
+                    }
+                  }
+                },
+                "id": "r1"
+              },
+              {
+                "relation": {
+                  "kind": "generic",
+                  "constraint": "relation.compare",
+                  "params": {
+                    "op": "eq",
+                    "left": {
+                      "ref": ["args", 0]
+                    },
+                    "right": {
+                      "value": 1
+                    }
+                  }
+                },
+                "id": "r2"
+              }
+            ]
+          },
+          "args": [1.5],
+          "body": {
+            "returns": 0
+          },
+          "expect": {
+            "first": {
+              "ok": false,
+              "band": "params",
+              "index": 0,
+              "facts": {
+                "constraint": "integer",
+                "params": {}
+              },
+              "blame": "caller"
+            },
+            "all": {
+              "failures": [
+                {
+                  "ok": false,
+                  "band": "params",
+                  "index": 0,
+                  "facts": {
+                    "constraint": "integer",
+                    "params": {}
+                  },
+                  "blame": "caller"
+                },
+                {
+                  "ok": false,
+                  "band": "requires",
+                  "index": 0,
+                  "id": "r0",
+                  "facts": {
+                    "constraint": "relation.compare",
+                    "params": {
+                      "op": "gt",
+                      "left": {
+                        "ref": ["args", 0]
+                      },
+                      "right": {
+                        "value": 2
+                      }
+                    }
+                  },
+                  "blame": "caller"
+                },
+                {
+                  "ok": false,
+                  "band": "requires",
+                  "index": 2,
+                  "id": "r2",
+                  "facts": {
+                    "constraint": "relation.compare",
+                    "params": {
+                      "op": "eq",
+                      "left": {
+                        "ref": ["args", 0]
+                      },
+                      "right": {
+                        "value": 1
+                      }
+                    }
+                  },
+                  "blame": "caller"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "body",
+      "why": "A body throw is its own verdict arm, and a pre-call failure means the body never runs.",
+      "cases": [
+        {
+          "id": "body-throws",
+          "why": "The pre-call bands hold and the body throws: band body; returns and ensures are skipped.",
+          "spec": {
+            "params": [
+              {
+                "kind": "number",
+                "constraint": "integer",
+                "params": {}
+              }
+            ],
+            "returns": {
+              "kind": "number",
+              "constraint": "greaterThan",
+              "params": {
+                "exclusiveMin": 0
+              }
+            },
+            "ensures": [
+              {
+                "relation": {
+                  "kind": "generic",
+                  "constraint": "relation.compare",
+                  "params": {
+                    "op": "eq",
+                    "left": {
+                      "ref": ["result"]
+                    },
+                    "right": {
+                      "ref": ["args", 0]
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          "args": [5],
+          "body": {
+            "throws": true
+          },
+          "expect": {
+            "first": {
+              "ok": false,
+              "band": "body"
+            }
+          }
+        },
+        {
+          "id": "body-not-run-after-requires",
+          "why": "A precondition fails, so the throwing body never runs: the verdict is the precondition, not the body.",
+          "spec": {
+            "requires": [
+              {
+                "relation": {
+                  "kind": "generic",
+                  "constraint": "relation.compare",
+                  "params": {
+                    "op": "lt",
+                    "left": {
+                      "ref": ["args", 0]
+                    },
+                    "right": {
+                      "value": 0
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          "args": [5],
+          "body": {
+            "throws": true
+          },
+          "expect": {
+            "first": {
+              "ok": false,
+              "band": "requires",
+              "index": 0,
+              "facts": {
+                "constraint": "relation.compare",
+                "params": {
+                  "op": "lt",
+                  "left": {
+                    "ref": ["args", 0]
+                  },
+                  "right": {
+                    "value": 0
+                  }
+                }
+              },
+              "blame": "caller"
+            }
+          }
+        },
+        {
+          "id": "body-not-run-after-params",
+          "why": "A parameter fails, so the throwing body never runs.",
+          "spec": {
+            "params": [
+              {
+                "kind": "number",
+                "constraint": "integer",
+                "params": {}
+              }
+            ]
+          },
+          "args": [0.5],
+          "body": {
+            "throws": true
+          },
+          "expect": {
+            "first": {
+              "ok": false,
+              "band": "params",
+              "index": 0,
+              "facts": {
+                "constraint": "integer",
+                "params": {}
+              },
+              "blame": "caller"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "facts",
+      "why": "Value-free facts: identity and params of the outer rule, the localized path, and the inner rule that refused.",
+      "cases": [
+        {
+          "id": "fields-path-and-rejected-by",
+          "why": "A Fields failure names the outer rule, the failing field, and the inner rule that refused there.",
+          "spec": {
+            "params": [
+              {
+                "kind": "generic",
+                "constraint": "fields",
+                "params": {
+                  "fields": {
+                    "n": {
+                      "stack": [
+                        {
+                          "kind": "number",
+                          "constraint": "integer",
+                          "params": {}
+                        },
+                        {
+                          "kind": "number",
+                          "constraint": "between",
+                          "params": {
+                            "min": 0,
+                            "max": 10
+                          }
+                        }
+                      ]
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          "args": [
+            {
+              "n": 11
+            }
+          ],
+          "body": {
+            "returns": 0
+          },
+          "expect": {
+            "first": {
+              "ok": false,
+              "band": "params",
+              "index": 0,
+              "facts": {
+                "constraint": "fields",
+                "params": {
+                  "fields": {
+                    "n": {
+                      "stack": [
+                        {
+                          "kind": "number",
+                          "constraint": "integer",
+                          "params": {}
+                        },
+                        {
+                          "kind": "number",
+                          "constraint": "between",
+                          "params": {
+                            "min": 0,
+                            "max": 10
+                          }
+                        }
+                      ]
+                    }
+                  }
+                },
+                "path": ["n"],
+                "rejectedBy": {
+                  "kind": "number",
+                  "constraint": "between",
+                  "params": {
+                    "min": 0,
+                    "max": 10
+                  }
+                }
+              },
+              "blame": "caller"
+            }
+          }
+        },
+        {
+          "id": "fields-stack-order",
+          "why": "The stack is walked in order: a non-integer is refused by integer, not by the bound.",
+          "spec": {
+            "params": [
+              {
+                "kind": "generic",
+                "constraint": "fields",
+                "params": {
+                  "fields": {
+                    "n": {
+                      "stack": [
+                        {
+                          "kind": "number",
+                          "constraint": "integer",
+                          "params": {}
+                        },
+                        {
+                          "kind": "number",
+                          "constraint": "between",
+                          "params": {
+                            "min": 0,
+                            "max": 10
+                          }
+                        }
+                      ]
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          "args": [
+            {
+              "n": 1.5
+            }
+          ],
+          "body": {
+            "returns": 0
+          },
+          "expect": {
+            "first": {
+              "ok": false,
+              "band": "params",
+              "index": 0,
+              "facts": {
+                "constraint": "fields",
+                "params": {
+                  "fields": {
+                    "n": {
+                      "stack": [
+                        {
+                          "kind": "number",
+                          "constraint": "integer",
+                          "params": {}
+                        },
+                        {
+                          "kind": "number",
+                          "constraint": "between",
+                          "params": {
+                            "min": 0,
+                            "max": 10
+                          }
+                        }
+                      ]
+                    }
+                  }
+                },
+                "path": ["n"],
+                "rejectedBy": {
+                  "kind": "number",
+                  "constraint": "integer",
+                  "params": {}
+                }
+              },
+              "blame": "caller"
+            }
+          }
+        },
+        {
+          "id": "fields-missing-field",
+          "why": "A missing required field has a path but no single rejecting rule.",
+          "spec": {
+            "params": [
+              {
+                "kind": "generic",
+                "constraint": "fields",
+                "params": {
+                  "fields": {
+                    "n": {
+                      "stack": [
+                        {
+                          "kind": "number",
+                          "constraint": "integer",
+                          "params": {}
+                        },
+                        {
+                          "kind": "number",
+                          "constraint": "between",
+                          "params": {
+                            "min": 0,
+                            "max": 10
+                          }
+                        }
+                      ]
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          "args": [{}],
+          "body": {
+            "returns": 0
+          },
+          "expect": {
+            "first": {
+              "ok": false,
+              "band": "params",
+              "index": 0,
+              "facts": {
+                "constraint": "fields",
+                "params": {
+                  "fields": {
+                    "n": {
+                      "stack": [
+                        {
+                          "kind": "number",
+                          "constraint": "integer",
+                          "params": {}
+                        },
+                        {
+                          "kind": "number",
+                          "constraint": "between",
+                          "params": {
+                            "min": 0,
+                            "max": 10
+                          }
+                        }
+                      ]
+                    }
+                  }
+                },
+                "path": ["n"]
+              },
+              "blame": "caller"
+            }
+          }
+        },
+        {
+          "id": "array-element-path",
+          "why": "An ArrayOf failure localizes to the element index.",
+          "spec": {
+            "params": [
+              {
+                "kind": "generic",
+                "constraint": "arrayOf",
+                "params": {
+                  "item": {
+                    "kind": "number",
+                    "constraint": "between",
+                    "params": {
+                      "min": 0,
+                      "max": 10
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          "args": [[1, 11]],
+          "body": {
+            "returns": 0
+          },
+          "expect": {
+            "first": {
+              "ok": false,
+              "band": "params",
+              "index": 0,
+              "facts": {
+                "constraint": "arrayOf",
+                "params": {
+                  "item": {
+                    "kind": "number",
+                    "constraint": "between",
+                    "params": {
+                      "min": 0,
+                      "max": 10
+                    }
+                  }
+                },
+                "path": [1],
+                "rejectedBy": {
+                  "kind": "number",
+                  "constraint": "between",
+                  "params": {
+                    "min": 0,
+                    "max": 10
+                  }
+                }
+              },
+              "blame": "caller"
+            }
+          }
+        },
+        {
+          "id": "array-container-gate",
+          "why": "A value that is not an array fails the container gate: no path, no rejectedBy.",
+          "spec": {
+            "params": [
+              {
+                "kind": "generic",
+                "constraint": "arrayOf",
+                "params": {
+                  "item": {
+                    "kind": "number",
+                    "constraint": "between",
+                    "params": {
+                      "min": 0,
+                      "max": 10
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          "args": ["nope"],
+          "body": {
+            "returns": 0
+          },
+          "expect": {
+            "first": {
+              "ok": false,
+              "band": "params",
+              "index": 0,
+              "facts": {
+                "constraint": "arrayOf",
+                "params": {
+                  "item": {
+                    "kind": "number",
+                    "constraint": "between",
+                    "params": {
+                      "min": 0,
+                      "max": 10
+                    }
+                  }
+                }
+              },
+              "blame": "caller"
+            }
+          }
+        },
+        {
+          "id": "returns-path",
+          "why": "A composite return localizes too, and blames the callee.",
+          "spec": {
+            "returns": {
+              "kind": "generic",
+              "constraint": "arrayOf",
+              "params": {
+                "item": {
+                  "kind": "number",
+                  "constraint": "min",
+                  "params": {
+                    "min": 1
+                  }
+                }
+              }
+            }
+          },
+          "args": [],
+          "body": {
+            "returns": [1, 0]
+          },
+          "expect": {
+            "first": {
+              "ok": false,
+              "band": "returns",
+              "index": -1,
+              "facts": {
+                "constraint": "arrayOf",
+                "params": {
+                  "item": {
+                    "kind": "number",
+                    "constraint": "min",
+                    "params": {
+                      "min": 1
+                    }
+                  }
+                },
+                "path": [1],
+                "rejectedBy": {
+                  "kind": "number",
+                  "constraint": "min",
+                  "params": {
+                    "min": 1
+                  }
+                }
+              },
+              "blame": "callee",
+              "value": [1, 0]
+            }
+          }
+        },
+        {
+          "id": "relation-identity",
+          "why": "A reified clause reports its relation identity and params, never _OTHER; a relation has no path.",
+          "spec": {
+            "requires": [
+              {
+                "relation": {
+                  "kind": "generic",
+                  "constraint": "relation.satisfies",
+                  "params": {
+                    "operand": {
+                      "ref": ["args", 0, "n"]
+                    },
+                    "descriptor": {
+                      "kind": "number",
+                      "constraint": "between",
+                      "params": {
+                        "min": 0,
+                        "max": 10
+                      }
+                    }
+                  }
+                },
+                "id": "n-in-range"
+              }
+            ]
+          },
+          "args": [
+            {
+              "n": 50
+            }
+          ],
+          "body": {
+            "returns": 0
+          },
+          "expect": {
+            "first": {
+              "ok": false,
+              "band": "requires",
+              "index": 0,
+              "id": "n-in-range",
+              "facts": {
+                "constraint": "relation.satisfies",
+                "params": {
+                  "operand": {
+                    "ref": ["args", 0, "n"]
+                  },
+                  "descriptor": {
+                    "kind": "number",
+                    "constraint": "between",
+                    "params": {
+                      "min": 0,
+                      "max": 10
+                    }
+                  }
+                }
+              },
+              "blame": "caller"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "capture-old",
+      "why": "Pre-state: a capture snapshots the arguments at entry, so a mutating body cannot mask its own violation.",
+      "cases": [
+        {
+          "id": "old-catches-mutation",
+          "why": "The body sets raw to 5 and returns 5; Old reads the entry value -1, so the postcondition fails.",
+          "spec": {
+            "ensures": [
+              {
+                "relation": {
+                  "kind": "generic",
+                  "constraint": "relation.compare",
+                  "params": {
+                    "op": "eq",
+                    "left": {
+                      "ref": ["result"]
+                    },
+                    "right": {
+                      "ref": ["old", 0, "raw"]
+                    }
+                  }
+                },
+                "id": "keeps-raw",
+                "capture": "args"
+              }
+            ]
+          },
+          "args": [
+            {
+              "raw": -1
+            }
+          ],
+          "body": {
+            "mutate": [[0, "raw"], 5],
+            "returns": 5
+          },
+          "expect": {
+            "first": {
+              "ok": false,
+              "band": "ensures",
+              "index": 0,
+              "id": "keeps-raw",
+              "facts": {
+                "constraint": "relation.compare",
+                "params": {
+                  "op": "eq",
+                  "left": {
+                    "ref": ["result"]
+                  },
+                  "right": {
+                    "ref": ["old", 0, "raw"]
+                  }
+                }
+              },
+              "blame": "callee",
+              "value": 5
+            }
+          }
+        },
+        {
+          "id": "args-see-the-mutation",
+          "why": "Without a capture the postcondition reads the arguments after the body, so the mutation masks the violation (the hazard DEC-092 fixes with capture).",
+          "spec": {
+            "ensures": [
+              {
+                "relation": {
+                  "kind": "generic",
+                  "constraint": "relation.compare",
+                  "params": {
+                    "op": "eq",
+                    "left": {
+                      "ref": ["result"]
+                    },
+                    "right": {
+                      "ref": ["args", 0, "raw"]
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          "args": [
+            {
+              "raw": -1
+            }
+          ],
+          "body": {
+            "mutate": [[0, "raw"], 5],
+            "returns": 5
+          },
+          "expect": {
+            "first": {
+              "ok": true,
+              "value": 5
+            }
+          }
+        },
+        {
+          "id": "old-holds",
+          "why": "No mutation: the result equals the entry value.",
+          "spec": {
+            "ensures": [
+              {
+                "relation": {
+                  "kind": "generic",
+                  "constraint": "relation.compare",
+                  "params": {
+                    "op": "eq",
+                    "left": {
+                      "ref": ["result"]
+                    },
+                    "right": {
+                      "ref": ["old", 0, "raw"]
+                    }
+                  }
+                },
+                "id": "keeps-raw",
+                "capture": "args"
+              }
+            ]
+          },
+          "args": [
+            {
+              "raw": -1
+            }
+          ],
+          "body": {
+            "returns": -1
+          },
+          "expect": {
+            "first": {
+              "ok": true,
+              "value": -1
+            }
+          }
+        },
+        {
+          "id": "old-and-args-together",
+          "why": "One clause may read both: the entry value and the mutated argument.",
+          "spec": {
+            "ensures": [
+              {
+                "relation": {
+                  "kind": "generic",
+                  "constraint": "relation.all",
+                  "params": {
+                    "clauses": [
+                      {
+                        "kind": "generic",
+                        "constraint": "relation.compare",
+                        "params": {
+                          "op": "eq",
+                          "left": {
+                            "ref": ["old", 0, "raw"]
+                          },
+                          "right": {
+                            "value": -1
+                          }
+                        }
+                      },
+                      {
+                        "kind": "generic",
+                        "constraint": "relation.compare",
+                        "params": {
+                          "op": "eq",
+                          "left": {
+                            "ref": ["args", 0, "raw"]
+                          },
+                          "right": {
+                            "value": 5
+                          }
+                        }
+                      }
+                    ]
+                  }
+                },
+                "id": "both",
+                "capture": "args"
+              }
+            ]
+          },
+          "args": [
+            {
+              "raw": -1
+            }
+          ],
+          "body": {
+            "mutate": [[0, "raw"], 5],
+            "returns": 0
+          },
+          "expect": {
+            "first": {
+              "ok": true,
+              "value": 0
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "messages": {
+    "status": "current words, not a contract",
+    "why": "The message each path renders today for some cases, for a reader who wants the words. DEC-039 freezes the registry read surface, not the message templates, so these can change in any release; nothing here is pinned, and a checker must not compare against them.",
+    "cases": [
+      {
+        "case": "params-first-of-every-band",
+        "path": "checked",
+        "text": "Value Error: arg0 expected a number between 0 and 10 (inclusive) but received [REDACTED] instead"
+      },
+      {
+        "case": "params-first-of-every-band",
+        "path": "decorator",
+        "text": "Value Error: Subject.run(a, b, c, d) parameter 'a' expected a number between 0 and 10 (inclusive) but received [REDACTED] instead"
+      },
+      {
+        "case": "requires-before-the-body",
+        "path": "checked",
+        "text": "Precondition not met (args[0] < 0)"
+      },
+      {
+        "case": "requires-before-the-body",
+        "path": "decorator",
+        "text": "Precondition failed: Subject.run did not satisfy the precondition \"args[0] < 0\""
+      },
+      {
+        "case": "returns-before-ensures",
+        "path": "checked",
+        "text": "Value Error: return expected a number greater than 0 but received [REDACTED] instead"
+      },
+      {
+        "case": "returns-before-ensures",
+        "path": "decorator",
+        "text": "Value Error: return value expected a number greater than 0 but received [REDACTED] instead"
+      },
+      {
+        "case": "ensures-last",
+        "path": "checked",
+        "text": "Postcondition not met (result == args[0])"
+      },
+      {
+        "case": "ensures-last",
+        "path": "decorator",
+        "text": "Postcondition failed: Subject.run did not satisfy the postcondition \"result == args[0]\"; returned [REDACTED]"
+      },
+      {
+        "case": "fields-path-and-rejected-by",
+        "path": "checked",
+        "text": "Value Error: arg0 expected an object with fields n but received [REDACTED] instead"
+      },
+      {
+        "case": "fields-path-and-rejected-by",
+        "path": "decorator",
+        "text": "Value Error: Subject.run(a, b, c, d) parameter 'a' expected an object with fields n but received [REDACTED] instead"
+      },
+      {
+        "case": "old-catches-mutation",
+        "path": "checked",
+        "text": "Postcondition not met (result == old[0].raw)"
+      },
+      {
+        "case": "old-catches-mutation",
+        "path": "decorator",
+        "text": "Postcondition failed: Subject.run did not satisfy the postcondition \"result == old[0].raw\"; returned [REDACTED]"
+      }
+    ]
+  }
+}

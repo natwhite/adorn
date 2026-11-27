@@ -1,7 +1,25 @@
 # Vector fixtures: provenance
 
-Files here are copied byte for byte from another project and must not be edited in place. To update one, copy
-it again and update its row.
+Two kinds of file live here: files adorn owns, and files copied byte for byte from another project.
+
+## Owned by adorn
+
+| File             | What it pins                                                                                              |
+| ---------------- | --------------------------------------------------------------------------------------------------------- |
+| `verdict.json`   | The verdict a call gets from a contract: band order, the body arm, blame, facts, `capture`/`old` (DEC-111) |
+| `relations.json` | Relation semantics: structural `Equal`, `NaN`, ordering, missing paths, connectives (DEC-098, DEC-111)    |
+
+adorn owns these files and changes them with its own DECs; each carries a `format` and a `version`. Another
+project may copy them byte for byte, recording the adorn commit it copied from, the way this file records
+Axiform's below. A copy is a snapshot: adorn does not promise to keep a copied version's cases unchanged.
+Their `messages` group is current words, not a contract (DEC-039 freezes the registry reads, not message
+templates). `test/verdict-vectors.test.ts` runs every case through `contract.checked`, `contract()` and the
+decorator weave.
+
+## Copied from another project
+
+These are copied byte for byte and must not be edited in place. To update one, copy it again and update its
+row.
 
 | File                | Source                                                                                                     | Copied     | Source commit                              | SHA-256 of the copy                                                |
 | ------------------- | ---------------------------------------------------------------------------------------------------------- | ---------- | ------------------------------------------ | ------------------------------------------------------------------ |

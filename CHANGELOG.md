@@ -4,6 +4,16 @@ All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and adorn follows
 [Semantic Versioning](https://semver.org/). Pre-1.0, minor releases may include breaking changes.
 
+## [Unreleased]
+
+### Added
+
+- **Verdict and relation vectors** (`test/vectors/verdict.json`, `test/vectors/relations.json`, DEC-111). adorn's
+  band semantics and relation semantics as language-neutral data that adorn owns and others may copy: band
+  order, the short circuit before the body, blame, value-free facts, `capture`/`old`, structural `Equal`, `NaN`,
+  incomparable ordering and missing paths. A test runs every case through `contract.checked`, `contract()` and
+  the decorator weave, and requires the three to agree with the file and with each other.
+
 ## [0.3.0] — 2026-11-26
 
 Opt-in exact objects. Additive: nothing that worked in 0.2.0 changes meaning.

@@ -1,0 +1,1357 @@
+{
+  "format": "adorn.relation-vectors",
+  "version": 1,
+  "owner": "adorn",
+  "about": "adorn's relation semantics (DEC-098) as data (DEC-111): whether a relational clause holds on given bindings. Two-valued, with no faults. adorn owns this file; others may copy it byte for byte (test/vectors/PROVENANCE.md).",
+  "case": {
+    "clause": "A relation as a serialised descriptor (toJSON() output; rehydrate with constraintFromJSON).",
+    "bindings": "{\"args\": [...]} for a precondition, {\"result\": v, \"args\": [...]} for a postcondition, encoded as in verdict.json.",
+    "holds": "Whether the clause holds. A clause that holds gives an ok verdict on every path; one that fails gives a requires (or ensures) failure at index 0 with the clause as its facts."
+  },
+  "encoding": {
+    "$adorn": "A value JSON cannot hold is written as an object with one $adorn key: {\"$adorn\": \"NaN\"}, {\"$adorn\": \"Infinity\"}, {\"$adorn\": \"-Infinity\"}, {\"$adorn\": \"-0\"}, {\"$adorn\": \"undefined\"}, or {\"$adorn\": \"date\", \"value\": \"<ISO 8601 or invalid>\"} for a Date. Any other object or array is plain data."
+  },
+  "groups": [
+    {
+      "name": "equal-structural",
+      "why": "Equal compares structurally: arrays by index, plain objects by their own enumerable keys.",
+      "cases": [
+        {
+          "id": "objects-equal",
+          "why": "Nested plain objects and arrays compare by content.",
+          "clause": {
+            "kind": "generic",
+            "constraint": "relation.compare",
+            "params": {
+              "op": "eq",
+              "left": {
+                "ref": ["args", 0]
+              },
+              "right": {
+                "value": {
+                  "a": [
+                    1,
+                    {
+                      "b": 2
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "bindings": {
+            "args": [
+              {
+                "a": [
+                  1,
+                  {
+                    "b": 2
+                  }
+                ]
+              }
+            ]
+          },
+          "holds": true
+        },
+        {
+          "id": "key-order-irrelevant",
+          "why": "Key order does not matter.",
+          "clause": {
+            "kind": "generic",
+            "constraint": "relation.compare",
+            "params": {
+              "op": "eq",
+              "left": {
+                "ref": ["args", 0]
+              },
+              "right": {
+                "value": {
+                  "a": 1,
+                  "b": 2
+                }
+              }
+            }
+          },
+          "bindings": {
+            "args": [
+              {
+                "b": 2,
+                "a": 1
+              }
+            ]
+          },
+          "holds": true
+        },
+        {
+          "id": "extra-key",
+          "why": "A key on one side only makes them unequal.",
+          "clause": {
+            "kind": "generic",
+            "constraint": "relation.compare",
+            "params": {
+              "op": "eq",
+              "left": {
+                "ref": ["args", 0]
+              },
+              "right": {
+                "value": {
+                  "a": 1
+                }
+              }
+            }
+          },
+          "bindings": {
+            "args": [
+              {
+                "a": 1,
+                "b": 2
+              }
+            ]
+          },
+          "holds": false
+        },
+        {
+          "id": "extra-key-mirrored",
+          "why": "Equal is symmetric.",
+          "clause": {
+            "kind": "generic",
+            "constraint": "relation.compare",
+            "params": {
+              "op": "eq",
+              "left": {
+                "value": {
+                  "a": 1
+                }
+              },
+              "right": {
+                "ref": ["args", 0]
+              }
+            }
+          },
+          "bindings": {
+            "args": [
+              {
+                "a": 1,
+                "b": 2
+              }
+            ]
+          },
+          "holds": false
+        },
+        {
+          "id": "array-order-matters",
+          "why": "Arrays compare by index.",
+          "clause": {
+            "kind": "generic",
+            "constraint": "relation.compare",
+            "params": {
+              "op": "eq",
+              "left": {
+                "ref": ["args", 0]
+              },
+              "right": {
+                "value": [1, 2]
+              }
+            }
+          },
+          "bindings": {
+            "args": [[2, 1]]
+          },
+          "holds": false
+        },
+        {
+          "id": "array-length",
+          "why": "Arrays of different length are unequal.",
+          "clause": {
+            "kind": "generic",
+            "constraint": "relation.compare",
+            "params": {
+              "op": "eq",
+              "left": {
+                "ref": ["args", 0]
+              },
+              "right": {
+                "value": [1, 2]
+              }
+            }
+          },
+          "bindings": {
+            "args": [[1, 2, 3]]
+          },
+          "holds": false
+        },
+        {
+          "id": "array-is-not-object",
+          "why": "An empty array is not an empty object.",
+          "clause": {
+            "kind": "generic",
+            "constraint": "relation.compare",
+            "params": {
+              "op": "eq",
+              "left": {
+                "ref": ["args", 0]
+              },
+              "right": {
+                "value": {}
+              }
+            }
+          },
+          "bindings": {
+            "args": [[]]
+          },
+          "holds": false
+        },
+        {
+          "id": "two-arguments",
+          "why": "Two references compare by content, not identity.",
+          "clause": {
+            "kind": "generic",
+            "constraint": "relation.compare",
+            "params": {
+              "op": "eq",
+              "left": {
+                "ref": ["args", 0]
+              },
+              "right": {
+                "ref": ["args", 1]
+              }
+            }
+          },
+          "bindings": {
+            "args": [
+              {
+                "x": [1]
+              },
+              {
+                "x": [1]
+              }
+            ]
+          },
+          "holds": true
+        },
+        {
+          "id": "not-equal-is-not-equal",
+          "why": "NotEqual is exactly Not(Equal).",
+          "clause": {
+            "kind": "generic",
+            "constraint": "relation.compare",
+            "params": {
+              "op": "ne",
+              "left": {
+                "ref": ["args", 0]
+              },
+              "right": {
+                "ref": ["args", 1]
+              }
+            }
+          },
+          "bindings": {
+            "args": [
+              {
+                "x": [1]
+              },
+              {
+                "x": [1]
+              }
+            ]
+          },
+          "holds": false
+        },
+        {
+          "id": "number-is-not-string",
+          "why": "Primitives compare by ===, so 1 is not \"1\".",
+          "clause": {
+            "kind": "generic",
+            "constraint": "relation.compare",
+            "params": {
+              "op": "eq",
+              "left": {
+                "ref": ["args", 0]
+              },
+              "right": {
+                "value": "1"
+              }
+            }
+          },
+          "bindings": {
+            "args": [1]
+          },
+          "holds": false
+        },
+        {
+          "id": "negative-zero",
+          "why": "-0 === 0, so they are equal.",
+          "clause": {
+            "kind": "generic",
+            "constraint": "relation.compare",
+            "params": {
+              "op": "eq",
+              "left": {
+                "ref": ["args", 0]
+              },
+              "right": {
+                "value": 0
+              }
+            }
+          },
+          "bindings": {
+            "args": [
+              {
+                "$adorn": "-0"
+              }
+            ]
+          },
+          "holds": true
+        },
+        {
+          "id": "null-is-not-missing",
+          "why": "A missing path reads undefined, which is not null.",
+          "clause": {
+            "kind": "generic",
+            "constraint": "relation.compare",
+            "params": {
+              "op": "eq",
+              "left": {
+                "ref": ["args", 0, "x"]
+              },
+              "right": {
+                "value": null
+              }
+            }
+          },
+          "bindings": {
+            "args": [{}]
+          },
+          "holds": false
+        },
+        {
+          "id": "dates-by-time",
+          "why": "A Date compares by getTime().",
+          "clause": {
+            "kind": "generic",
+            "constraint": "relation.compare",
+            "params": {
+              "op": "eq",
+              "left": {
+                "ref": ["args", 0]
+              },
+              "right": {
+                "ref": ["args", 1]
+              }
+            }
+          },
+          "bindings": {
+            "args": [
+              {
+                "$adorn": "date",
+                "value": "2026-01-01T00:00:00Z"
+              },
+              {
+                "$adorn": "date",
+                "value": "2026-01-01T00:00:00.000Z"
+              }
+            ]
+          },
+          "holds": true
+        },
+        {
+          "id": "invalid-date",
+          "why": "An invalid Date equals nothing, itself included.",
+          "clause": {
+            "kind": "generic",
+            "constraint": "relation.compare",
+            "params": {
+              "op": "eq",
+              "left": {
+                "ref": ["args", 0]
+              },
+              "right": {
+                "ref": ["args", 1]
+              }
+            }
+          },
+          "bindings": {
+            "args": [
+              {
+                "$adorn": "date",
+                "value": "invalid"
+              },
+              {
+                "$adorn": "date",
+                "value": "invalid"
+              }
+            ]
+          },
+          "holds": false
+        },
+        {
+          "id": "date-is-not-string",
+          "why": "A Date never equals a string.",
+          "clause": {
+            "kind": "generic",
+            "constraint": "relation.compare",
+            "params": {
+              "op": "eq",
+              "left": {
+                "ref": ["args", 0]
+              },
+              "right": {
+                "value": "2026-01-01T00:00:00.000Z"
+              }
+            }
+          },
+          "bindings": {
+            "args": [
+              {
+                "$adorn": "date",
+                "value": "2026-01-01T00:00:00Z"
+              }
+            ]
+          },
+          "holds": false
+        }
+      ]
+    },
+    {
+      "name": "nan",
+      "why": "NaN equals nothing, itself included, and orders against nothing.",
+      "cases": [
+        {
+          "id": "nan-not-equal-nan",
+          "why": "NaN is not equal to NaN.",
+          "clause": {
+            "kind": "generic",
+            "constraint": "relation.compare",
+            "params": {
+              "op": "eq",
+              "left": {
+                "ref": ["args", 0]
+              },
+              "right": {
+                "ref": ["args", 1]
+              }
+            }
+          },
+          "bindings": {
+            "args": [
+              {
+                "$adorn": "NaN"
+              },
+              {
+                "$adorn": "NaN"
+              }
+            ]
+          },
+          "holds": false
+        },
+        {
+          "id": "nan-not-equal-self",
+          "why": "A reference to NaN is not equal to itself.",
+          "clause": {
+            "kind": "generic",
+            "constraint": "relation.compare",
+            "params": {
+              "op": "eq",
+              "left": {
+                "ref": ["args", 0]
+              },
+              "right": {
+                "ref": ["args", 0]
+              }
+            }
+          },
+          "bindings": {
+            "args": [
+              {
+                "$adorn": "NaN"
+              }
+            ]
+          },
+          "holds": false
+        },
+        {
+          "id": "nan-not-equal-holds",
+          "why": "So NotEqual holds.",
+          "clause": {
+            "kind": "generic",
+            "constraint": "relation.compare",
+            "params": {
+              "op": "ne",
+              "left": {
+                "ref": ["args", 0]
+              },
+              "right": {
+                "ref": ["args", 0]
+              }
+            }
+          },
+          "bindings": {
+            "args": [
+              {
+                "$adorn": "NaN"
+              }
+            ]
+          },
+          "holds": true
+        },
+        {
+          "id": "nan-in-array",
+          "why": "NaN inside an array makes the arrays unequal.",
+          "clause": {
+            "kind": "generic",
+            "constraint": "relation.compare",
+            "params": {
+              "op": "eq",
+              "left": {
+                "ref": ["args", 0]
+              },
+              "right": {
+                "ref": ["args", 1]
+              }
+            }
+          },
+          "bindings": {
+            "args": [
+              [
+                {
+                  "$adorn": "NaN"
+                }
+              ],
+              [
+                {
+                  "$adorn": "NaN"
+                }
+              ]
+            ]
+          },
+          "holds": false
+        },
+        {
+          "id": "nan-not-less",
+          "why": "NaN is not less than a number.",
+          "clause": {
+            "kind": "generic",
+            "constraint": "relation.compare",
+            "params": {
+              "op": "lt",
+              "left": {
+                "ref": ["args", 0]
+              },
+              "right": {
+                "value": 1
+              }
+            }
+          },
+          "bindings": {
+            "args": [
+              {
+                "$adorn": "NaN"
+              }
+            ]
+          },
+          "holds": false
+        },
+        {
+          "id": "nan-not-greater-equal",
+          "why": "NaN is not greater than or equal to a number either.",
+          "clause": {
+            "kind": "generic",
+            "constraint": "relation.compare",
+            "params": {
+              "op": "ge",
+              "left": {
+                "ref": ["args", 0]
+              },
+              "right": {
+                "value": 1
+              }
+            }
+          },
+          "bindings": {
+            "args": [
+              {
+                "$adorn": "NaN"
+              }
+            ]
+          },
+          "holds": false
+        },
+        {
+          "id": "infinity-orders",
+          "why": "Infinity is a number and orders.",
+          "clause": {
+            "kind": "generic",
+            "constraint": "relation.compare",
+            "params": {
+              "op": "gt",
+              "left": {
+                "ref": ["args", 0]
+              },
+              "right": {
+                "value": 1e308
+              }
+            }
+          },
+          "bindings": {
+            "args": [
+              {
+                "$adorn": "Infinity"
+              }
+            ]
+          },
+          "holds": true
+        }
+      ]
+    },
+    {
+      "name": "ordering",
+      "why": "Ordering is defined for two numbers or two strings; every other pair fails every ordering.",
+      "cases": [
+        {
+          "id": "numbers",
+          "why": "Two numbers order.",
+          "clause": {
+            "kind": "generic",
+            "constraint": "relation.compare",
+            "params": {
+              "op": "lt",
+              "left": {
+                "ref": ["args", 0]
+              },
+              "right": {
+                "ref": ["args", 1]
+              }
+            }
+          },
+          "bindings": {
+            "args": [1, 2]
+          },
+          "holds": true
+        },
+        {
+          "id": "equal-numbers-le",
+          "why": "LessThanEqual holds on equal numbers.",
+          "clause": {
+            "kind": "generic",
+            "constraint": "relation.compare",
+            "params": {
+              "op": "le",
+              "left": {
+                "ref": ["args", 0]
+              },
+              "right": {
+                "ref": ["args", 1]
+              }
+            }
+          },
+          "bindings": {
+            "args": [2, 2]
+          },
+          "holds": true
+        },
+        {
+          "id": "equal-numbers-lt",
+          "why": "LessThan fails on equal numbers.",
+          "clause": {
+            "kind": "generic",
+            "constraint": "relation.compare",
+            "params": {
+              "op": "lt",
+              "left": {
+                "ref": ["args", 0]
+              },
+              "right": {
+                "ref": ["args", 1]
+              }
+            }
+          },
+          "bindings": {
+            "args": [2, 2]
+          },
+          "holds": false
+        },
+        {
+          "id": "strings",
+          "why": "Two strings order by UTF-16 code units.",
+          "clause": {
+            "kind": "generic",
+            "constraint": "relation.compare",
+            "params": {
+              "op": "lt",
+              "left": {
+                "ref": ["args", 0]
+              },
+              "right": {
+                "ref": ["args", 1]
+              }
+            }
+          },
+          "bindings": {
+            "args": ["a", "b"]
+          },
+          "holds": true
+        },
+        {
+          "id": "code-unit-order",
+          "why": "Upper case sorts before lower case.",
+          "clause": {
+            "kind": "generic",
+            "constraint": "relation.compare",
+            "params": {
+              "op": "lt",
+              "left": {
+                "ref": ["args", 0]
+              },
+              "right": {
+                "ref": ["args", 1]
+              }
+            }
+          },
+          "bindings": {
+            "args": ["B", "a"]
+          },
+          "holds": true
+        },
+        {
+          "id": "string-vs-number-lt",
+          "why": "A string and a number are incomparable: LessThan fails.",
+          "clause": {
+            "kind": "generic",
+            "constraint": "relation.compare",
+            "params": {
+              "op": "lt",
+              "left": {
+                "ref": ["args", 0]
+              },
+              "right": {
+                "ref": ["args", 1]
+              }
+            }
+          },
+          "bindings": {
+            "args": ["1", 2]
+          },
+          "holds": false
+        },
+        {
+          "id": "string-vs-number-ge",
+          "why": "GreaterThanEqual fails too.",
+          "clause": {
+            "kind": "generic",
+            "constraint": "relation.compare",
+            "params": {
+              "op": "ge",
+              "left": {
+                "ref": ["args", 0]
+              },
+              "right": {
+                "ref": ["args", 1]
+              }
+            }
+          },
+          "bindings": {
+            "args": ["1", 2]
+          },
+          "holds": false
+        },
+        {
+          "id": "not-less-is-not-ge",
+          "why": "So Not(LessThan) holds where GreaterThanEqual does not.",
+          "clause": {
+            "kind": "generic",
+            "constraint": "relation.not",
+            "params": {
+              "clause": {
+                "kind": "generic",
+                "constraint": "relation.compare",
+                "params": {
+                  "op": "lt",
+                  "left": {
+                    "ref": ["args", 0]
+                  },
+                  "right": {
+                    "ref": ["args", 1]
+                  }
+                }
+              }
+            }
+          },
+          "bindings": {
+            "args": ["1", 2]
+          },
+          "holds": true
+        },
+        {
+          "id": "null-incomparable",
+          "why": "null does not order against a number.",
+          "clause": {
+            "kind": "generic",
+            "constraint": "relation.compare",
+            "params": {
+              "op": "lt",
+              "left": {
+                "ref": ["args", 0]
+              },
+              "right": {
+                "value": 1
+              }
+            }
+          },
+          "bindings": {
+            "args": [null]
+          },
+          "holds": false
+        },
+        {
+          "id": "boolean-incomparable",
+          "why": "Booleans do not order.",
+          "clause": {
+            "kind": "generic",
+            "constraint": "relation.compare",
+            "params": {
+              "op": "lt",
+              "left": {
+                "ref": ["args", 0]
+              },
+              "right": {
+                "ref": ["args", 1]
+              }
+            }
+          },
+          "bindings": {
+            "args": [false, true]
+          },
+          "holds": false
+        },
+        {
+          "id": "array-incomparable",
+          "why": "Arrays do not order.",
+          "clause": {
+            "kind": "generic",
+            "constraint": "relation.compare",
+            "params": {
+              "op": "lt",
+              "left": {
+                "ref": ["args", 0]
+              },
+              "right": {
+                "ref": ["args", 1]
+              }
+            }
+          },
+          "bindings": {
+            "args": [[1], [2]]
+          },
+          "holds": false
+        }
+      ]
+    },
+    {
+      "name": "missing-paths",
+      "why": "A reference reads own properties only; a path that does not exist reads undefined.",
+      "cases": [
+        {
+          "id": "missing-not-less",
+          "why": "A missing value is incomparable.",
+          "clause": {
+            "kind": "generic",
+            "constraint": "relation.compare",
+            "params": {
+              "op": "lt",
+              "left": {
+                "ref": ["args", 0, "x"]
+              },
+              "right": {
+                "value": 5
+              }
+            }
+          },
+          "bindings": {
+            "args": [{}]
+          },
+          "holds": false
+        },
+        {
+          "id": "missing-not-not-less",
+          "why": "So Not(LessThan) holds on it.",
+          "clause": {
+            "kind": "generic",
+            "constraint": "relation.not",
+            "params": {
+              "clause": {
+                "kind": "generic",
+                "constraint": "relation.compare",
+                "params": {
+                  "op": "lt",
+                  "left": {
+                    "ref": ["args", 0, "x"]
+                  },
+                  "right": {
+                    "value": 5
+                  }
+                }
+              }
+            }
+          },
+          "bindings": {
+            "args": [{}]
+          },
+          "holds": true
+        },
+        {
+          "id": "two-missing-equal",
+          "why": "Two missing paths both read undefined, so they are equal.",
+          "clause": {
+            "kind": "generic",
+            "constraint": "relation.compare",
+            "params": {
+              "op": "eq",
+              "left": {
+                "ref": ["args", 0, "a"]
+              },
+              "right": {
+                "ref": ["args", 0, "b"]
+              }
+            }
+          },
+          "bindings": {
+            "args": [{}]
+          },
+          "holds": true
+        },
+        {
+          "id": "missing-argument",
+          "why": "An argument that was not passed reads undefined.",
+          "clause": {
+            "kind": "generic",
+            "constraint": "relation.compare",
+            "params": {
+              "op": "eq",
+              "left": {
+                "ref": ["args", 1]
+              },
+              "right": {
+                "ref": ["args", 2]
+              }
+            }
+          },
+          "bindings": {
+            "args": [1]
+          },
+          "holds": true
+        },
+        {
+          "id": "explicit-undefined",
+          "why": "A present property holding undefined reads the same as a missing one.",
+          "clause": {
+            "kind": "generic",
+            "constraint": "relation.compare",
+            "params": {
+              "op": "eq",
+              "left": {
+                "ref": ["args", 0, "x"]
+              },
+              "right": {
+                "ref": ["args", 0, "y"]
+              }
+            }
+          },
+          "bindings": {
+            "args": [
+              {
+                "x": {
+                  "$adorn": "undefined"
+                }
+              }
+            ]
+          },
+          "holds": true
+        },
+        {
+          "id": "through-primitive",
+          "why": "A path through a primitive reads undefined: a string has no readable length here.",
+          "clause": {
+            "kind": "generic",
+            "constraint": "relation.compare",
+            "params": {
+              "op": "eq",
+              "left": {
+                "ref": ["args", 0, "length"]
+              },
+              "right": {
+                "value": 3
+              }
+            }
+          },
+          "bindings": {
+            "args": ["abc"]
+          },
+          "holds": false
+        },
+        {
+          "id": "array-length-is-own",
+          "why": "An array length is an own property, so it reads.",
+          "clause": {
+            "kind": "generic",
+            "constraint": "relation.compare",
+            "params": {
+              "op": "eq",
+              "left": {
+                "ref": ["args", 0, "length"]
+              },
+              "right": {
+                "value": 3
+              }
+            }
+          },
+          "bindings": {
+            "args": [[1, 2, 3]]
+          },
+          "holds": true
+        },
+        {
+          "id": "array-index",
+          "why": "A numeric segment indexes an array.",
+          "clause": {
+            "kind": "generic",
+            "constraint": "relation.compare",
+            "params": {
+              "op": "eq",
+              "left": {
+                "ref": ["args", 0, 1]
+              },
+              "right": {
+                "value": 20
+              }
+            }
+          },
+          "bindings": {
+            "args": [[10, 20]]
+          },
+          "holds": true
+        },
+        {
+          "id": "index-past-end",
+          "why": "An index past the end reads undefined.",
+          "clause": {
+            "kind": "generic",
+            "constraint": "relation.compare",
+            "params": {
+              "op": "eq",
+              "left": {
+                "ref": ["args", 0, 5]
+              },
+              "right": {
+                "ref": ["args", 0, 6]
+              }
+            }
+          },
+          "bindings": {
+            "args": [[10, 20]]
+          },
+          "holds": true
+        },
+        {
+          "id": "inherited-name",
+          "why": "An inherited name such as constructor is not an own property.",
+          "clause": {
+            "kind": "generic",
+            "constraint": "relation.compare",
+            "params": {
+              "op": "eq",
+              "left": {
+                "ref": ["args", 0, "constructor"]
+              },
+              "right": {
+                "ref": ["args", 1]
+              }
+            }
+          },
+          "bindings": {
+            "args": [{}]
+          },
+          "holds": true
+        },
+        {
+          "id": "nested-missing",
+          "why": "A missing intermediate object stops the read.",
+          "clause": {
+            "kind": "generic",
+            "constraint": "relation.compare",
+            "params": {
+              "op": "lt",
+              "left": {
+                "ref": ["args", 0, "a", "b"]
+              },
+              "right": {
+                "value": 1
+              }
+            }
+          },
+          "bindings": {
+            "args": [
+              {
+                "a": null
+              }
+            ]
+          },
+          "holds": false
+        }
+      ]
+    },
+    {
+      "name": "connectives",
+      "why": "All, Any, Not and Implies are the boolean connectives.",
+      "cases": [
+        {
+          "id": "implies-vacuous",
+          "why": "A false antecedent makes Implies hold.",
+          "clause": {
+            "kind": "generic",
+            "constraint": "relation.implies",
+            "params": {
+              "if": {
+                "kind": "generic",
+                "constraint": "relation.compare",
+                "params": {
+                  "op": "eq",
+                  "left": {
+                    "ref": ["args", 0]
+                  },
+                  "right": {
+                    "value": "strict"
+                  }
+                }
+              },
+              "then": {
+                "kind": "generic",
+                "constraint": "relation.compare",
+                "params": {
+                  "op": "lt",
+                  "left": {
+                    "ref": ["args", 1]
+                  },
+                  "right": {
+                    "value": 0
+                  }
+                }
+              }
+            }
+          },
+          "bindings": {
+            "args": ["loose", 5]
+          },
+          "holds": true
+        },
+        {
+          "id": "implies-fails",
+          "why": "A true antecedent with a false consequent fails.",
+          "clause": {
+            "kind": "generic",
+            "constraint": "relation.implies",
+            "params": {
+              "if": {
+                "kind": "generic",
+                "constraint": "relation.compare",
+                "params": {
+                  "op": "eq",
+                  "left": {
+                    "ref": ["args", 0]
+                  },
+                  "right": {
+                    "value": "strict"
+                  }
+                }
+              },
+              "then": {
+                "kind": "generic",
+                "constraint": "relation.compare",
+                "params": {
+                  "op": "lt",
+                  "left": {
+                    "ref": ["args", 1]
+                  },
+                  "right": {
+                    "value": 0
+                  }
+                }
+              }
+            }
+          },
+          "bindings": {
+            "args": ["strict", 5]
+          },
+          "holds": false
+        },
+        {
+          "id": "all",
+          "why": "All needs every clause.",
+          "clause": {
+            "kind": "generic",
+            "constraint": "relation.all",
+            "params": {
+              "clauses": [
+                {
+                  "kind": "generic",
+                  "constraint": "relation.compare",
+                  "params": {
+                    "op": "gt",
+                    "left": {
+                      "ref": ["args", 0]
+                    },
+                    "right": {
+                      "value": 0
+                    }
+                  }
+                },
+                {
+                  "kind": "generic",
+                  "constraint": "relation.compare",
+                  "params": {
+                    "op": "lt",
+                    "left": {
+                      "ref": ["args", 0]
+                    },
+                    "right": {
+                      "value": 10
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          "bindings": {
+            "args": [10]
+          },
+          "holds": false
+        },
+        {
+          "id": "any",
+          "why": "Any needs one clause.",
+          "clause": {
+            "kind": "generic",
+            "constraint": "relation.any",
+            "params": {
+              "clauses": [
+                {
+                  "kind": "generic",
+                  "constraint": "relation.compare",
+                  "params": {
+                    "op": "lt",
+                    "left": {
+                      "ref": ["args", 0]
+                    },
+                    "right": {
+                      "value": 0
+                    }
+                  }
+                },
+                {
+                  "kind": "generic",
+                  "constraint": "relation.compare",
+                  "params": {
+                    "op": "gt",
+                    "left": {
+                      "ref": ["args", 0]
+                    },
+                    "right": {
+                      "value": 9
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          "bindings": {
+            "args": [10]
+          },
+          "holds": true
+        }
+      ]
+    },
+    {
+      "name": "result",
+      "why": "A postcondition clause reads the result as well as the arguments.",
+      "cases": [
+        {
+          "id": "result-path",
+          "why": "Result reads a path into the return value.",
+          "clause": {
+            "kind": "generic",
+            "constraint": "relation.compare",
+            "params": {
+              "op": "le",
+              "left": {
+                "ref": ["result", "total"]
+              },
+              "right": {
+                "ref": ["args", 0, "limit"]
+              }
+            }
+          },
+          "bindings": {
+            "result": {
+              "total": 3
+            },
+            "args": [
+              {
+                "limit": 3
+              }
+            ]
+          },
+          "holds": true
+        },
+        {
+          "id": "result-over",
+          "why": "And fails when the relation does not hold.",
+          "clause": {
+            "kind": "generic",
+            "constraint": "relation.compare",
+            "params": {
+              "op": "le",
+              "left": {
+                "ref": ["result", "total"]
+              },
+              "right": {
+                "ref": ["args", 0, "limit"]
+              }
+            }
+          },
+          "bindings": {
+            "result": {
+              "total": 4
+            },
+            "args": [
+              {
+                "limit": 3
+              }
+            ]
+          },
+          "holds": false
+        },
+        {
+          "id": "result-missing",
+          "why": "A missing result path reads undefined.",
+          "clause": {
+            "kind": "generic",
+            "constraint": "relation.compare",
+            "params": {
+              "op": "eq",
+              "left": {
+                "ref": ["result", "x"]
+              },
+              "right": {
+                "ref": ["args", 0]
+              }
+            }
+          },
+          "bindings": {
+            "result": {},
+            "args": []
+          },
+          "holds": true
+        }
+      ]
+    }
+  ]
+}
