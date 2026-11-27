@@ -21,7 +21,7 @@ function asFail(r: CheckResult<unknown>): CheckFailure {
 }
 
 describe('L11 — violationFromCheck maps a failed CheckResult onto ViolationFacts', () => {
-    it('carries constraint/kind and the localized expectation, with boundary defaults', () => {
+    it('carries constraint/kind and the outer rule expectation, with boundary defaults', () => {
         const r = asFail(Verify.check(shape, 'args', {age: 30})); // name missing → localized
         const facts = violationFromCheck(r, {parameter: 'args'});
         expect(facts.constraint).toBe(r.constraint);
@@ -32,8 +32,8 @@ describe('L11 — violationFromCheck maps a failed CheckResult onto ViolationFac
         expect(facts.blame).toBe('caller');
         // The checked descriptor's own params, forwarded since DEC-099 (they were `{}` before).
         expect(facts.params).toEqual(shape.params);
-        expect(typeof facts.expectation).toBe('string');
-        expect(facts.expectation.length).toBeGreaterThan(0);
+        // The outer rule's describe(), as the decorator weave reports it (DEC-111), not the localized phrase.
+        expect(facts.expectation).toBe(shape.describe());
     });
 
     it('honours explicit trust/blame/index overrides', () => {

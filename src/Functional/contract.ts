@@ -304,12 +304,14 @@ function makeObservation(observe: {kind?: SpanKind; name?: string}, fn: AnyFn): 
 
 /**
  * Synthesise value-free facts for a `requires`/`ensures` failure: the relation's identity for a reified clause
- * (DEC-098), the `_OTHER` sentinel for a closure, which has no descriptor.
+ * (DEC-098), the `_OTHER` sentinel for a closure, which has no descriptor. A clause is not about one argument,
+ * so `parameterIndex` is `RETURN_INDEX` on both bands, as the decorator weave reports it (DEC-111; it was `0`
+ * for a precondition, which named argument 0).
  */
 function clauseViolation(clause: Precondition | Postcondition, blame: 'caller' | 'callee'): ViolationFacts {
     return {
         ...clauseIdentity(clause),
-        parameterIndex: blame === 'callee' ? RETURN_INDEX : 0,
+        parameterIndex: RETURN_INDEX,
         trust: 'guard',
         blame,
     };

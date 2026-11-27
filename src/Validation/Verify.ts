@@ -101,6 +101,13 @@ export type CheckResult<T> =
            */
           readonly params?: ConstraintParams;
           /**
+           * The checked descriptor's own `describe()` — `a number between 0 and 10 (inclusive)` — the outer rule's
+           * expectation, value-free, which {@link violationFromCheck} carries as `ViolationFacts.expectation`, as the
+           * decorator weave does (DEC-111). For a compositional failure the inner rule's phrase is `expected`.
+           * Optional only so a hand-built failure stays assignable; `Verify.check` always sets it.
+           */
+          readonly expectation?: string;
+          /**
            * The path to the first failing sub-location for a COMPOSITIONAL descriptor (DEC-060) —
            * `['slotInput', 'when']` for a bad nested field, `['tags', 2]` for a bad array element. Present
            * only when the descriptor can localize the failure (it supplies a `locate` hook) AND the failure
@@ -211,6 +218,7 @@ export class Verify {
             constraint: constraint.constraint,
             kind: constraint.kind,
             params: constraint.params,
+            expectation: constraint.describe(),
             ...loc,
         };
     }
@@ -249,14 +257,17 @@ export type CheckFailure = Extract<CheckResult<unknown>, {ok: false}>;
  * violations (they surface only as ordinary returned values), so in a trace a slow call and a *refused*
  * call look identical.
  *
- * A pure mapping: the `CheckResult` already carries `constraint`, `kind`, the localized `expected`, and
- * `path`; the caller supplies the `trust`/`blame`/parameter identity the enforcement SITE would have added
+ * A pure mapping: the `CheckResult` already carries `constraint`, `kind`, the descriptor's own `expectation`,
+ * and `path`; the caller supplies the `trust`/`blame`/parameter identity the enforcement SITE would have added
  * (defaults `guard`/`caller` — the posture of validating untrusted input at a boundary). `params` is the
  * checked descriptor's own (DEC-099; it was `{}` before `CheckResult` carried them), and the innermost
  * rejecting descriptor rides as `rejectedBy` beside `path`. The localized `path` IS forwarded
  * (axiform feedback 2026-10-18 §4): without it the sink kept the innermost `expected` but could not say
  * *which field* of a `Fields` argument failed, forcing a consumer to re-run `Verify.check` to recover it.
- * Feeds `adorn/otel`'s `violationAttributes`.
+ * `expectation` names the OUTER rule, the descriptor's `describe()`, as the decorator weave's facts do (DEC-099's
+ * grouping key; the inner rule is `rejectedBy`). It was once the localized `expected`, or else the rendered
+ * `message`, which holds the value under `setValueDisclosure('all')`; facts never carry a message (DEC-035,
+ * DEC-111). A hand-built failure without `expectation` gets `''`. Feeds `adorn/otel`'s `violationAttributes`.
  */
 export function violationFromCheck(
     result: CheckFailure,
@@ -271,7 +282,7 @@ export function violationFromCheck(
         constraint: result.constraint,
         kind: result.kind,
         params: result.params ?? {},
-        expectation: result.expected || result.message,
+        expectation: result.expectation ?? '',
         ...(result.path && result.path.length > 0 ? {path: result.path} : {}),
         ...(result.path && result.path.length > 0 && result.rejectedBy
             ? {rejectedBy: result.rejectedBy}

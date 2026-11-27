@@ -12,7 +12,14 @@ import {Verify, NumberContracts, StringContracts, setValueDisclosure, getValueDi
 
 // Narrow a result to its failure branch in a `try`-free helper (TS control-flow narrowing is widened
 // across a `try` at the call site, so the guard lives here where the branch resolves cleanly).
-type Failure = {ok: false; message: string; constraint: string; kind: string; params?: object};
+type Failure = {
+    ok: false;
+    message: string;
+    constraint: string;
+    kind: string;
+    params?: object;
+    expectation?: string;
+};
 function asFailure<T>(r: {ok: true; value: T} | Failure): Failure {
     if (r.ok) throw new Error('expected a violation, got a passing result');
     return r as Failure; // runtime-guarded above; cast sidesteps CFA narrowing of the generic union
@@ -80,10 +87,18 @@ describe('Verify.check — non-throwing validation (DEC-053)', () => {
 
     it('does not include the received value on the result object (only the redacted message carries it)', () => {
         const fail = asFailure(Verify.check(NumberContracts.Between(1, 7), 'days', 99));
-        // The failure shape is {ok, message, constraint, kind, params} — no `value` field to leak. `params` (DEC-099)
-        // is the rule's own bound, not the received value.
-        expect(Object.keys(fail).sort()).toEqual(['constraint', 'kind', 'message', 'ok', 'params']);
+        // The failure shape is {ok, message, constraint, kind, params, expectation} — no `value` field to leak.
+        // `params` (DEC-099) is the rule's own bound and `expectation` (DEC-111) its describe(), not the value.
+        expect(Object.keys(fail).sort()).toEqual([
+            'constraint',
+            'expectation',
+            'kind',
+            'message',
+            'ok',
+            'params',
+        ]);
         expect(fail.params).toEqual({min: 1, max: 7});
-        expect(JSON.stringify(fail.params)).not.toContain('99');
+        expect(fail.expectation).toBe(NumberContracts.Between(1, 7).describe());
+        expect(JSON.stringify({...fail, message: undefined})).not.toContain('99');
     });
 });
