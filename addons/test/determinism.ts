@@ -51,7 +51,7 @@ export const NOT_CLONEABLE: unique symbol = Symbol('not cloneable');
  * Plain data: a primitive other than a symbol, a plain array (prototype `Array.prototype`), a plain object
  * (prototype `Object.prototype` or `null`), or a `Date` (prototype exactly `Date.prototype`, no own properties),
  * all the way down, where every own property is an ordinary data property (string-keyed, enumerable, writable,
- * configurable; an array's `length` aside) on an extensible object. That is exactly what {@link clone}
+ * configurable; an array's `length` need only be writable) on an extensible object. That is exactly what {@link clone}
  * reproduces: a symbol key, an accessor, a non-enumerable or read-only property, a frozen or sealed object, or a
  * subclass prototype would be lost or changed by the copy, so an object with any of them is not plain data.
  * With `comparable`, `NaN` and an invalid `Date` are excluded too, since structural equality says neither
@@ -88,8 +88,9 @@ function isPlainData(value: unknown, comparable: boolean, seen: Set<object> = ne
     seen.add(value);
     return Reflect.ownKeys(value).every(key => {
         if (typeof key === 'symbol') return false;
-        if (array && key === 'length') return true;
         const descriptor = Object.getOwnPropertyDescriptor(value, key)!;
+        // An array's `length` is never enumerable or configurable; a read-only one the copy would not keep.
+        if (array && key === 'length') return descriptor.writable === true;
         return (
             'value' in descriptor &&
             descriptor.enumerable === true &&
@@ -100,12 +101,17 @@ function isPlainData(value: unknown, comparable: boolean, seen: Set<object> = ne
     });
 }
 
-/** Deep-clone plain data, keeping a `null` prototype, array holes, and cycles. */
+/** Deep-clone plain data, keeping a `null` prototype, array holes, cycles, and aliasing (a `Date` included). */
 function clone(value: unknown, copies: Map<object, unknown>): unknown {
     if (value === null || typeof value !== 'object') return value;
-    if (value instanceof Date) return new Date(value.getTime());
     const known = copies.get(value);
     if (known !== undefined) return known;
+    if (value instanceof Date) {
+        // Recorded like any object: the same Date reached twice stays one Date in the copy.
+        const date = new Date(value.getTime());
+        copies.set(value, date);
+        return date;
+    }
     const copy: Record<string, unknown> = Array.isArray(value)
         ? (new Array(value.length) as unknown as Record<string, unknown>)
         : Object.create(Object.getPrototypeOf(value));
