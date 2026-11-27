@@ -110,6 +110,13 @@ class SourceScan {
         const s = this.src;
         const c = s[this.i];
         if (c === undefined) return false;
+        // A non-ASCII character (an identifier letter such as `Δ` or `é`, a joiner such as U+200C), a `\` (a
+        // unicode escape in an identifier, `\u{e9}in`) or a `#` (a private name, `this.#typeof`) can continue or
+        // start a word this ASCII word rule does not read, so the word before a `/` (`Δin` is an identifier, not
+        // the keyword `in`) is not certain: give up (RE-REVIEW-2-040 F2). Inside a string, template or regex,
+        // whose own skip already delimits it, they are never reached here. Whitespace (non-ASCII included) and
+        // comments are trivia, skipped before a token.
+        if (c === '\\' || c === '#' || c.charCodeAt(0) > 0x7f) return false;
         const afterDot = this.memberDot;
         this.memberDot = false;
         if (CLOSE[c]) {
@@ -158,7 +165,7 @@ class SourceScan {
             return true;
         }
         this.i++;
-        // Any other character (`#`, `@`, `\`, a non-ASCII letter) is not read: a `/` after it is not certain.
+        // Any other ASCII character (`@`, ...) is not read: a `/` after it is not certain.
         this.slash = OPERAND_NEXT.includes(c) ? 'regex' : 'unknown';
         return true;
     }
@@ -260,7 +267,10 @@ export abstract class DecoratorFactory {
      *
      * The scan is a lexer, not a parser, and never guesses: a `/` in the parameter list whose reading (division
      * or the start of a regular expression) is not certain from the token before it, such as one after `)`,
-     * `}`, `++` or a contextual keyword, gives `null` rather than a count that may be short.
+     * `}`, `++` or a contextual keyword, gives `null` rather than a count that may be short. It reads ASCII
+     * words only, so a parameter list with a non-ASCII character, a `\` or a `#` outside a string, template or
+     * regular expression (where a word may run on: `Δin`, `\u{e9}in`, `this.#typeof`) also gives `null`, as does
+     * a source that may name `arguments` without spelling it (a unicode escape, a direct `eval`).
      */
     static getDeclaredArity(func: Function): number | null {
         let src: string;
@@ -288,7 +298,9 @@ export abstract class DecoratorFactory {
             scan.i++;
         }
         // `arguments` read anywhere, the parameter list included (`b = arguments[2]`), reads every position.
-        if (/\barguments\b/.test(src)) return null;
+        // So does a body that may name it without those letters: a unicode escape (`arguments`) or a direct
+        // `eval`, which can read `arguments` from a string.
+        if (/\barguments\b|\\u|\beval\b/.test(src)) return null;
         scan.separator(); // past `(`
         let count = 0;
         let inParam = false;

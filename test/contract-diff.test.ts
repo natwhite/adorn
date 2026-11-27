@@ -433,6 +433,45 @@ describe('the declared arity (REVIEW-040 F1)', () => {
             expect(arity(src)).toBeNull();
         });
 
+        // A word the ASCII word rule cannot read whole (RE-REVIEW-2-040 F2): each of these once read as ending in
+        // a keyword (`in`, `return`, ...), took the `/` for a regex and swallowed parameters.
+        it.each([
+            'function (a = Δin / 2, b, c = 1 / 2) {}',
+            'function (a = éreturn / 2, b, c = 1 / 2) {}',
+            `function (a = x${String.fromCharCode(0x200c)}in / 2, b, c = 1 / 2) {}`, // a zero-width non-joiner
+            'function (a = \\u{e9}in / 2, b, c = 1 / 2) {}',
+            'function (a = \\u00e9in / 2, b, c = 1 / 2) {}',
+            'function (a = Δdo / 2, b, c = 1 / 2) {}',
+            'function (a = Δnew / 2, b, c = 1 / 2) {}',
+            'function (a = πcase / 2, b, c = 1 / 2) {}',
+            '{m(a = Δin / 2, b, c = 1 / 2) {}}.m',
+            ...[
+                'typeof',
+                'in',
+                'do',
+                'new',
+                'return',
+                'delete',
+                'case',
+                'else',
+                'void',
+                'throw',
+                'instanceof',
+            ].map(k => `class { #${k} = 4; m(a = this.#${k} / 2, b, c = 1 / 2) { return a; } }.prototype.m`),
+            'function (a) { return \\u0061rguments[1]; }',
+            'function (a) { return eval("argu" + "ments")[1]; }',
+        ])('unknown: %s', src => {
+            expect(arity(src)).toBeNull();
+        });
+
+        it.each([
+            ['function (a = "Δin" / 2, b, c = 1 / 2) {}', 3],
+            ['function (a = `Δin` / 2, b, c = /Δ,/) {}', 3],
+            ['function (a /* Δin */, b, c = 1 / 2) {}', 3],
+        ])('exact, non-ASCII inside a literal or comment: %s', (src, expected) => {
+            expect(arity(src)).toBe(expected);
+        });
+
         it('an old function the scan cannot count is never read as passing fewer arguments', () => {
             const oldFn = fromSource('function (a, b = a++ / 2, c = a / 3, d) { return d; }');
             expect(oldFn.length).toBe(1);
@@ -530,6 +569,154 @@ describe("the new version's arity never narrows what old callers pass (RE-REVIEW
         expect(p.verdict).toBe('breaking');
         expect(accepts(old, p.witness!.args!)).toBe(true);
         expect(accepts(next, p.witness!.args!)).toBe(true);
+    });
+});
+
+describe('a position the old contract reads is one old callers pass (RE-REVIEW-2-040 F1)', () => {
+    beforeAll(() => setContractDiagnosticsEnabled(false));
+    afterAll(() => setContractDiagnosticsEnabled(true));
+    const accepts = (f: unknown, args: ReadonlyArray<unknown>) => {
+        try {
+            (f as (...a: unknown[]) => unknown)(...args);
+            return true;
+        } catch {
+            return false;
+        }
+    };
+    // Absent or negative: a new optional parameter that refuses what the old contract required there.
+    const optNegative = defineConstraint<Record<string, never>>({
+        kind: 'generic',
+        constraint: 'test.optNegative',
+        derive: () => (v: unknown) => v === undefined || (typeof v === 'number' && v < 0),
+        describe: () => 'absent or < 0',
+    })({});
+    const expectBreaking = (d: ContractDiff, position: string, oldCall: unknown, newCall: unknown) => {
+        const p = at(d, position);
+        expect(p.verdict).toBe('breaking');
+        expect(accepts(oldCall, p.witness!.args!)).toBe(true);
+        expect(accepts(newCall, p.witness!.args!)).toBe(false);
+    };
+
+    it('a requires clause reading past the declared arity: a new check there breaks, stored snapshot too', () => {
+        const old = contract({requires: [R.GreaterThan(R.Arg(1), 0)]}, (a: number) => a);
+        expect(contractSnapshot(old).arity).toBe(1);
+        expect(accepts(old, [1, 5])).toBe(true);
+        const next = contract({params: [null, N.LessThan(0)]}, (a: number, b: number) => [a, b]);
+        const d = contractDiff(old, next);
+        expectBreaking(d, 'params[1]', old, next);
+        expect(contractDiff(stored(contractSnapshot(old)), next).verdict).toBe('breaking');
+        const optional = contract({params: [null, optNegative]}, (a: number, b?: number) => [a, b]);
+        expectBreaking(contractDiff(old, optional), 'params[1]', old, optional);
+    });
+
+    it('the reading is through nested clauses (Any, Not, Implies)', () => {
+        const nested = [
+            R.Any(R.GreaterThan(R.Arg(2), 0), R.LessThan(R.Arg(0), -1000)),
+            R.Not(R.LessThanEqual(R.Arg(2), 0)),
+            R.Implies(R.GreaterThan(R.Arg(0), -1), R.GreaterThan(R.Arg(2), 0)),
+        ];
+        for (const clause of nested) {
+            const old = contract({requires: [clause]}, (a: number) => a);
+            const next = contract({params: [null, null, optNegative]}, (a: number) => a);
+            expect(contractDiff(old, next).verdict).not.toBe('compatible');
+            expect(contractDiff(stored(contractSnapshot(old)), next).verdict).not.toBe('compatible');
+        }
+    });
+
+    it('a decorated method whose requires reads a position it does not declare', () => {
+        @Contract()
+        class V1 {
+            @Requires(R.GreaterThan(R.Arg(1), 0))
+            run(a: number) {
+                return a;
+            }
+        }
+        @Contract()
+        class V2 {
+            @Requires(R.GreaterThan(R.Arg(1), 100))
+            run(a: number) {
+                return a;
+            }
+        }
+        const d = contractDiff(contractSnapshot(V1.prototype, 'run'), contractSnapshot(V2.prototype, 'run'));
+        expectBreaking(d, 'requires[0]', new V1().run.bind(new V1()), new V2().run.bind(new V2()));
+    });
+
+    it('an output guarantee for calls that read past the arity is not vacuous', () => {
+        const old = contract(
+            {requires: [R.GreaterThan(R.Arg(1), 0)], returns: N.GreaterThan(0)},
+            (_a: unknown) => 1,
+        );
+        const next = contract(
+            {requires: [R.GreaterThan(R.Arg(1), 0)], returns: N.LessThan(0)},
+            (_a: unknown) => -1,
+        );
+        const p = at(contractDiff(old, next), 'returns');
+        expect(p).toMatchObject({verdict: 'breaking', direction: 'widened-output'});
+        expect(accepts(old, p.witness!.args!)).toBe(true);
+        expect(accepts(next, p.witness!.args!)).toBe(true);
+    });
+
+    it('a closure clause may read any position: a new optional check past the arity is not compatible', () => {
+        @Contract()
+        class Old {
+            @Requires((_a: number, b: number) => b > 0)
+            run(a: number) {
+                return a;
+            }
+        }
+        @Contract()
+        class New {
+            run(a: number, @Optional() @GreaterThanEqual(10) b?: number) {
+                return [a, b];
+            }
+        }
+        const snap = contractSnapshot(Old.prototype, 'run');
+        const d = contractDiff(snap, contractSnapshot(New.prototype, 'run'));
+        expectBreaking(d, 'params[1]', new Old().run.bind(new Old()), new New().run.bind(new New()));
+        expect(contractDiff(stored(snap), contractSnapshot(New.prototype, 'run')).verdict).not.toBe(
+            'compatible',
+        );
+    });
+
+    it("a consumer's relation reads the whole {args} record: its reads are not bounded", () => {
+        const secondPositive = defineConstraint<Record<string, never>>({
+            kind: 'generic',
+            constraint: 'test.secondPositive',
+            derive: () => (b: unknown) => {
+                const x = (b as {args: unknown[]}).args[1];
+                return typeof x === 'number' && x > 0;
+            },
+            describe: () => 'args[1] > 0',
+        })({});
+        const old = contract({requires: [{relation: secondPositive}]}, (a: number) => a);
+        const next = contract({params: [null, optNegative]}, (a: number) => a);
+        expect(contractDiff(old, next).verdict).not.toBe('compatible');
+        expect(contractDiff(stored(contractSnapshot(old)), next).verdict).not.toBe('compatible');
+    });
+
+    it('a new optional parameter at a position the old contract does not read stays compatible', () => {
+        @Contract()
+        class One {
+            @Requires(R.GreaterThan(R.Arg(0), 0))
+            @Returns(N.GreaterThan(0))
+            run(n: number) {
+                return n;
+            }
+        }
+        @Contract()
+        class Two {
+            @Requires(R.GreaterThan(R.Arg(0), 0))
+            @Returns(N.GreaterThan(0))
+            run(n: number, @Optional() @NotEmpty() tag?: string) {
+                return n + (tag ?? '').length;
+            }
+        }
+        const d = contractDiff(
+            contractSnapshot(One.prototype, 'run'),
+            contractSnapshot(Two.prototype, 'run'),
+        );
+        expect(d.verdict).toBe('compatible');
     });
 });
 

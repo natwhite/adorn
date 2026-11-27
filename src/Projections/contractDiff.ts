@@ -19,7 +19,12 @@
  * new optional one is not. The declared arity is read from the function's source (defaulted parameters
  * count; `Function.length` stops at the first one). When it cannot be read (a rest parameter, a body that
  * reads `arguments`, a {@link ContractSpec} with no function, a source the scan does not recognise) the
- * snapshot's `arity` is `null`, and a position past the checked ones may receive any value.
+ * snapshot's `arity` is `null`, and a position past the checked ones may receive any value. The old contract's
+ * own clauses receive every argument, so a position one of them reads (`Arg(k)` anywhere in a `requires` or
+ * `ensures` relation, nested ones included) is one old callers do pass, whatever the function declares; and a
+ * clause whose reads cannot be bounded (a closure, an `Old(...)` capture, a relation adorn does not own) makes
+ * every position past the checked ones possibly passed, as an unknown arity does. This is applied when two
+ * snapshots are diffed, so a stored snapshot is read by the same rule.
  *
  * ## How a position is decided
  *
@@ -133,8 +138,9 @@ export interface ContractSnapshot {
     readonly format: typeof CONTRACT_SNAPSHOT_FORMAT;
     /**
      * The declared parameter count (defaulted parameters included): a position at or past it is one an old
-     * caller does not pass. `null` when it is not known or not bounded (a rest parameter, `arguments`, a
-     * {@link ContractSpec} with no function): then a position past `params` may receive any value.
+     * caller does not pass, unless the contract's own clauses read it (see {@link contractDiff}). `null` when
+     * it is not known or not bounded (a rest parameter, `arguments`, a {@link ContractSpec} with no function):
+     * then a position past `params` may receive any value.
      */
     readonly arity: number | null;
     /** Per position; `null` is a position with nothing checked. */
@@ -579,20 +585,112 @@ function paramDom(p: ParamSnapshot | null | undefined, side: 'producer' | 'consu
         : dom;
 }
 
-/** The positions a contract states: its declared arity, or its checked positions when the arity is unknown. */
-const declared = (s: ContractSnapshot) => Math.max(s.arity ?? 0, s.params.length);
+/** One past the highest argument position an operand reads (`0` for a literal or a non-`args` root); `null` when unread. */
+function operandReach(operand: unknown): number | null {
+    if (isValue(operand)) return 0;
+    if (!isRef(operand)) return null;
+    if (operand.ref[0] !== 'args') return 0;
+    const index = operand.ref[1];
+    return typeof index === 'number' && Number.isInteger(index) && index >= 0 ? index + 1 : null;
+}
 
 /**
- * The producer reading of an input contract over `count` arguments. A position past its declared arity reads
- * `undefined` (an old caller does not pass it); past its checked positions when the arity is unknown (`null`),
- * any value (a rest parameter or `arguments` may read it).
+ * One past the highest argument position a relation reads, through every child (`All`, `Any`, `Not`,
+ * `Implies`); `null` when that cannot be read: a constraint adorn does not own (a consumer's relation is a
+ * predicate over the whole `{args}` record) or a shape this does not recognise.
+ */
+function relationReach(node: unknown): number | null {
+    if (!isSerialized(node)) return null;
+    const p = node.params;
+    const most = (xs: unknown[], read: (x: unknown) => number | null): number | null => {
+        let n = 0;
+        for (const x of xs) {
+            const r = read(x);
+            if (r === null) return null;
+            n = Math.max(n, r);
+        }
+        return n;
+    };
+    switch (node.constraint) {
+        case 'relation.compare':
+        case 'relation.time':
+            return most([p.left, p.right], operandReach);
+        case 'relation.satisfies':
+            return operandReach(p.operand); // its descriptor reads the operand's value, not the bindings
+        case 'relation.all':
+        case 'relation.any':
+            return Array.isArray(p.clauses) ? most(p.clauses, relationReach) : null;
+        case 'relation.not':
+            return relationReach(p.clause);
+        case 'relation.implies':
+            return most([p.if, p.then], relationReach);
+        default:
+            return null;
+    }
+}
+
+/**
+ * One past the highest argument position a contract's own clauses read; `null` when it is not bounded: a
+ * closure clause (or an `Old(...)` capture, a closure too) receives every argument, as does a relation whose
+ * references cannot be read.
+ */
+function clauseReach(s: ContractSnapshot): number | null {
+    let n = 0;
+    for (const c of [...s.requires, ...s.ensures]) {
+        if (!('relation' in c) || c.capture) return null;
+        const r = relationReach(c.relation);
+        if (r === null) return null;
+        n = Math.max(n, r);
+    }
+    return n;
+}
+
+/**
+ * How many leading positions an old caller may pass, or `null` when any number (RE-REVIEW-2-040 F1). The rule
+ * "an old caller does not pass a parameter it did not know about" holds only for a position the old contract
+ * itself never reads: its clauses receive every argument, so one that reads `Arg(k)` (or may read any
+ * position, as a closure may) states a position old callers do pass, whatever the function declares. So the
+ * bound is the most of the declared arity, the checked positions and one past every position a clause reads;
+ * none when the arity is unknown or a clause's reads cannot be bounded.
+ */
+function passedBound(s: ContractSnapshot): number | null {
+    if (s.arity === null) return null;
+    const reach = clauseReach(s);
+    return reach === null ? null : Math.max(s.arity, s.params.length, reach);
+}
+
+/** The positions a contract states: those an old caller may pass, or its checked positions when unbounded. */
+const declared = (s: ContractSnapshot) => passedBound(s) ?? s.params.length;
+
+/** One past the highest `Arg(k)` written anywhere in a contract's relation clauses: the positions to examine. */
+function clauseRefs(s: ContractSnapshot): number {
+    let n = 0;
+    const walk = (v: unknown): void => {
+        if (Array.isArray(v)) v.forEach(walk);
+        else if (isRecord(v)) {
+            if (isRef(v) && v.ref[0] === 'args' && typeof v.ref[1] === 'number')
+                n = Math.max(n, v.ref[1] + 1);
+            Object.values(v).forEach(walk);
+        }
+    };
+    for (const c of [...s.requires, ...s.ensures]) if ('relation' in c) walk(c.relation);
+    return n;
+}
+
+/** The argument positions a diff examines: every position either version states or any clause names. */
+const positionCount = (before: ContractSnapshot, after: ContractSnapshot) =>
+    Math.max(declared(before), declared(after), clauseRefs(before), clauseRefs(after));
+
+/**
+ * The producer reading of an input contract over `count` arguments. A position past what an old caller may
+ * pass ({@link passedBound}) reads `undefined`; when that is unbounded, a position past the checked ones reads
+ * any value (a rest parameter, `arguments` or a closure clause may read it).
  */
 function inputReading(s: ContractSnapshot, count: number): Bindings {
     const b: Bindings = {args: [], result: TOP};
+    const bound = passedBound(s);
     for (let i = 0; i < count; i++)
-        b.args.push(
-            i < declared(s) ? paramDom(s.params[i], 'producer') : s.arity === null ? TOP : {undef: []},
-        );
+        b.args.push(i < declared(s) ? paramDom(s.params[i], 'producer') : bound === null ? TOP : {undef: []});
     s.requires.forEach(c => 'relation' in c && producerFacts(c.relation).forEach(f => applyFact(b, f)));
     return b;
 }
@@ -767,10 +865,7 @@ const UNPROVED_CLOSURE =
     'a closure is never proved (it carries no data to read), and no candidate call refused by it was accepted by every check of the other side';
 
 function inputPositions(before: ContractSnapshot, after: ContractSnapshot): DiffPosition[] {
-    const referenced = [...before.requires, ...after.requires].flatMap(c =>
-        'relation' in c ? producerFacts(c.relation).map(f => argIndex(f.ref) ?? -1) : [],
-    );
-    const count = Math.max(declared(before), declared(after), ...referenced.map(i => i + 1));
+    const count = positionCount(before, after);
     const reading = inputReading(before, count);
     const producerClauses = flattenAll(before.requires.flatMap(c => ('relation' in c ? [c.relation] : [])));
     const base = baseArgs(reading, before, count);
@@ -863,10 +958,7 @@ function inputPositions(before: ContractSnapshot, after: ContractSnapshot): Diff
 
 function outputPositions(before: ContractSnapshot, after: ContractSnapshot): DiffPosition[] {
     if (!before.returns && before.ensures.length === 0) return [];
-    const referenced = [...before.ensures, ...after.ensures].flatMap(c =>
-        'relation' in c ? producerFacts(c.relation).map(f => argIndex(f.ref) ?? -1) : [],
-    );
-    const count = Math.max(declared(before), declared(after), ...referenced.map(i => i + 1));
+    const count = positionCount(before, after);
     const old = inputReading(before, count);
     // What old callers pass (old arity), met with what the new version admits (never its arity: see above).
     const next = admittedReading(after, count);

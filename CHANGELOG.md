@@ -40,7 +40,9 @@ All notable changes to this project are documented here. The format is based on
   descriptors can also be diffed, as an input or (`{as: 'output'}`) a return. `ContractSnapshot.arity` (the declared
   parameter count, read from the function's source) is `number | null`: `null` when the source cannot bound it (a
   rest parameter, `arguments`, a bound or native function, a `ContractSpec` alone, or a parameter list the scan cannot
-  read with certainty), and then any later position may receive any value. Guide: `docs/contract-diff.md`.
+  read with certainty), and then any later position may receive any value. A position the old contract's own
+  clauses read (an `Arg(k)` in a relation) is one old callers pass, whatever the arity; a closure clause may read
+  any. Guide: `docs/contract-diff.md`.
 - **Descriptor implication** (`fragmentImplies` on `adorn/introspection`): whether every value one descriptor (or
   stack) accepts also satisfies another, answered `implies`, `does-not-imply` with a checked witness, or `unknown`.
   Numeric intervals, code-point lengths, literal text, `OneOf` / `Const` / `Bool`, `Nullable`, `ArrayOf` and `Fields`
