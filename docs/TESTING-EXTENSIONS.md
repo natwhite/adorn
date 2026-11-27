@@ -173,8 +173,15 @@ revised** by what survived scrutiny.
    through `@Ensures` (options form), `contract()`, `contract.checked`, AND the `@adorn/test` oracle (which
    snapshots before `makeCall` — no capture drift). Reads arguments only; object/field pre-state (via the
    receiver) stays with #4.
-4. **Contract-diff projection + its `fragmentImplies` engine** — deferred; the seam static-checker's
-   decidable subset is low-value while real seams are opaque `@Ensures` (harvest covers them soundly).
+4. **Contract-diff projection + its `fragmentImplies` engine** — **UN-GATED by the owner 2026-11-27.**
+   Originally deferred because the seam static-checker's decidable subset is low-value while real seams are
+   opaque `@Ensures` (harvest covers them soundly). Two things changed: DEC-098 made relations data, and the
+   contract diff (breaking-change detection between two versions of a contract: semver, tool-schema changes)
+   is a consumer for every adorn user, not only the seam checker
+   (`docs/research/axiform-handoff-evaluation.md`, B1/B2/B3). Scope: build `fragmentImplies` only as far as
+   the diff needs it, with the finite-domain case (`OneOf`/`Const`/`Bool`) from the start; three-valued
+   answers, a witness on every negative, `unknown` for anything unread (every closure). The seam
+   static-checker itself stays unbuilt until a consumer declares a seam.
 
 **On hold (deliberately):** the LLM tool-boundary projections (MCP, multi-provider tool schemas,
 structured-output) — demand-backed and on the README north star; revisit after the sequence-testing bet.
