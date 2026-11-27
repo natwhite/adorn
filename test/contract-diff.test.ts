@@ -1,0 +1,442 @@
+/**
+ * `contractDiff` and `contractSnapshot` (DEC-113): breaking-change detection between two versions of a contract.
+ *
+ * Input positions (`params[i]`, `requires[j]` of the new version) break when they refuse a call the old version
+ * accepts; output positions (`returns`, `ensures[j]` of the old version) break when the new version no longer
+ * guarantees them. Every `breaking` carries a witness that the real checks were run on; closures and `Old(...)`
+ * clauses are never proved; a stored JSON snapshot diffs like the live one, except that its closures can no
+ * longer be run.
+ */
+
+import 'reflect-metadata';
+import {
+    Contract,
+    contract,
+    EnabledWhen,
+    Ensures,
+    GreaterThanEqual,
+    NotEmpty,
+    NullableContracts,
+    NumberContracts as N,
+    ObjectContracts,
+    Optional,
+    RelationContracts as R,
+    Requires,
+    Returns,
+    setContractDiagnosticsEnabled,
+    StringContracts as S,
+} from '../index';
+import {contractDiff, contractSnapshot} from '../introspection';
+import type {ContractDiff, ContractSnapshot, DiffPosition} from '../introspection';
+import {ParameterDecoratorFactory} from '../src/Adapters/legacy/ParameterDecoratorFactory';
+
+const at = (d: ContractDiff, position: string): DiffPosition => {
+    const found = d.positions.find(p => p.position === position);
+    if (!found)
+        throw new Error(`no position ${position} in ${JSON.stringify(d.positions.map(p => p.position))}`);
+    return found;
+};
+const stored = (s: ContractSnapshot): ContractSnapshot => JSON.parse(JSON.stringify(s));
+const id = (x: unknown) => x;
+
+describe('parameters', () => {
+    const v1 = contract({params: [N.Between(0, 10)]}, (x: number) => x);
+
+    it('widening an accepted range is compatible; narrowing it breaks, with the refused call', () => {
+        expect(contractDiff(v1, contract({params: [N.Between(-5, 20)]}, id)).verdict).toBe('compatible');
+        const d = contractDiff(v1, contract({params: [N.Between(0, 5)]}, id));
+        expect(d.verdict).toBe('breaking');
+        const p = at(d, 'params[0]');
+        expect(p).toMatchObject({verdict: 'breaking', direction: 'narrowed-input', band: 'params', index: 0});
+        const [x] = p.witness!.args!;
+        expect(N.Between(0, 10).predicate(x)).toBe(true);
+        expect(N.Between(0, 5).predicate(x)).toBe(false);
+    });
+
+    it('an exclusive bound where an inclusive one was breaks on the edge', () => {
+        const d = contractDiff(
+            contract({params: [N.GreaterThanEqual(0)]}, id),
+            contract({params: [N.GreaterThan(0)]}, id),
+        );
+        expect(at(d, 'params[0]').witness).toEqual({args: [0]});
+    });
+
+    it('a new required parameter breaks (an old caller does not pass it); a new unconstrained one does not', () => {
+        const added = contractDiff(
+            v1,
+            contract({params: [N.Between(0, 10), S.Str()]}, (x: number, s: string) => s),
+        );
+        expect(at(added, 'params[1]')).toMatchObject({verdict: 'breaking', direction: 'narrowed-input'});
+        expect(at(added, 'params[1]').witness!.args).toHaveLength(1);
+        expect(
+            contractDiff(
+                v1,
+                contract({params: [N.Between(0, 10), null]}, (x: number, s?: string) => s),
+            ).verdict,
+        ).toBe('compatible');
+    });
+
+    it('a parameter past the old arity reads as absent; one inside it reads as anything', () => {
+        // The old function declares two parameters and checks one: an old caller may pass anything second.
+        const twoArgs = contract({params: [N.Between(0, 10)]}, (x: number, y: unknown) => [x, y]);
+        const next = contract({params: [N.Between(0, 10), NullableContracts.Nullable(S.Str())]}, id);
+        const d = contractDiff(twoArgs, next);
+        const w = at(d, 'params[1]').witness!.args!;
+        expect(w).toHaveLength(2);
+        expect(NullableContracts.Nullable(S.Str()).predicate(w[1])).toBe(false);
+    });
+
+    it('removing a parameter, or its constraint, is compatible', () => {
+        const pair = contract({params: [N.Integer(), S.Str()]}, (a: number, b: string) => [a, b]);
+        expect(contractDiff(pair, contract({params: [N.Integer()]}, id)).verdict).toBe('compatible');
+        expect(contractDiff(pair, contract({params: [N.Integer(), null]}, id)).verdict).toBe('compatible');
+    });
+});
+
+describe('requires', () => {
+    const lt = contract({params: [N.Finite(), N.Finite()], requires: [R.LessThan(R.Arg(0), R.Arg(1))]}, id);
+
+    it('a reworded clause with the same normal form is compatible (DEC-105)', () => {
+        const reworded = contract(
+            {params: [N.Finite(), N.Finite()], requires: [R.GreaterThan(R.Arg(1), R.Arg(0))]},
+            id,
+        );
+        expect(contractDiff(lt, reworded).verdict).toBe('compatible');
+    });
+
+    it('a strict ordering implies the weak one; the weak one does not imply the strict one', () => {
+        const le = contract(
+            {params: [N.Finite(), N.Finite()], requires: [R.LessThanEqual(R.Arg(0), R.Arg(1))]},
+            id,
+        );
+        expect(contractDiff(lt, le).verdict).toBe('compatible');
+        const d = contractDiff(le, lt);
+        expect(at(d, 'requires[0]')).toMatchObject({verdict: 'breaking', direction: 'narrowed-input'});
+        const [a, b] = at(d, 'requires[0]').witness!.args!;
+        expect(a).toBe(b);
+    });
+
+    it('a constraint moved from a parameter into a clause, or back, is compatible', () => {
+        const param = contract({params: [N.Between(0, 10)]}, id);
+        const clause = contract(
+            {params: [N.Finite()], requires: [R.Satisfies(R.Arg(0), N.Between(0, 10))]},
+            id,
+        );
+        expect(contractDiff(param, clause).verdict).toBe('compatible');
+        expect(contractDiff(clause, param).verdict).toBe('compatible');
+    });
+
+    it('a clause comparing a reference with a literal is read as a bound', () => {
+        const bounded = contract({params: [N.Integer()], requires: [R.LessThan(R.Arg(0), 100)]}, id);
+        expect(contractDiff(bounded, contract({params: [N.Between(-1e9, 99)]}, id)).verdict).toBe('breaking');
+        expect(contractDiff(contract({params: [N.Between(0, 99)]}, id), bounded).verdict).toBe('breaking');
+        const both = contract(
+            {
+                params: [N.Integer()],
+                requires: [R.All(R.GreaterThanEqual(R.Arg(0), 0), R.LessThan(R.Arg(0), 50))],
+            },
+            id,
+        );
+        expect(contractDiff(both, bounded).verdict).toBe('compatible');
+    });
+
+    it('a nested reference is read through Fields', () => {
+        const {Fields} = ObjectContracts;
+        const old = contract({params: [Fields({n: N.Between(0, 10)})]}, id);
+        const next = contract(
+            {params: [Fields({n: N.Finite()})], requires: [R.Satisfies(R.Arg(0, 'n'), N.Between(-1, 11))]},
+            id,
+        );
+        expect(contractDiff(old, next).verdict).toBe('compatible');
+        const narrower = contract(
+            {params: [Fields({n: N.Finite()})], requires: [R.LessThan(R.Arg(0, 'n'), 5)]},
+            id,
+        );
+        const d = contractDiff(old, narrower);
+        expect(at(d, 'requires[0]').verdict).toBe('breaking');
+        expect((at(d, 'requires[0]').witness!.args![0] as {n: number}).n).toBeGreaterThanOrEqual(5);
+    });
+
+    it('a closure is never proved: unknown when it refuses nothing found, breaking when it refuses an old call', () => {
+        const base = contract({params: [N.Between(0, 10)]}, id);
+        const lenient = contract({params: [N.Between(0, 10)], requires: [() => true]}, id);
+        expect(at(contractDiff(base, lenient), 'requires[0]').verdict).toBe('unknown');
+        const strict = contract({params: [N.Between(0, 10)], requires: [(x: number) => x > 0]}, id);
+        expect(at(contractDiff(base, strict), 'requires[0]').witness).toEqual({args: [0]});
+        // The same closure on both sides is still not proved.
+        expect(contractDiff(strict, strict).verdict).toBe('unknown');
+    });
+
+    it('a bare value descriptor in requires checks the first argument, as Satisfies(Arg(0), d)', () => {
+        const old = contract({params: [N.Finite()], requires: [N.Between(0, 10)]}, id);
+        expect(contractDiff(old, contract({params: [N.Between(0, 10)]}, id)).verdict).toBe('compatible');
+    });
+});
+
+describe('returns and ensures', () => {
+    it('a narrowed return is compatible; a widened or dropped one breaks, with the result it now permits', () => {
+        const v1 = contract({params: [N.Between(0, 10)], returns: N.Integer()}, id);
+        // Between(0, 3) admits 0.5, so it is not inside Integer; the stack [Integer, Between(0, 3)] is.
+        expect(
+            contractDiff(v1, contract({params: [N.Between(0, 10)], returns: N.Between(0, 3)}, id)).verdict,
+        ).toBe('breaking');
+        const narrower = contract(
+            {
+                params: [N.Between(0, 10)],
+                returns: N.Integer(),
+                ensures: [R.Satisfies(R.Result(), N.Between(0, 3))],
+            },
+            id,
+        );
+        expect(contractDiff(v1, narrower).verdict).toBe('compatible');
+        const wider = contractDiff(v1, contract({params: [N.Between(0, 10)], returns: N.Finite()}, id));
+        expect(at(wider, 'returns')).toMatchObject({verdict: 'breaking', direction: 'widened-output'});
+        expect(Number.isInteger(at(wider, 'returns').witness!.result)).toBe(false);
+        const dropped = contractDiff(v1, contract({params: [N.Between(0, 10)]}, id));
+        expect(at(dropped, 'returns').witness).toEqual({result: undefined, args: [0]});
+    });
+
+    it('an ensures clause reworded, or implied by the new returns, is compatible; dropped, it breaks', () => {
+        const e1 = contract({params: [N.Finite()], ensures: [R.GreaterThanEqual(R.Result(), R.Arg(0))]}, id);
+        const e2 = contract({params: [N.Finite()], ensures: [R.LessThanEqual(R.Arg(0), R.Result())]}, id);
+        expect(contractDiff(e1, e2).verdict).toBe('compatible');
+        expect(at(contractDiff(e1, contract({params: [N.Finite()]}, id)), 'ensures[0]')).toMatchObject({
+            verdict: 'breaking',
+            direction: 'widened-output',
+        });
+        const ranged = contract(
+            {params: [N.Finite()], ensures: [R.Satisfies(R.Result(), N.Between(0, 10))]},
+            id,
+        );
+        expect(
+            contractDiff(ranged, contract({params: [N.Finite()], returns: N.Between(2, 3)}, id)).verdict,
+        ).toBe('compatible');
+    });
+
+    it('an Old(...) clause is never matched by its words: each version captures with its own closure', () => {
+        const spec = {
+            params: [N.Finite()],
+            ensures: [{relation: R.Equal(R.Result(), R.Old('raw')), capture: (x: number) => ({raw: x})}],
+        };
+        const d = contractDiff(contract(spec, id), contract(spec, id));
+        expect(at(d, 'ensures[0]').verdict).toBe('unknown');
+        expect(at(d, 'ensures[0]').reason).toMatch(/Old/);
+    });
+
+    it('reads a precondition on an object argument as gone after the body (postconditions read post-state)', () => {
+        const box = ObjectContracts.Fields({n: N.Between(0, 10)});
+        const old = contract({params: [box], ensures: [R.Satisfies(R.Arg(0, 'n'), N.Between(0, 10))]}, id);
+        // The new body may mutate the box; its entry range proves nothing about its state after the call.
+        expect(contractDiff(old, contract({params: [box]}, id)).verdict).not.toBe('compatible');
+        // A primitive argument cannot be mutated, so its entry range still holds after the call.
+        const prim = contract(
+            {params: [N.Between(0, 10)], ensures: [R.Satisfies(R.Arg(0), N.Between(0, 10))]},
+            id,
+        );
+        expect(contractDiff(prim, contract({params: [N.Between(0, 10)]}, id)).verdict).toBe('compatible');
+    });
+
+    it('no call both versions accept: no old guarantee is relied on', () => {
+        const old = contract({params: [N.Between(0, 1)], returns: N.Integer()}, id);
+        const next = contract({params: [N.Between(5, 6)]}, id);
+        const d = contractDiff(old, next);
+        expect(at(d, 'params[0]').verdict).toBe('breaking');
+        expect(at(d, 'returns').verdict).toBe('compatible');
+    });
+});
+
+describe('stored snapshots (the semver use)', () => {
+    it('a snapshot is plain JSON that round-trips and diffs like the live contract', () => {
+        const v1 = contract(
+            {params: [N.Between(0, 10), S.MaxLength(8)], returns: N.Integer()},
+            (a: number, b: string) => a,
+        );
+        const snap = contractSnapshot(v1);
+        expect(stored(snap)).toEqual(snap);
+        expect(snap).toMatchObject({format: 'adorn.contract/1', arity: 2});
+        const v2 = contract(
+            {params: [N.Between(0, 10), S.MaxLength(4)], returns: N.Integer()},
+            (a: number, b: string) => a,
+        );
+        expect(contractDiff(stored(snap), v2)).toEqual(contractDiff(v1, v2));
+        expect(contractDiff(stored(snap), stored(contractSnapshot(v2))).verdict).toBe('breaking');
+    });
+
+    it('a stored closure is a marker only: a witness that needs it run becomes unknown', () => {
+        const old = contract({params: [N.Between(0, 10)], requires: [(x: number) => x !== 3]}, id);
+        const next = contract({params: [N.Between(0, 5)]}, id);
+        expect(at(contractDiff(old, next), 'params[0]').verdict).toBe('breaking');
+        const snap = stored(contractSnapshot(old));
+        expect(snap.requires[0]).toEqual({closure: true});
+        expect(at(contractDiff(snap, next), 'params[0]').verdict).toBe('unknown');
+    });
+
+    it('refuses a malformed snapshot', () => {
+        expect(() =>
+            contractSnapshot({format: 'adorn.contract/1', arity: -1, params: [], requires: [], ensures: []}),
+        ).toThrow(/arity/);
+        expect(() =>
+            contractSnapshot({
+                format: 'adorn.contract/1',
+                arity: 0,
+                params: [],
+                requires: [{nope: 1}],
+                ensures: [],
+            }),
+        ).toThrow(/requires\[0\]/);
+    });
+
+    it('reads a ContractSpec as contract() would', () => {
+        const spec = {params: [N.Integer()], requires: [R.LessThan(R.Arg(0), 5)]};
+        expect(contractSnapshot(spec)).toEqual(contractSnapshot(contract(spec, (x: number) => x)));
+    });
+});
+
+describe('decorated methods (the registry)', () => {
+    // One class here is left uninstalled on purpose; its missing-@Contract() warning is expected.
+    beforeAll(() => setContractDiagnosticsEnabled(false));
+    afterAll(() => setContractDiagnosticsEnabled(true));
+
+    it('reads parameters, optionality, clauses and returns from the registry as in force', () => {
+        @Contract()
+        class V1 {
+            @Returns(N.Integer())
+            @Requires(R.LessThan(R.Arg(0), 100))
+            run(@GreaterThanEqual(0) n: number, @Optional() @NotEmpty() tag?: string) {
+                return n + (tag ? 1 : 0);
+            }
+        }
+        const snap = contractSnapshot(V1.prototype, 'run');
+        expect(snap.arity).toBe(2);
+        expect(snap.params[1]).toMatchObject({optional: true});
+        expect(snap.requires[0]).toMatchObject({relation: {constraint: 'relation.compare'}});
+        expect(snap.returns).toEqual([N.Integer().toJSON()]);
+
+        @Contract()
+        class V2 {
+            @Returns(N.Integer())
+            run(@GreaterThanEqual(0) n: number, @NotEmpty() tag: string) {
+                return n + tag.length;
+            }
+        }
+        const d = contractDiff(snap, contractSnapshot(V2.prototype, 'run'));
+        expect(at(d, 'params[1]').witness).toEqual({args: [0]});
+        expect(contractDiff(contractSnapshot(V2.prototype, 'run'), snap).verdict).toBe('breaking'); // requires added
+    });
+
+    it('a new optional parameter is compatible: an old caller leaves it absent', () => {
+        @Contract()
+        class One {
+            run(@GreaterThanEqual(0) n: number) {
+                return n;
+            }
+        }
+        @Contract()
+        class Two {
+            run(@GreaterThanEqual(0) n: number, @Optional() @NotEmpty() tag?: string) {
+                return n + (tag ?? '').length;
+            }
+        }
+        const d = contractDiff(
+            contractSnapshot(One.prototype, 'run'),
+            contractSnapshot(Two.prototype, 'run'),
+        );
+        expect(at(d, 'params[1]').verdict).toBe('compatible');
+    });
+
+    it('a default parameter is optional once installed, and unknown before', () => {
+        @Contract()
+        class Defaulted {
+            run(@GreaterThanEqual(1000) timeoutMs = 30_000) {
+                return timeoutMs;
+            }
+        }
+        @Contract()
+        class Required {
+            run(@GreaterThanEqual(1000) timeoutMs: number) {
+                return timeoutMs;
+            }
+        }
+        expect(contractSnapshot(Defaulted.prototype, 'run').params[0]).toMatchObject({optional: true});
+        expect(contractSnapshot(Required.prototype, 'run').params[0]).not.toHaveProperty('optional');
+        const d = contractDiff(
+            contractSnapshot(Defaulted.prototype, 'run'),
+            contractSnapshot(Required.prototype, 'run'),
+        );
+        expect(at(d, 'params[0]').witness).toEqual({args: []});
+
+        class NotInstalled {
+            run(@GreaterThanEqual(1000) timeoutMs = 30_000) {
+                return timeoutMs;
+            }
+        }
+        expect(contractSnapshot(NotInstalled.prototype, 'run').params[0]).toMatchObject({
+            optional: 'unknown',
+        });
+    });
+
+    it('a hand-written parameter check is counted and never proved', () => {
+        const Custom = () => ParameterDecoratorFactory.CreateSimpleDecorator(() => undefined);
+        @Contract()
+        class WithClosure {
+            run(@Custom() @GreaterThanEqual(0) n: number) {
+                return n;
+            }
+        }
+        const snap = contractSnapshot(WithClosure.prototype, 'run');
+        expect(snap.params[0]).toMatchObject({closures: 1});
+        expect(at(contractDiff(snap, snap), 'params[0]').verdict).toBe('unknown');
+    });
+
+    it('a new @EnabledWhen guard is unknown; ensures and closures from the registry are read', () => {
+        @Contract()
+        class Guarded {
+            balance = 0;
+            @EnabledWhen((self: Guarded) => self.balance > 0)
+            @Ensures((r: number) => r >= 0)
+            take(@GreaterThanEqual(0) n: number) {
+                return n;
+            }
+        }
+        const snap = contractSnapshot(Guarded.prototype, 'take');
+        expect(snap.enabledWhen).toBe(1);
+        expect(snap.ensures[0]).toEqual({closure: true});
+        expect(at(contractDiff(snap, snap), 'enabledWhen').verdict).toBe('unknown');
+    });
+
+    it('throws for a key with no method and no contract', () => {
+        class Empty {}
+        expect(() => contractSnapshot(Empty.prototype, 'missing')).toThrow(TypeError);
+    });
+});
+
+describe('single descriptors, and the overall verdict', () => {
+    it('compares a descriptor as an input by default, and as an output on request', () => {
+        expect(contractDiff(N.Between(0, 10), N.Between(0, 5))).toMatchObject({
+            verdict: 'breaking',
+            positions: [{position: 'value', direction: 'narrowed-input', witness: {value: 10}}],
+        });
+        expect(contractDiff(N.Between(0, 10), N.Between(0, 5), {as: 'output'}).verdict).toBe('compatible');
+        expect(contractDiff(N.Between(0, 5), N.Between(0, 10), {as: 'output'}).positions[0]).toMatchObject({
+            direction: 'widened-output',
+        });
+        expect(contractDiff(N.Integer().toJSON() as never, [N.Finite()]).verdict).toBe('compatible');
+    });
+
+    it('refuses a descriptor diffed against a contract', () => {
+        expect(() => contractDiff(N.Integer(), contract({}, id))).toThrow(TypeError);
+    });
+
+    it('breaking wins over unknown, and unknown over compatible', () => {
+        const old = contract({params: [N.Between(0, 10), N.Finite()]}, id);
+        const mixed = contract({params: [N.Between(0, 5), N.Finite()], requires: [() => true]}, id);
+        const d = contractDiff(old, mixed);
+        expect(d.positions.map(p => p.verdict).sort()).toEqual(['breaking', 'compatible', 'unknown']);
+        expect(d.verdict).toBe('breaking');
+        const unknownOnly = contractDiff(
+            old,
+            contract({params: [N.Between(0, 10), N.Finite()], requires: [() => true]}, id),
+        );
+        expect(unknownOnly.verdict).toBe('unknown');
+    });
+});

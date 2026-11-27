@@ -350,6 +350,14 @@ export interface OptionalMarking {
     readonly optional: boolean;
 }
 
+/** What the installer read about a method's parameters when it planned their checks — see {@link recordParameterInstallFacts}. */
+export interface ParameterInstallFacts {
+    /** `Function.length` of the installed method: a position at or past it is skip-if-`undefined` (DEC-086). */
+    readonly arity: number;
+    /** Positions carrying hand-written closure checks (`CreateSimpleDecorator`), which no descriptor states. */
+    readonly closureIndices: ReadonlyArray<number>;
+}
+
 // --- internal mutable twins -------------------------------------------------
 
 interface MutableParameterContract {
@@ -400,6 +408,7 @@ interface RegistryState {
     parameterDefaultByTarget: WeakMap<ContractTarget, Map<MethodKey, Map<number, JsonValue>>>;
     parameterDescriptionByTarget: WeakMap<ContractTarget, Map<MethodKey, Map<number, string>>>;
     methodDescriptionByTarget: WeakMap<ContractTarget, Map<MethodKey, string>>;
+    parameterInstallByTarget: WeakMap<ContractTarget, Map<MethodKey, ParameterInstallFacts>>;
     classEnumerationEnabled: boolean;
 }
 
@@ -420,6 +429,7 @@ function createRegistryState(): RegistryState {
         parameterDefaultByTarget: new WeakMap(),
         parameterDescriptionByTarget: new WeakMap(),
         methodDescriptionByTarget: new WeakMap(),
+        parameterInstallByTarget: new WeakMap(),
         classEnumerationEnabled: true,
     };
 }
@@ -508,6 +518,16 @@ let parameterDescriptionByTarget = REG.parameterDescriptionByTarget;
  * `toolSchemaForMethod(C, m, {description})` option — the option overrides it when both are present.
  */
 let methodDescriptionByTarget = REG.methodDescriptionByTarget;
+
+/**
+ * What the parameter installer read when it planned a method's checks (DEC-113): the declared arity
+ * (`Function.length` of the method it wrapped, which makes every position at or past it skip-if-`undefined`,
+ * DEC-086) and the positions that carry hand-written closure checks the descriptor band cannot hold
+ * (SMELL-14). Written once per install by the adapter, read by the contract snapshot so it states what
+ * enforcement does. A slot created by an older copy of adorn has no such band, so it is added here (DEC-095).
+ */
+if (!REG.parameterInstallByTarget) REG.parameterInstallByTarget = new WeakMap();
+let parameterInstallByTarget = REG.parameterInstallByTarget;
 
 const EMPTY_CONTRACTS: ReadonlyMap<MethodKey, MethodContract> = new Map<MethodKey, MethodContract>();
 
@@ -2086,6 +2106,44 @@ export function getEffectiveParameterOptional(
     return markedOptional;
 }
 
+/**
+ * Record what the parameter installer read when it planned `target[key]`'s checks (DEC-113). Package-internal,
+ * written by the adapter at install time; the last install of a host wins (a method is installed once).
+ */
+export function recordParameterInstallFacts(
+    target: ContractTarget,
+    key: MethodKey,
+    facts: ParameterInstallFacts,
+): void {
+    if (!isRegisterableTarget(target)) return;
+    let methods = parameterInstallByTarget.get(target);
+    if (!methods) {
+        methods = new Map<MethodKey, ParameterInstallFacts>();
+        parameterInstallByTarget.set(target, methods);
+    }
+    methods.set(
+        key,
+        Object.freeze({arity: facts.arity, closureIndices: Object.freeze([...facts.closureIndices])}),
+    );
+}
+
+/**
+ * The install facts in force for `target[key]`: the nearest host on the prototype chain that the installer
+ * planned (an inherited method that is not overridden runs its ancestor's wrapper). `undefined` when the
+ * method was never installed, so its default parameters and closure checks cannot be read.
+ */
+export function getParameterInstallFacts(
+    target: ContractTarget,
+    key: MethodKey,
+): ParameterInstallFacts | undefined {
+    if (!isRegisterableTarget(target)) return undefined;
+    for (let cursor: object | null = target; cursor !== null; cursor = Object.getPrototypeOf(cursor)) {
+        const facts = parameterInstallByTarget.get(cursor)?.get(key);
+        if (facts) return facts;
+    }
+    return undefined;
+}
+
 /** The `@Default` value declared **directly** on parameter `index` of `target[key]`, or `undefined`. Own-scoped. */
 export function getParameterDefault(
     target: ContractTarget,
@@ -2327,6 +2385,7 @@ export function resetRegistry(): void {
     parameterDefaultByTarget = REG.parameterDefaultByTarget;
     parameterDescriptionByTarget = REG.parameterDescriptionByTarget;
     methodDescriptionByTarget = REG.methodDescriptionByTarget;
+    parameterInstallByTarget = REG.parameterInstallByTarget;
     // classEnumerationEnabled is read/written through REG directly (reset by the Object.assign above).
 }
 

@@ -78,6 +78,7 @@ import {
     MethodContract,
     MethodKey,
     recordParameterConstraint,
+    recordParameterInstallFacts,
     setParameterMetadata,
 } from '../../Core/ContractRegistry';
 import {notePendingContract} from './ContractDiagnostics';
@@ -320,6 +321,15 @@ function planChecks(target: object, propertyKey: MethodKey, original: Function):
     // and is therefore checked against its parent's constraints unchanged.
     const contract = getEffectiveContract(target, propertyKey);
     const stagedChecks = getEffectiveStagedChecks(target, propertyKey);
+
+    // DEC-113: record what this plan reads but the registry does not hold, so a contract snapshot states what
+    // enforcement does: the arity that makes a defaulted position skip-if-undefined (below), and the positions
+    // whose closure checks no descriptor states. Recorded before the early return, so a method with no
+    // parameter checks is still known to be installed.
+    recordParameterInstallFacts(target, propertyKey, {
+        arity: original.length,
+        closureIndices: Array.from(new Set(stagedChecks.map(check => check.index))),
+    });
 
     const hasDescriptors = !!contract && contract.params.length > 0;
     const hasStaged = stagedChecks.length > 0;

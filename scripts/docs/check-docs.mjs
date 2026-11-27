@@ -36,6 +36,7 @@ const DOC_FILES = [
     'docs/functional-api.md',
     'docs/observability.md',
     'docs/add-ons.md',
+    'docs/contract-diff.md',
 ];
 
 // 1. Extract every adorn import statement from fenced ts/typescript code blocks (handles multi-line
