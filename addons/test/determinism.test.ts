@@ -148,6 +148,25 @@ describe('determinism oracle (DEC-109)', () => {
         expect(result.determinism).toEqual({compared: 0, notComparable: 0, notCloneable: 20});
     });
 
+    it('reports a determinism failure as nondeterministic-result even when the classifying re-run agrees', () => {
+        // Different only on every third call: the shrunk case's re-run (two calls) usually agrees, which used to
+        // be reported as an unexpected-throw "did not reproduce" (REVIEW-040 F4).
+        let calls = 0;
+        const sometimes = contract({params: [NumberContracts.Between(0, 10)]}, function sometimes(x: number) {
+            return ++calls % 3 === 0 ? -1 : x;
+        });
+
+        for (let seed = 1; seed <= 20; seed++) {
+            calls = 0;
+            const result = fuzzFunction(sometimes, {numRuns: 50, seed, determinism: true});
+            expect(result.finding!.type).toBe('nondeterministic-result');
+        }
+        calls = 0;
+        const one = fuzzFunction(sometimes, {numRuns: 50, seed: 1, determinism: true});
+        expect(one.finding!.message).toMatch(/structurally different results/);
+        expect(one.finding!.message).toMatch(/did not reproduce when the shrunk case was re-run/);
+    });
+
     it('does not run twice on arguments a clone would change: symbol keys, accessors, Date subclasses', () => {
         const id = contract({params: [null]}, function id(v: unknown) {
             return typeof v;

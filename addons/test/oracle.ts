@@ -724,11 +724,14 @@ function prepareFunctionRun(fn: Function, options: FuzzFunctionOptions): Prepare
  */
 function runSyncCheck(p: RunPlan, probe: boolean): FuzzResult {
     const active = probe && p.mode === 'postcondition';
+    const failed: FailureRecord = {};
     let details: fc.RunDetails<[unknown[]]>;
     try {
         details = withPostconditionProbe(active, () =>
             fc.check(
-                fc.property(p.argsArbitrary, (args: unknown[]) => settle(p, oracleOutcomeSync(args, p.ctx))),
+                fc.property(p.argsArbitrary, (args: unknown[]) =>
+                    settle(p, oracleOutcomeSync(args, p.ctx), failed),
+                ),
                 p.seed === undefined ? {numRuns: p.numRuns} : {numRuns: p.numRuns, seed: p.seed},
             ),
         );
@@ -747,18 +750,19 @@ function runSyncCheck(p: RunPlan, probe: boolean): FuzzResult {
     // under the same suppression so a postcondition break yields its value rather than a wrapper throw.
     const counterexampleArgs = (details.counterexample ? details.counterexample[0] : []) as unknown[];
     const outcome = withPostconditionProbe(active, () => oracleOutcomeSync(counterexampleArgs, p.ctx));
-    return assembleFinding(p, details, outcome, counterexampleArgs);
+    return assembleFinding(p, details, classified(outcome, failed), counterexampleArgs);
 }
 
 /** The async twin of {@link runSyncCheck} — `fc.asyncProperty`, awaiting the settled value before the oracle. */
 async function runAsyncCheck(p: RunPlan, probe: boolean): Promise<FuzzResult> {
     const active = probe && p.mode === 'postcondition';
+    const failed: FailureRecord = {};
     let details: fc.RunDetails<[unknown[]]>;
     try {
         details = await withPostconditionProbeAsync(active, () =>
             fc.check(
                 fc.asyncProperty(p.argsArbitrary, async (args: unknown[]) =>
-                    settle(p, await oracleOutcomeAsync(args, p.ctx)),
+                    settle(p, await oracleOutcomeAsync(args, p.ctx), failed),
                 ),
                 p.seed === undefined ? {numRuns: p.numRuns} : {numRuns: p.numRuns, seed: p.seed},
             ),
@@ -773,19 +777,43 @@ async function runAsyncCheck(p: RunPlan, probe: boolean): Promise<FuzzResult> {
     const outcome = await withPostconditionProbeAsync(active, () =>
         oracleOutcomeAsync(counterexampleArgs, p.ctx),
     );
-    return assembleFinding(p, details, outcome, counterexampleArgs);
+    return assembleFinding(p, details, classified(outcome, failed), counterexampleArgs);
+}
+
+/** The outcome of the last failing property evaluation, which is the one fast-check reports as the counterexample. */
+interface FailureRecord {
+    last?: OracleOutcome;
 }
 
 /**
  * The property's verdict for one case. The first failing case stops the premise tally, so fast-check's
  * shrink attempts and the classifying re-run are not counted (DEC-108): the counts stay over the cases run.
+ * Every failing outcome is recorded: fast-check moves to each failing shrink candidate, so the last one recorded
+ * is the reported counterexample's.
  */
-function settle(p: RunPlan, outcome: OracleOutcome | null): boolean {
+function settle(p: RunPlan, outcome: OracleOutcome | null, failed: FailureRecord): boolean {
     if (outcome) {
+        failed.last = outcome;
         p.premises.live = false;
         if (p.determinism) p.determinism.live = false;
     }
     return outcome === null;
+}
+
+/**
+ * The finding's outcome: the classifying re-run's when it reproduced a failure. A determinism failure need not
+ * reproduce (a body that differs only on some calls can agree on the re-run's two calls), and its not
+ * reproducing is more of the same evidence, so the recorded `nondeterministic-result` stands (DEC-109). Any
+ * other non-reproducing failure stays `null`, which {@link describeFinding} reports as such.
+ */
+function classified(rerun: OracleOutcome | null, failed: FailureRecord): OracleOutcome | null {
+    if (rerun || failed.last?.type !== 'nondeterministic-result') return rerun;
+    return {
+        type: 'nondeterministic-result',
+        message:
+            `${failed.last.message} It did not reproduce when the shrunk case was re-run to classify it, which ` +
+            'is itself evidence that the body is nondeterministic.',
+    };
 }
 
 /** fast-check threw during generation (not filter starvation — that is a measured up-front decline). §7.2. */
