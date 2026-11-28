@@ -629,14 +629,13 @@ const absent = (): Dom => ({undef: []});
 
 /**
  * The argument positions a diff examines: every position either version declares or any clause names. When the
- * new version refuses extra arguments and the old one did not, one position past the new signature is added,
- * so an old caller's extra argument is examined against the new `signature` position.
+ * new version refuses extra arguments and the old one did not, one more position is added, past both signatures
+ * and every position a clause names: no fact reaches it, so the old version reads it as any value, and an old
+ * caller's extra argument there is examined against the new `signature` position.
  */
 function positionCount(before: ContractSnapshot, after: ContractSnapshot): number {
     const count = Math.max(before.arity, after.arity, clauseRefs(before), clauseRefs(after));
-    return after.extraArgs === 'refuse' && before.extraArgs !== 'refuse'
-        ? Math.max(count, after.arity + 1)
-        : count;
+    return after.extraArgs === 'refuse' && before.extraArgs !== 'refuse' ? count + 1 : count;
 }
 
 /**

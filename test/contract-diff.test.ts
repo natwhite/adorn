@@ -473,6 +473,24 @@ describe('the signature (DEC-115): what an old caller passes is what the old enf
         expect(contractDiff(exact, open).verdict).toBe('compatible');
     });
 
+    it('an opted-out old version may pass an argument past every position it reads or names', () => {
+        // Each old position the diff examines reads only undefined, yet the old version accepts a later argument.
+        const onlyAbsent = defineConstraint<Record<string, never>>({
+            kind: 'generic',
+            constraint: 'test.onlyAbsent',
+            derive: () => (v: unknown) => v === undefined,
+            describe: () => 'absent',
+        })({});
+        const exact = contract({params: [N.Integer()]}, (a: number) => a);
+        const typed = contract({params: [N.Integer(), onlyAbsent], extraArgs: 'allow'}, (a: number) => a);
+        expectNarrowed(contractDiff(typed, exact), 'signature', typed, exact);
+        const named = contract(
+            {params: [N.Integer()], requires: [R.Satisfies(R.Arg(1), onlyAbsent)], extraArgs: 'allow'},
+            (a: number) => a,
+        );
+        expectNarrowed(contractDiff(named, exact), 'signature', named, exact);
+    });
+
     it('adding a typed optional parameter to an exact signature is compatible', () => {
         const v1 = contract({params: [N.Integer()]}, (a: number) => a);
         const v2 = contract({params: [N.Integer(), optNonNeg]}, (a: number, b?: number) => [a, b]);
