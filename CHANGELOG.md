@@ -55,9 +55,23 @@ All notable changes to this project are documented here. The format is based on
   applies only to the `Fields` that opts out, not to objects nested in it. `{extra: 'reject'}` still builds, as the
   default. Stored JSON: the exact default is an omitted `extra` key and the opt-out is `extra: 'allow'`, so a stored
   0.3.0 default `Fields` now rehydrates as exact, and a stored `extra: 'reject'` throws (remove the key). A
-  `contractDiff` now reports adding a key to an exact returned `Fields` as breaking. `@Shape` is unchanged (open at
-  runtime). Migration: add `{extra: 'allow'}` to each `Fields` that must accept undeclared keys, regenerate
-  stored descriptors and contract snapshots, and drop `{extra: 'reject'}` where you like.
+  `contractDiff` now reports adding a key to an exact returned `Fields` as breaking. Migration: add
+  `{extra: 'allow'}` to each `Fields` that must accept undeclared keys, regenerate stored descriptors and contract
+  snapshots, and drop `{extra: 'reject'}` where you like.
+- **`@Shape` is exact by default** (`@Shape`, `Enforce.shape`, `ObjectContracts.Shape`, also `Contracts.shape`,
+  DEC-116). `Shape(FieldClass)` now builds a `Fields` descriptor from the class's declared fields, so it behaves
+  and is stored exactly as the equivalent `Fields` literal: an own key the class does not declare is refused at its
+  path, `describe()` reads `an exact object with fields ...`, and its schema carries `required` and
+  `additionalProperties: false` (in `schemaForClass` too). `Shape(FieldClass, {extra: 'allow'})` opts out. The
+  key set is the instance fields that carry a field decorator, base classes' included: a field with no decorator
+  is not part of the shape, so a value carrying it is now refused. `@Optional()` now goes on a field: its accessor
+  then accepts `undefined`, and the shape lets the key be absent. A field marked `@Optional()` with no type, and a
+  symbol-keyed field, throw when `Shape` reads the class. A missing required field's `Verify.check` failure no
+  longer carries `rejectedBy` (as for `Fields`). `ObjectContracts.shapeConstraint` and the `ShapeParams` type are
+  removed, and stored JSON with the `'shape'` identity throws with its fix named. Migration: give every class field
+  a `Shape` should accept a field decorator that states its type (`@CreateFieldDecorator(Contracts.string.str())`
+  for a field with no further rule), add `@Optional()` to the ones that may be absent, add `{extra: 'allow'}` where
+  undeclared keys must pass, and regenerate stored descriptors and contract snapshots.
 
 - **A call may not pass more arguments than the contract's signature declares** (DEC-115). The signature is
   `params` for `contract()` / `contract.checked` (no `params` is a function of no arguments; a `null` slot is a

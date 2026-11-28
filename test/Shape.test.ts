@@ -2,12 +2,12 @@
  * `@Shape` — the closed-DTO compositional descriptor (DEC-055), and the recursive prescriptive
  * tightening in `toolSchemaForMethod`.
  *
- * `@Shape(FieldClass)` validates an object against `FieldClass`'s `@Contract`ed instance fields. The
- * risk surface is the tool-schema tightening: the descriptive `schema()` hook emits an OPEN object
- * (`{type:'object', properties}`), and `toolSchemaForMethod` closes it recursively (`required` +
- * `additionalProperties:false`). These tests pin the total predicate, the descriptive-vs-prescriptive
- * posture split, the empty-shape throw (MAJOR-3), and — the load-bearing one — that the tool schema's
- * `required` matches exactly what enforcement requires (no drift, DEC-006).
+ * `@Shape(FieldClass)` validates an object against `FieldClass`'s declared instance fields. Since DEC-116
+ * it is an exact `Fields` descriptor, so its own `schema()` already carries `required` and
+ * `additionalProperties:false`, and `toolSchemaForMethod` tightens nested objects recursively. These tests
+ * pin the total predicate, the schema keywords, the empty-shape throw (MAJOR-3), and — the load-bearing
+ * one — that the tool schema's `required` matches exactly what enforcement requires (no drift, DEC-006).
+ * The exactness itself is pinned in `shape-exact.test.ts`.
  */
 
 import {Shape, ArrayOf, Dictionary, Enforce, ObjectContracts, Contract, Verify} from '../index';
@@ -46,12 +46,14 @@ describe('ObjectContracts.Shape — the descriptor (DEC-055)', () => {
         expect(shape.predicate('x')).toBe(false);
     });
 
-    it('projects DESCRIPTIVELY — properties only, NO required/additionalProperties (DEC-029)', () => {
+    it('projects what it enforces — required fields and additionalProperties:false (DEC-029, DEC-116)', () => {
+        // A Shape is an exact `Fields`: it requires every non-optional field and refuses undeclared keys,
+        // so both keywords reject nothing enforcement accepts.
         const s = shape.schema!();
         expect(s.type).toBe('object');
         expect(Object.keys(s.properties as object).sort()).toEqual(['x', 'y']);
-        expect('required' in s).toBe(false);
-        expect('additionalProperties' in s).toBe(false);
+        expect((s.required as string[]).slice().sort()).toEqual(['x', 'y']);
+        expect(s.additionalProperties).toBe(false);
     });
 
     it('throws on a class with no contracted instance fields — no silent accept-any (MAJOR-3)', () => {
@@ -93,14 +95,34 @@ describe('@Shape — tool-schema tightening and schema/enforcement parity (DEC-0
         expect(to.required).toContain('y');
     });
 
-    it('schemaForClass stays DESCRIPTIVE — the same @Shape is NOT tightened there (DEC-029)', () => {
+    it('schemaForClass describes the exact @Shape as enforced, no more (DEC-029, DEC-116)', () => {
         const classSchema = schemaForClass(Geo);
         const methods = classSchema.methods as Record<string, Record<string, unknown>>;
         const prefixItems = methods.move.prefixItems as Array<Record<string, unknown>>;
         const to = prefixItems[0];
         expect(to.type).toBe('object');
-        expect('required' in to).toBe(false);
+        expect((to.required as string[]).slice().sort()).toEqual(['x', 'y']);
+        expect(to.additionalProperties).toBe(false);
+        // Enforcement agrees with both keywords.
+        expect(() => new Geo().move({x: 1, y: 2, z: 3} as never)).toThrow();
+    });
+
+    it('an open @Shape(Point, {extra: "allow"}) emits no additionalProperties descriptively', () => {
+        @Contract()
+        class OpenGeo {
+            move(@Shape(Point, {extra: 'allow'}) to: {x: number; y: number}) {
+                return to;
+            }
+        }
+        const methods = schemaForClass(OpenGeo).methods as Record<string, Record<string, unknown>>;
+        const to = (methods.move.prefixItems as Array<Record<string, unknown>>)[0];
         expect('additionalProperties' in to).toBe(false);
+        expect(new OpenGeo().move({x: 1, y: 2, z: 3} as never)).toEqual({x: 1, y: 2, z: 3});
+        // The tool schema still closes it, prescriptively (DEC-055).
+        const tool = (
+            toolSchemaForMethod(OpenGeo, 'move').properties as Record<string, Record<string, unknown>>
+        ).to;
+        expect(tool.additionalProperties).toBe(false);
     });
 });
 

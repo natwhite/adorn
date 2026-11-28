@@ -152,8 +152,12 @@ export class Enforce {
     /** An open map (`Record<string, V>`) whose every value satisfies `value`. The `@Dictionary` twin. */
     static dictionary = (value: ConstraintDescriptor) => CreateFieldDecorator(Objects.Dictionary(value));
 
-    /** A closed DTO validated against `fieldClass`'s `@Contract`ed instance fields. The `@Shape` twin. */
-    static shape = (fieldClass: Function) => CreateFieldDecorator(Objects.Shape(fieldClass));
+    /**
+     * An exact DTO validated against `fieldClass`'s declared instance fields; `{extra: 'allow'}` lets
+     * undeclared keys pass (DEC-116). The `@Shape` twin.
+     */
+    static shape = (fieldClass: Function, options?: Objects.FieldsOptions) =>
+        CreateFieldDecorator(Objects.Shape(fieldClass, options));
 
     /** Widens `item` to also accept `null` (distinct from an absent field). The `@Nullable` twin. */
     static nullable = (item: ConstraintDescriptor) => CreateFieldDecorator(Nullables.Nullable(item));

@@ -414,6 +414,7 @@ interface RegistryState {
     parameterTelemetryByTarget: WeakMap<ContractTarget, Map<MethodKey, Map<number, TelemetryMarking>>>;
     returnTelemetryByTarget: WeakMap<ContractTarget, Map<MethodKey, TelemetryMarking>>;
     parameterOptionalByTarget: WeakMap<ContractTarget, Map<MethodKey, Map<number, OptionalMarking>>>;
+    fieldOptionalByTarget: WeakMap<ContractTarget, Map<FieldKey, OptionalMarking>>;
     parameterDefaultByTarget: WeakMap<ContractTarget, Map<MethodKey, Map<number, JsonValue>>>;
     parameterDescriptionByTarget: WeakMap<ContractTarget, Map<MethodKey, Map<number, string>>>;
     methodDescriptionByTarget: WeakMap<ContractTarget, Map<MethodKey, string>>;
@@ -435,6 +436,7 @@ function createRegistryState(): RegistryState {
         parameterTelemetryByTarget: new WeakMap(),
         returnTelemetryByTarget: new WeakMap(),
         parameterOptionalByTarget: new WeakMap(),
+        fieldOptionalByTarget: new WeakMap(),
         parameterDefaultByTarget: new WeakMap(),
         parameterDescriptionByTarget: new WeakMap(),
         methodDescriptionByTarget: new WeakMap(),
@@ -501,6 +503,13 @@ let returnTelemetryByTarget = REG.returnTelemetryByTarget;
  * *weakening* (DEC-016/DEC-022), which is why it is NOT the over-marking rule the sensitivity band uses.
  */
 let parameterOptionalByTarget = REG.parameterOptionalByTarget;
+
+/**
+ * The field `@Optional` band (DEC-116): target → field key → marking. Own-scoped, record-only (no key here
+ * causes an installer to attach anything) and resolved required-wins ({@link getEffectiveFieldOptional}), the
+ * field twin of {@link parameterOptionalByTarget}.
+ */
+let fieldOptionalByTarget = REG.fieldOptionalByTarget;
 
 /**
  * The `@Default` band (DEC-051) — target → method key → parameter index → the (JSON-serialisable)
@@ -2115,6 +2124,58 @@ export function getEffectiveParameterOptional(
     return markedOptional;
 }
 
+// --- field @Optional band (DEC-116) ------------------------------------------
+
+/** Record that field `key` of `target` (a prototype, or a constructor for a static) is `@Optional`. */
+export function recordFieldOptional(target: ContractTarget, key: FieldKey): void {
+    if (!isRegisterableTarget(target)) {
+        throw new TypeError('recordFieldOptional: target must be an object (a prototype or constructor)');
+    }
+    let fields = fieldOptionalByTarget.get(target);
+    if (!fields) {
+        fields = new Map<FieldKey, OptionalMarking>();
+        fieldOptionalByTarget.set(target, fields);
+    }
+    fields.set(key, {optional: true});
+}
+
+/**
+ * Whether field `key` is **effectively** optional on `target`: an absent (`undefined`) value then satisfies
+ * it. The one read the field accessor and `Shape` both derive from, so enforcement and the shape agree. The
+ * rule is the parameter band's, required-wins ({@link getEffectiveParameterOptional}): optional iff some
+ * declaration on the chain marks it and no declaration requires it, where a declaration requires it when it
+ * carries ≥1 own constraint on the field and does not itself mark it. A subclass cannot weaken a field its
+ * base constrains (DEC-021).
+ */
+export function getEffectiveFieldOptional(target: ContractTarget, key: FieldKey): boolean {
+    if (!isRegisterableTarget(target)) return false;
+    let markedOptional = false;
+    for (let cursor: object | null = target; cursor !== null; cursor = Object.getPrototypeOf(cursor)) {
+        if (fieldOptionalByTarget.get(cursor)?.get(key)?.optional === true) {
+            markedOptional = true;
+            continue;
+        }
+        const contract = fieldsByTarget.get(cursor)?.get(key);
+        if (contract && contract.constraints.length > 0) return false;
+    }
+    return markedOptional;
+}
+
+/** Every field key marked `@Optional` anywhere on `target`'s prototype chain, own-most first, deduplicated. */
+export function getOptionalFieldKeys(target: ContractTarget): FieldKey[] {
+    if (!isRegisterableTarget(target)) return [];
+    const keys: FieldKey[] = [];
+    const seen = new Set<FieldKey>();
+    for (let cursor: object | null = target; cursor !== null; cursor = Object.getPrototypeOf(cursor)) {
+        fieldOptionalByTarget.get(cursor)?.forEach((_marking, key) => {
+            if (seen.has(key)) return;
+            seen.add(key);
+            keys.push(key);
+        });
+    }
+    return keys;
+}
+
 /**
  * Record what the parameter installer read when it planned `target[key]`'s checks (DEC-113). Package-internal,
  * written by the adapter at install time; the last install of a host wins (a method is installed once).
@@ -2421,6 +2482,7 @@ export function resetRegistry(): void {
     parameterTelemetryByTarget = REG.parameterTelemetryByTarget;
     returnTelemetryByTarget = REG.returnTelemetryByTarget;
     parameterOptionalByTarget = REG.parameterOptionalByTarget;
+    fieldOptionalByTarget = REG.fieldOptionalByTarget;
     parameterDefaultByTarget = REG.parameterDefaultByTarget;
     parameterDescriptionByTarget = REG.parameterDescriptionByTarget;
     methodDescriptionByTarget = REG.methodDescriptionByTarget;

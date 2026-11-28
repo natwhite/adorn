@@ -143,6 +143,7 @@ import {DecoratorFactory} from '../../Core/common';
 import {
     FieldContract,
     getEffectiveFieldConstraints as registryEffectiveFieldConstraints,
+    getEffectiveFieldOptional,
     getEffectiveFieldSensitivity,
     getFieldContract,
     getFieldContracts as registryFieldContracts,
@@ -609,6 +610,9 @@ function assertFieldValue(owner: object, key: FieldKey, value: unknown, boundary
     // shed by redeclaring.
     const constraints = getEffectiveFieldConstraints(owner, key);
     if (constraints.length === 0) return;
+    // An `@Optional` field (DEC-116) is satisfied by an absent value: `undefined` skips every check, exactly
+    // as an optional parameter does. Required-wins, so a subclass cannot make a constrained base field optional.
+    if (value === undefined && getEffectiveFieldOptional(owner, key)) return;
 
     // Resolved once per assignment, not per constraint. The effective read honours inheritance and a
     // class-level `@Sensitive` (DEC-021), so a subclass cannot un-mark an inherited sensitive field.

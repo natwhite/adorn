@@ -222,10 +222,10 @@ export {
     // additionalProperties:<value fragment>}` (open by construction) — the shape a `Record<string,string>`
     // tool argument needs. The descriptor is `ObjectContracts.Dictionary` below.
     Dictionary,
-    // @Shape (DEC-055) — the CLOSED-DTO compositional constraint: an object validated against another
-    // class's `@Contract`ed instance fields, read as serialised data at authoring time (DEC-007). Projects
-    // descriptively to `{type:'object', properties}`; `toolSchemaForMethod` tightens it recursively to
-    // `required` + `additionalProperties:false`. The descriptor is `ObjectContracts.Shape` below.
+    // @Shape (DEC-055, DEC-116) — the EXACT-DTO compositional constraint: an object validated against another
+    // class's declared instance fields, read as serialised data at authoring time (DEC-007) into a `Fields`
+    // descriptor. Exact by default (`{extra: 'allow'}` opts out); projects to `{type:'object', properties,
+    // required, additionalProperties:false}`. The descriptor is `ObjectContracts.Shape` below.
     Shape,
     // @Nullable (DEC-056) — the compositional combinator that widens any constraint to also accept `null`
     // (distinct from `@Optional`'s "may be absent"). Projects to the item fragment with `null` added to

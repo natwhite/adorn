@@ -764,17 +764,17 @@ function mergeFragments(fragments: JsonObject[]): JsonObject {
  * Prescriptive recursive tightening (DEC-055), applied by {@link toolSchemaForMethod} to each parameter
  * fragment — never by `schemaForClass`, which stays descriptive (DEC-029).
  *
- * A FIXED-key object (`@Shape`: carries `properties` and is not already an open map) is closed with
- * `additionalProperties:false` and `required` = **every** property it emits. The two halves have DIFFERENT
- * postures — the same split the top level already makes (module header / DEC-048), applied one level down:
+ * A FIXED-key object (a `Fields`, which `@Shape` also builds since DEC-116: carries `properties` and is not
+ * already an open map) is closed with `additionalProperties:false` and its own `required` (every property when
+ * it carries none). The two halves have DIFFERENT postures — the same split the top level already makes
+ * (module header / DEC-048), applied one level down:
  *
- * - **`required` is exact (no drift):** each is a contracted field whose total predicate rejects a missing
- *   value (BUG-4/Q-7), so every emitted field is runtime-required — the tool schema's `required` is exactly
- *   what enforcement rejects a missing field for.
- * - **`additionalProperties:false` is PRESCRIPTIVE-ONLY, not a no-drift claim:** `isShape` validates the
- *   declared fields but does NOT enumerate the object's own keys, so an object with EXTRA keys passes
- *   enforcement while this keyword steers the model against it. That is drift in the *safe* direction (the
- *   model is held tighter than adorn enforces) — a producer-steering assertion, exactly like the top-level
+ * - **`required` is exact (no drift):** a `Fields` emits the non-optional subset, each a field whose absence
+ *   its predicate rejects — the tool schema's `required` is exactly what enforcement rejects a missing field for.
+ * - **`additionalProperties:false`** is enforced for an exact object (the default, DEC-114/116) and
+ *   PRESCRIPTIVE-ONLY for an open one (`{extra: 'allow'}`), whose predicate lets extra keys pass while this
+ *   keyword steers the model against them. That is drift in the *safe* direction (the model is held tighter
+ *   than adorn enforces) — a producer-steering assertion, exactly like the top-level
  *   `additionalProperties:false`, never a claim about adorn's runtime (the round-3 review, §6).
  *
  * Recursion descends through array `items` and through an OPEN dictionary's `additionalProperties` schema
@@ -788,7 +788,7 @@ function tightenObjects(fragment: JsonValue): JsonValue {
     if (typeIncludes(fragment, 'object')) {
         const properties = fragment.properties;
         const additional = fragment.additionalProperties;
-        // A fixed-key DTO (`@Shape`, an open `Fields(..., {extra: 'allow'})`, incl. a `Nullable(...)` one whose
+        // A fixed-key DTO (an open `Fields(..., {extra: 'allow'})` or `@Shape(C, {extra: 'allow'})`, incl. a `Nullable(...)` one whose
         // `type` is `['object','null']` — D-3): carries `properties`, no `additionalProperties` yet → close (the
         // prescriptive DEC-055 steer) + require (the null branch stays). An EXACT `Fields` (the default, DEC-114)
         // already carries `additionalProperties:false` AND its own `required`: it takes the same branch, so its
@@ -807,7 +807,7 @@ function tightenObjects(fragment: JsonValue): JsonValue {
                 tightened[name] = tightenObjects(prop);
             });
             // Respect a pre-existing `required` — a `@Fields` fragment carries its own optional-aware subset
-            // (round-4 §2.1), so an optional field is NOT force-required. `@Shape` emits none → require all.
+            // (round-4 §2.1), so an optional field is NOT force-required. A fragment with none → require all.
             const required = Array.isArray(fragment.required) ? fragment.required : Object.keys(properties);
             return {...fragment, properties: tightened, required, additionalProperties: false};
         }
@@ -913,7 +913,7 @@ function strictifyForProvider(node: JsonValue, path: string, ctx: StrictifyConte
         }
         if (isObjectFragment(out.properties)) {
             const propKeys = Object.keys(out.properties);
-            // A fixed-property object with NO `required` array means all-required (raw `@Shape` semantics; an
+            // A fixed-property object with NO `required` array means all-required (a consumer fragment; an
             // `allOf` member never passes through `tightenObjects`, review Finding 1). Treat every field as
             // already-required, so we never demand nullability of a genuinely-required field.
             const already = new Set<string>(

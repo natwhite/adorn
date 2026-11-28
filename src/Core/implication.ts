@@ -200,7 +200,8 @@ const STRING_ATOMS = new Set([
     'time.timestamp',
     'time.duration',
 ]);
-const OBJECT_ATOMS = new Set(['dictionary', 'shape']);
+// `Shape(FieldClass)` builds a `fields` descriptor (DEC-116), read by `readFields`; there is no 'shape' identity.
+const OBJECT_ATOMS = new Set(['dictionary']);
 
 const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 const isObj = (v: unknown): v is {[key: string]: JsonValue | undefined} =>
