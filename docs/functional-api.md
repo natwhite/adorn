@@ -25,6 +25,7 @@ projections with no decorators and no compiler flags.
   settles an async result before the return band, and — with `observe` set — emits `completed` / `violation`
   events to the installed sink. A zero-class codebase can adopt the enforcement layer whole. A `requires` or
   `ensures` entry may be a closure or a [relation](#relational-clauses-as-values), a clause written as data.
+  `params` is the function's **signature** (see [below](#the-signature)).
 - **`contract.checked(spec, fn)`** — the non-throwing twin: each call returns a `ContractVerdict` — the per-call
   outcome *as data* (`{ok, value}` on success; `{ok:false, band, index, id?, facts, value?, message}` for a
   contract failure; `{ok:false, band:'body', error}` for a thrown body) — with no global state (never the
@@ -70,6 +71,36 @@ const verdict = Verify.check(Contracts.object(params), 'args', modelReply);
 if (!verdict.ok) return http400({ path: verdict.path, expected: verdict.expected });
 doBooking(verdict.value);   // `value` is narrowed, not `unknown`
 ```
+
+## The signature
+
+`params` is positional and is the function's signature (DEC-115): one slot per parameter the function accepts, a
+descriptor or `null` (a parameter with no descriptor, which accepts any value). A call that passes more arguments
+than `params` has slots is refused before the body, in the params band, blaming the caller; its facts are
+`{constraint: 'signature.arity', params: {max}}` and its index is the first position past the signature. A trailing
+`undefined` is not counted, so `f(a, undefined)` passes a one-parameter signature. A spec without `params` is a
+function of no arguments. The same rule runs in `contract()`, `contract.checked` and the decorator weave.
+
+```ts
+import {contract, NumberContracts as N} from 'adorn';
+
+const double = contract({params: [N.Finite()]}, (n: number) => n * 2);
+double(2); // 4
+double(2, 'extra'); // throws: takes at most 1 argument but was called with 2
+
+// A callback that Array.prototype.map hands (value, index, array) must opt out, or be called with one argument:
+[1, 2].map(n => double(n)); // [2, 4]
+const lenient = contract({params: [N.Finite()], extraArgs: 'allow'}, (n: number) => n * 2);
+[1, 2].map(lenient); // [2, 4]
+```
+
+`extraArgs: 'allow'` lets arguments past `params` through unchecked: a callback, a function that forwards
+`...rest`, a handler a framework calls with more arguments than it needs. Declaring `contract()` with a function
+whose `length` (its parameters before the first default or rest parameter) exceeds `params` throws at
+declaration, since every call passing them would be refused; give each one a slot (`null` if it has no
+descriptor), or opt out. An optional parameter is still a slot: `null`, or a descriptor that accepts `undefined`
+(one of your own from `defineConstraint`; `contract()` has no built-in "this descriptor, or absent" slot yet, which
+DEC-115 records as open).
 
 ## Strings: lengths, literal text and named formats
 
@@ -122,7 +153,7 @@ anonymous `_OTHER`:
 import {contract, RelationContracts as R} from 'adorn';
 
 const transfer = contract.checked(
-    {requires: [{relation: R.LessThanEqual(R.Arg(1), R.Arg(0, 'balance')), id: 'covers'}]},
+    {params: [null, null], requires: [{relation: R.LessThanEqual(R.Arg(1), R.Arg(0, 'balance')), id: 'covers'}]},
     (account: {balance: number}, amount: number) => account.balance - amount,
 );
 
@@ -177,7 +208,7 @@ const scaledBy = defineConstraint<{factor: number}>({
     describe: ({factor}) => `result is ${factor} times args[0]`,
 });
 
-const triple = contract.checked({ensures: [{relation: scaledBy({factor: 3})}]}, (n: number) => n * 2);
+const triple = contract.checked({params: [null], ensures: [{relation: scaledBy({factor: 3})}]}, (n: number) => n * 2);
 triple(4);
 // {ok: false, band: 'ensures', value: 8,
 //  facts: {constraint: 'myapp.scaledBy', params: {factor: 3}, expectation: 'result is 3 times args[0]', blame: 'callee', ...},
@@ -242,7 +273,7 @@ clauses in `R.All` / `R.Any` / `R.Implies`:
 import {contract, RelationContracts as R, TimeContracts as T} from 'adorn';
 
 const book = contract.checked(
-    {requires: [{relation: T.LessThan('timestamp', R.Arg(0, 'start'), R.Arg(0, 'end'))}]},
+    {params: [null], requires: [{relation: T.LessThan('timestamp', R.Arg(0, 'start'), R.Arg(0, 'end'))}]},
     (slot: {start: string; end: string}) => slot,
 );
 
@@ -288,7 +319,7 @@ file; they interoperate and project identically.
 | `@NotEmpty() name: string` | `StringContracts.NotEmpty()` |
 | `@Between(1, 7) days: number` | `NumberContracts.Between(1, 7)` |
 | `@OneOf(['a', 'b']) unit: string` | `EnumContracts.OneOf(['a', 'b'])` |
-| `@Requires(R.LessThan(R.Arg(0), R.Arg(1)))` | `contract({ requires: [R.LessThan(R.Arg(0), R.Arg(1))] }, fn)` |
+| `@Requires(R.LessThan(R.Arg(0), R.Arg(1)))` | `contract({ params: [null, null], requires: [R.LessThan(R.Arg(0), R.Arg(1))] }, fn)` |
 | `toolSchemaForMethod(C, 'm')` | `toolSchemaFrom({ params: { … } })` |
 | validation via the installed `@Contract` wrapper | `Verify.check(descriptor, name, value)` |
 

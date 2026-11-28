@@ -4,7 +4,7 @@
   "owner": "adorn",
   "about": "adorn's band semantics as data (DEC-111): the verdict a call gets from a contract, on every enforcement path. adorn owns this file and changes it with its own DECs; others may copy it byte for byte (test/vectors/PROVENANCE.md).",
   "case": {
-    "spec": "The contract as serialised descriptors (toJSON() output; rehydrate with constraintFromJSON). params is positional, null is an argument with no contract. requires and ensures entries are {relation, id?}; an ensures entry may add capture: \"args\", a snapshot of the arguments taken at call entry and read by Old(...) (Old(0, \"raw\") is args[0].raw at entry). returns is one descriptor.",
+    "spec": "The contract as serialised descriptors (toJSON() output; rehydrate with constraintFromJSON). params is positional, null is an argument with no contract, and params is the signature: a call passing more arguments (a trailing undefined not counted) is refused unless extraArgs is \"allow\" (DEC-115); no params is a signature of no arguments. requires and ensures entries are {relation, id?}; an ensures entry may add capture: \"args\", a snapshot of the arguments taken at call entry and read by Old(...) (Old(0, \"raw\") is args[0].raw at entry). returns is one descriptor.",
     "args": "The call arguments, encoded as below.",
     "body": "{\"returns\": v} returns v; {\"throws\": true} throws; {\"mutate\": [path, value], \"returns\": v} first sets args[path[0]][path[1]]... to value, then returns v.",
     "expect": "first is the verdict under first-failure. all is the verdict under evaluate \"all\" when it differs: its failures list every failure in the evaluated bands, its top-level fields are failures[0], and value is present when the body ran. When all is absent it equals first, with failures [first] for a contract failure.",
@@ -13,7 +13,7 @@
   "paths": {
     "checked": "contract.checked(spec, body), with and without {evaluate: \"all\"}: every field of first and all.",
     "contract": "contract(spec, body): first-failure only. A failure throws; its facts are read from the violation event, its band and index from the facts and whether the body ran. ids are not observable.",
-    "decorator": "A class built from the case: one parameter constraint per params slot, @Requires, @Returns, @Ensures (capture in the options form), and @Contract(). First-failure only, read as for contract. ids are not observable: @Requires takes no id, and violation facts carry none."
+    "decorator": "A class built from the case: a method declaring one parameter per params slot, one parameter constraint per non-null slot, @Requires, @Returns, @Ensures (capture in the options form), and @Contract() (with extraArgs when the spec has it). First-failure only, read as for contract. ids are not observable: @Requires takes no id, and violation facts carry none."
   },
   "encoding": {
     "$adorn": "A value JSON cannot hold is written as an object with one $adorn key: {\"$adorn\": \"NaN\"}, {\"$adorn\": \"Infinity\"}, {\"$adorn\": \"-Infinity\"}, {\"$adorn\": \"-0\"}, {\"$adorn\": \"undefined\"}, or {\"$adorn\": \"date\", \"value\": \"<ISO 8601 or invalid>\"} for a Date. Any other object or array is plain data."
@@ -548,6 +548,7 @@
           "id": "requires-in-order",
           "why": "Preconditions run in declaration order; the index is the clause position.",
           "spec": {
+            "params": [null],
             "requires": [
               {
                 "relation": {
@@ -980,6 +981,7 @@
           "id": "body-not-run-after-requires",
           "why": "A precondition fails, so the throwing body never runs: the verdict is the precondition, not the body.",
           "spec": {
+            "params": [null],
             "requires": [
               {
                 "relation": {
@@ -1448,6 +1450,7 @@
           "id": "relation-identity",
           "why": "A reified clause reports its relation identity and params, never _OTHER; a relation has no path.",
           "spec": {
+            "params": [null],
             "requires": [
               {
                 "relation": {
@@ -1515,6 +1518,7 @@
           "id": "old-catches-mutation",
           "why": "The body sets raw to 5 and returns 5; Old reads the entry value -1, so the postcondition fails.",
           "spec": {
+            "params": [null],
             "ensures": [
               {
                 "relation": {
@@ -1571,6 +1575,7 @@
           "id": "args-see-the-mutation",
           "why": "Without a capture the postcondition reads the arguments after the body, so the mutation masks the violation (the hazard DEC-092 fixes with capture).",
           "spec": {
+            "params": [null],
             "ensures": [
               {
                 "relation": {
@@ -1609,6 +1614,7 @@
           "id": "old-holds",
           "why": "No mutation: the result equals the entry value.",
           "spec": {
+            "params": [null],
             "ensures": [
               {
                 "relation": {
@@ -1648,6 +1654,7 @@
           "id": "old-and-args-together",
           "why": "One clause may read both: the entry value and the mutated argument.",
           "spec": {
+            "params": [null],
             "ensures": [
               {
                 "relation": {
@@ -1702,6 +1709,261 @@
             "first": {
               "ok": true,
               "value": 0
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "signature",
+      "why": "params is the signature (DEC-115): a call passing more arguments than it declares is refused in the params band, blaming the caller, at the first position past it, after the checks inside it and before requires. A trailing undefined is not counted. extraArgs: \"allow\" opts out.",
+      "cases": [
+        {
+          "id": "extra-argument-refused",
+          "why": "One parameter declared, two passed: the second is refused, and the body does not run.",
+          "spec": {
+            "params": [
+              {
+                "kind": "number",
+                "constraint": "integer",
+                "params": {}
+              }
+            ]
+          },
+          "args": [1, 2],
+          "body": {
+            "returns": 1
+          },
+          "expect": {
+            "first": {
+              "ok": false,
+              "band": "params",
+              "index": 1,
+              "facts": {
+                "constraint": "signature.arity",
+                "params": {
+                  "max": 1
+                }
+              },
+              "blame": "caller"
+            }
+          }
+        },
+        {
+          "id": "trailing-undefined-passes",
+          "why": "An explicit undefined past the signature is the same value as an absent argument, so it is not counted.",
+          "spec": {
+            "params": [
+              {
+                "kind": "number",
+                "constraint": "integer",
+                "params": {}
+              }
+            ]
+          },
+          "args": [
+            1,
+            {
+              "$adorn": "undefined"
+            }
+          ],
+          "body": {
+            "returns": 1
+          },
+          "expect": {
+            "first": {
+              "ok": true,
+              "value": 1
+            }
+          }
+        },
+        {
+          "id": "no-params-takes-no-arguments",
+          "why": "A spec without params declares a function of no arguments.",
+          "skip": {
+            "decorator": "a method with no contract at all is not installed, so the weave enforces nothing on it, its signature included (DEC-115)"
+          },
+          "spec": {},
+          "args": [0],
+          "body": {
+            "returns": 0
+          },
+          "expect": {
+            "first": {
+              "ok": false,
+              "band": "params",
+              "index": 0,
+              "facts": {
+                "constraint": "signature.arity",
+                "params": {
+                  "max": 0
+                }
+              },
+              "blame": "caller"
+            }
+          }
+        },
+        {
+          "id": "extra-args-allowed",
+          "why": "extraArgs: \"allow\" lets an argument past the signature through unchecked.",
+          "spec": {
+            "params": [
+              {
+                "kind": "number",
+                "constraint": "integer",
+                "params": {}
+              }
+            ],
+            "extraArgs": "allow"
+          },
+          "args": [1, "anything"],
+          "body": {
+            "returns": 1
+          },
+          "expect": {
+            "first": {
+              "ok": true,
+              "value": 1
+            }
+          }
+        },
+        {
+          "id": "inside-before-past",
+          "why": "A refused argument inside the signature is reported before the surplus one; under all, both are listed in position order.",
+          "spec": {
+            "params": [
+              {
+                "kind": "number",
+                "constraint": "between",
+                "params": {
+                  "min": 0,
+                  "max": 10
+                }
+              }
+            ]
+          },
+          "args": [99, 2],
+          "body": {
+            "returns": 0
+          },
+          "expect": {
+            "first": {
+              "ok": false,
+              "band": "params",
+              "index": 0,
+              "facts": {
+                "constraint": "between",
+                "params": {
+                  "min": 0,
+                  "max": 10
+                }
+              },
+              "blame": "caller"
+            },
+            "all": {
+              "failures": [
+                {
+                  "ok": false,
+                  "band": "params",
+                  "index": 0,
+                  "facts": {
+                    "constraint": "between",
+                    "params": {
+                      "min": 0,
+                      "max": 10
+                    }
+                  },
+                  "blame": "caller"
+                },
+                {
+                  "ok": false,
+                  "band": "params",
+                  "index": 1,
+                  "facts": {
+                    "constraint": "signature.arity",
+                    "params": {
+                      "max": 1
+                    }
+                  },
+                  "blame": "caller"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "id": "signature-before-requires",
+          "why": "The signature is part of the params band, so it is reported before a failing precondition.",
+          "spec": {
+            "params": [null],
+            "requires": [
+              {
+                "relation": {
+                  "kind": "generic",
+                  "constraint": "relation.compare",
+                  "params": {
+                    "op": "lt",
+                    "left": {
+                      "ref": ["args", 0]
+                    },
+                    "right": {
+                      "value": 0
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          "args": [5, 1],
+          "body": {
+            "returns": 0
+          },
+          "expect": {
+            "first": {
+              "ok": false,
+              "band": "params",
+              "index": 1,
+              "facts": {
+                "constraint": "signature.arity",
+                "params": {
+                  "max": 1
+                }
+              },
+              "blame": "caller"
+            },
+            "all": {
+              "failures": [
+                {
+                  "ok": false,
+                  "band": "params",
+                  "index": 1,
+                  "facts": {
+                    "constraint": "signature.arity",
+                    "params": {
+                      "max": 1
+                    }
+                  },
+                  "blame": "caller"
+                },
+                {
+                  "ok": false,
+                  "band": "requires",
+                  "index": 0,
+                  "facts": {
+                    "constraint": "relation.compare",
+                    "params": {
+                      "op": "lt",
+                      "left": {
+                        "ref": ["args", 0]
+                      },
+                      "right": {
+                        "value": 0
+                      }
+                    }
+                  },
+                  "blame": "caller"
+                }
+              ]
             }
           }
         }

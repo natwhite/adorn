@@ -128,7 +128,10 @@ describe('numericBoundOf over contract.checked verdicts', () => {
             numericBoundOf(facts(call({inputTokens: 1, responses: 0, label: 3} as never))),
         ).toBeUndefined();
         // a closure precondition is `_OTHER`
-        const closure = contract.checked({requires: [(n: number) => n < 5]}, (n: number) => n);
+        const closure = contract.checked(
+            {params: [null], requires: [(n: number) => n < 5]},
+            (n: number) => n,
+        );
         expect(numericBoundOf(facts(closure(9)))).toBeUndefined();
         // a membership rule is not a bound
         const oneOf = contract.checked({params: [EnumContracts.OneOf([1, 2])]}, (n: number) => n);
@@ -163,7 +166,7 @@ describe('numericBoundOf over contract.checked verdicts', () => {
 
     it('reads reified requires clauses that bound one reference by a number', () => {
         const run = (clause: Parameters<typeof contract.checked>[0]['requires']) =>
-            facts(contract.checked({requires: clause}, (o: {n: number}) => o.n)({n: 50}));
+            facts(contract.checked({params: [null], requires: clause}, (o: {n: number}) => o.n)({n: 50}));
 
         expect(numericBoundOf(run([R.Satisfies(R.Arg(0, 'n'), N.Between(0, 10))]))).toEqual({
             path: ['args', 0, 'n'],

@@ -303,7 +303,7 @@ describe('comparing two time values in a clause (DEC-104)', () => {
     it('is enforced by contract() and named in the verdict facts', () => {
         const book = (slot: {start: string; end: string}) => slot;
         const checked = contract.checked(
-            {requires: [T.LessThan('timestamp', R.Arg(0, 'start'), R.Arg(0, 'end'))]},
+            {params: [null], requires: [T.LessThan('timestamp', R.Arg(0, 'start'), R.Arg(0, 'end'))]},
             book,
         );
         expect(sync(checked({start: '2026-11-24T13:00:00+02:00', end: '2026-11-24T12:00:00Z'})).ok).toBe(
@@ -317,7 +317,7 @@ describe('comparing two time values in a clause (DEC-104)', () => {
             expect(v.message).toBe('Precondition not met (args[0].start < args[0].end, as timestamps)');
         }
         const late = contract(
-            {ensures: [T.GreaterThan('timestamp', R.Result(), R.Arg(0))]},
+            {params: [null], ensures: [T.GreaterThan('timestamp', R.Result(), R.Arg(0))]},
             (at: string) => at.replace('Z', '+01:00'), // the same wall clock an hour EARLIER
         );
         expect(() => late('2026-11-24T12:00:00Z')).toThrow(/Postcondition not met/);
@@ -355,12 +355,16 @@ describe('comparing two time values in a clause (DEC-104)', () => {
         );
         expect(() => Requires(T.Equal('date', R.Arg(0), R.Result()))).toThrow(/can read args, not result/);
         // with a capture, Old is bound and the clause holds or fails on the snapshot
-        const bump = contract({ensures: [{relation: later, capture: (at: string) => at}]}, (at: string) =>
-            at.replace('12:', '13:'),
+        const bump = contract(
+            {params: [null], ensures: [{relation: later, capture: (at: string) => at}]},
+            (at: string) => at.replace('12:', '13:'),
         );
         expect(bump('2026-11-24T12:00:00Z')).toBe('2026-11-24T13:00:00Z');
         // a time literal is data, never a reference
-        const fixed = contract({requires: [T.LessThan('date', R.Arg(0), '2027-01-01')]}, (d: string) => d);
+        const fixed = contract(
+            {params: [null], requires: [T.LessThan('date', R.Arg(0), '2027-01-01')]},
+            (d: string) => d,
+        );
         expect(fixed('2026-12-31')).toBe('2026-12-31');
         expect(() => fixed('2027-01-01')).toThrow(/Precondition not met/);
     });
@@ -379,7 +383,7 @@ describe('comparing two time values in a clause (DEC-104)', () => {
     it('is not read as a numeric bound', () => {
         const v = sync(
             contract.checked(
-                {requires: [T.GreaterThanEqual('duration', R.Arg(0), 'PT1M')]},
+                {params: [null], requires: [T.GreaterThanEqual('duration', R.Arg(0), 'PT1M')]},
                 (d: string) => d,
             )('PT30S'),
         );

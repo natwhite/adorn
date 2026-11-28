@@ -26,6 +26,7 @@ import {
     getValueDisclosure,
     Requires,
     Returns,
+    setContractDiagnosticsEnabled,
     setObservationSink,
     setValueDisclosure,
 } from '../index';
@@ -55,6 +56,7 @@ interface CaseSpec {
     requires?: ClauseSpec[];
     returns?: SerializedConstraint;
     ensures?: ClauseSpec[];
+    extraArgs?: 'allow';
 }
 type Body = {returns?: Json; throws?: true; mutate?: [Array<string | number>, Json]};
 interface ExpectedFacts {
@@ -114,6 +116,11 @@ interface RelationFile {
 }
 
 const read = <T>(name: string): T => JSON.parse(readFileSync(join(__dirname, 'vectors', name), 'utf8')) as T;
+
+// The harness method names four parameters and sets its `length` to the case's arity, so the install-time
+// "parameter past the signature" diagnostic (DEC-115) would fire for every case with fewer; it is expected.
+beforeAll(() => setContractDiagnosticsEnabled(false));
+afterAll(() => setContractDiagnosticsEnabled(true));
 const verdictFile = read<VerdictFile>('verdict.json');
 const relationFile = read<RelationFile>('relations.json');
 
@@ -203,17 +210,20 @@ function functionalSpec(spec: CaseSpec): ContractSpec {
                   }),
               }
             : {}),
+        ...(spec.extraArgs ? {extraArgs: spec.extraArgs} : {}),
     };
 }
 
 /**
  * The case as a decorated class: one parameter constraint per `params` slot, `@Requires`/`@Ensures` per clause,
  * `@Returns`, then `@Contract()`. Method decorators are applied in reverse, as `__decorate` applies a stack, so
- * the registry holds them in declaration order. `run` declares four parameters so no decorated position is
- * read as optional (a position past the declared arity is skip-if-undefined).
+ * the registry holds them in declaration order. `run` declares exactly one parameter per `params` slot (its
+ * `length` is set to that count), so its signature is the spec's (DEC-115) and no decorated position is read as
+ * optional (a position past `Function.length` is skip-if-undefined).
  */
 function decoratedRun(spec: CaseSpec, body: (...args: unknown[]) => unknown) {
-    if ((spec.params?.length ?? 0) > 4) throw new Error('the decorator harness declares four parameters');
+    const arity = spec.params?.length ?? 0;
+    if (arity > 4) throw new Error('the decorator harness names four parameters');
     class Subject {
         run(a?: unknown, b?: unknown, c?: unknown, d?: unknown): unknown {
             // eslint-disable-next-line prefer-rest-params
@@ -221,6 +231,7 @@ function decoratedRun(spec: CaseSpec, body: (...args: unknown[]) => unknown) {
         }
     }
     const proto = Subject.prototype;
+    Object.defineProperty(proto.run, 'length', {value: arity, configurable: true});
     const descriptor = Object.getOwnPropertyDescriptor(proto, 'run')!;
     (spec.params ?? []).forEach((p, i) => {
         if (p !== null)
@@ -239,7 +250,7 @@ function decoratedRun(spec: CaseSpec, body: (...args: unknown[]) => unknown) {
         // @Requires takes no id (DEC-091: ids ride contract()'s spec); the id is not observable here anyway.
         Requires({relation: constraintFromJSON(r.relation)})(proto, 'run', descriptor);
     }
-    installContracts(Subject);
+    installContracts(Subject, spec.extraArgs ? {extraArgs: spec.extraArgs} : undefined);
     const subject = new Subject();
     return (...args: unknown[]) => (subject.run as (...a: unknown[]) => unknown)(...args);
 }
@@ -318,6 +329,20 @@ function slots(
         })),
         ...(spec.returns ? [{band: 'returns' as const, index: RETURN_INDEX, identity: spec.returns}] : []),
         ...(spec.ensures ?? []).map((e, index) => ({band: 'ensures' as const, index, identity: e.relation})),
+        // The signature (DEC-115): the check of the first position past `params`.
+        ...(spec.extraArgs === 'allow'
+            ? []
+            : [
+                  {
+                      band: 'params' as const,
+                      index: spec.params?.length ?? 0,
+                      identity: {
+                          kind: 'generic' as const,
+                          constraint: 'signature.arity',
+                          params: {max: spec.params?.length ?? 0},
+                      },
+                  },
+              ]),
     ];
 }
 
@@ -572,7 +597,8 @@ describe('relation vectors, as a clause on every enforcement path', () => {
                     const c: VerdictCase = {
                         id: r.id,
                         why: r.why,
-                        spec: {[band]: [{relation: r.clause}]},
+                        // One untyped parameter per bound argument: the signature the bindings call (DEC-115).
+                        spec: {params: r.bindings.args.map(() => null), [band]: [{relation: r.clause}]},
                         args: r.bindings.args,
                         body: {returns: post ? r.bindings.result : 0},
                         expect: {

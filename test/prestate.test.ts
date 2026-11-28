@@ -26,7 +26,7 @@ function sync<R>(v: ContractVerdict<R> | Promise<ContractVerdict<R>>): ContractV
 describe('the hazard (§9): without capture, an arg-mutating body masks its own violation', () => {
     it('a postcondition reading the live arg wrongly PASSES because the body overwrote it', () => {
         const checked = contract.checked(
-            {ensures: [(result: number, box: {raw: number}) => result === box.raw]},
+            {params: [null], ensures: [(result: number, box: {raw: number}) => result === box.raw]},
             clampMutating,
         );
         const v = sync(checked({raw: -1})); // body returns 0 and sets box.raw = 0 → 0 === 0 masks it
@@ -36,6 +36,7 @@ describe('the hazard (§9): without capture, an arg-mutating body masks its own 
 
 describe('the fix (§9): a capture snapshots entry-state, so the violation is caught', () => {
     const spec = {
+        params: [null],
         ensures: [
             {
                 capture: (box: {raw: number}) => ({raw: box.raw}),
@@ -73,6 +74,7 @@ describe('capture is sound even when it aliases the whole argument (clone-at-ent
     it('capture: box => box still snapshots entry-state deeply', () => {
         const checked = contract.checked(
             {
+                params: [null],
                 ensures: [
                     {
                         capture: (box: {raw: number}) => box, // alias — made sound by the deep clone
@@ -92,6 +94,7 @@ describe('the snapshot is deep-frozen', () => {
         let frozen: boolean | undefined;
         const checked = contract.checked(
             {
+                params: [null],
                 ensures: [
                     {
                         capture: (box: {raw: number; tags: string[]}) => ({raw: box.raw, tags: box.tags}),
@@ -112,7 +115,7 @@ describe('the snapshot is deep-frozen', () => {
 describe('a non-cloneable capture fails loudly at entry', () => {
     it('contract.checked throws a TypeError when capture returns a function', () => {
         const checked = contract.checked(
-            {ensures: [{capture: () => () => 0, predicate: () => true}]},
+            {params: [null], ensures: [{capture: () => () => 0, predicate: () => true}]},
             (n: number) => n,
         );
         expect(() => checked(1)).toThrow(TypeError);

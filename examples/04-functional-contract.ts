@@ -16,7 +16,8 @@ interface Move {
 
 const reschedule = contract(
     {
-        // Positional descriptors; `null` is a hole (an argument with nothing to constrain).
+        // Positional descriptors, and the signature: one slot per parameter, `null` for one with no descriptor.
+        // A call passing more arguments than this is refused (DEC-115; opt out with `extraArgs: 'allow'`).
         params: [
             null,
             ObjectContracts.Fields({
@@ -59,7 +60,7 @@ try {
 
 // contract() is async-aware: the return/postcondition band runs on the SETTLED value.
 const fetchScore = contract(
-    {returns: NumberContracts.Between(0, 100)},
+    {params: [NumberContracts.Finite()], returns: NumberContracts.Between(0, 100)},
     async (seed: number): Promise<number> => seed, // a "score" that must be 0..100
 );
 

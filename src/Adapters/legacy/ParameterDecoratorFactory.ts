@@ -74,6 +74,7 @@ import {
     getContract,
     getEffectiveContract,
     getEffectiveParameterOptional,
+    getMarkedParameterCount,
     getParameterSensitivity,
     MethodContract,
     MethodKey,
@@ -81,7 +82,8 @@ import {
     recordParameterInstallFacts,
     setParameterMetadata,
 } from '../../Core/ContractRegistry';
-import {notePendingContract} from './ContractDiagnostics';
+import {notePendingContract, reportDiagnostic} from './ContractDiagnostics';
+import {ExtraArgs, passedCount, signatureFacts, signatureMessage} from '../../Core/signature';
 import {DecoratorFactory} from '../../Core/common';
 import {InvocationContext} from './MethodDecoratorFactory';
 import {shouldDiscloseValue} from '../../Core/redaction';
@@ -276,8 +278,19 @@ export function markStagedInstalled(target: object, propertyKey: MethodKey): voi
 }
 
 /**
+ * Whether `target[propertyKey]` carries any parameter check in force: a descriptor constraint or a staged
+ * hand-written closure, inherited ones included. The installer's "is anything recorded here" test: the
+ * signature check (DEC-115) alone never makes an otherwise undecorated method installable.
+ */
+export function hasParameterChecks(target: object, propertyKey: MethodKey): boolean {
+    const contract = getEffectiveContract(target, propertyKey);
+    if (contract && contract.params.some(p => p.constraints.length > 0)) return true;
+    return getEffectiveStagedChecks(target, propertyKey).length > 0;
+}
+
+/**
  * Compile everything recorded for `target[propertyKey]` into a single enforcement function, or
- * `undefined` if nothing was recorded.
+ * `undefined` if there is nothing to check: no parameter check and, with `extraArgs: 'allow'`, no signature.
  *
  * Everything expensive happens **here, once at install time** — parameter-name recovery (which
  * parses `Function.prototype.toString`), owner-name lookup, and ordering. The returned function
@@ -288,8 +301,9 @@ export function buildParameterEnforcement(
     target: object,
     propertyKey: MethodKey,
     original: Function,
+    extraArgs: ExtraArgs = 'refuse',
 ): ((context: InvocationContext) => void) | undefined {
-    const checks = planChecks(target, propertyKey, original);
+    const checks = planChecks(target, propertyKey, original, extraArgs);
     if (checks.length === 0) return undefined;
 
     return function enforceParameters(context: InvocationContext): void {
@@ -313,7 +327,12 @@ export function buildParameterEnforcement(
 
 type PlannedCheck = (args: any[]) => void;
 
-function planChecks(target: object, propertyKey: MethodKey, original: Function): PlannedCheck[] {
+function planChecks(
+    target: object,
+    propertyKey: MethodKey,
+    original: Function,
+    extraArgs: ExtraArgs,
+): PlannedCheck[] {
     // **Effective**, not own-scoped (DEC-022). `target` is the object the wrapper is being installed
     // on, so for a subclass that overrides a contracted method this resolves the override's own
     // constraints *and* every ancestor's — which is what makes an inherited precondition impossible
@@ -321,24 +340,40 @@ function planChecks(target: object, propertyKey: MethodKey, original: Function):
     // and is therefore checked against its parent's constraints unchanged.
     const contract = getEffectiveContract(target, propertyKey);
     const stagedChecks = getEffectiveStagedChecks(target, propertyKey);
+    const closureIndices = Array.from(new Set(stagedChecks.map(check => check.index)));
 
-    // DEC-113: record what this plan reads but the registry does not hold, so a contract snapshot states what
-    // enforcement does: the arity that makes a defaulted position skip-if-undefined (below), and the positions
-    // whose closure checks no descriptor states. Recorded before the early return, so a method with no
-    // parameter checks is still known to be installed.
+    // The signature (DEC-115): the parameters `Function.length` counts (those before the first default or
+    // rest parameter, which the engine reports, not a source scan), and every position a parameter decorator
+    // marks (a constraint, a hand-written check, `@Optional`/`@Default`), inherited marks included. An
+    // override that declares fewer parameters keeps every position its ancestors constrain.
+    const signature = Math.max(
+        original.length,
+        getMarkedParameterCount(target, propertyKey),
+        ...closureIndices.map(index => index + 1),
+    );
+
+    // DEC-113, DEC-115: record what this plan reads but the registry does not hold, so a contract snapshot
+    // states what enforcement does: the arity that makes a defaulted position skip-if-undefined (below), the
+    // positions whose closure checks no descriptor states, and the signature with its mode.
     recordParameterInstallFacts(target, propertyKey, {
         arity: original.length,
-        closureIndices: Array.from(new Set(stagedChecks.map(check => check.index))),
+        closureIndices,
+        signature,
+        extraArgs,
     });
-
-    const hasDescriptors = !!contract && contract.params.length > 0;
-    const hasStaged = stagedChecks.length > 0;
-    if (!hasDescriptors && !hasStaged) return [];
 
     const paramNames: string[] = DecoratorFactory.getParamNames(original);
     const objectName: string = DecoratorFactory.getObjectName(target);
     const funcName: string = original.name;
     const joinedNames = paramNames.join(', ');
+
+    const signatureCheck =
+        extraArgs === 'refuse' ? planSignatureCheck(`${objectName}.${funcName}`, signature) : undefined;
+    if (extraArgs === 'refuse') warnUnmarkedParameters(objectName, funcName, paramNames, signature);
+
+    const hasDescriptors = !!contract && contract.params.length > 0;
+    const hasStaged = stagedChecks.length > 0;
+    if (!hasDescriptors && !hasStaged) return signatureCheck ? [signatureCheck] : [];
 
     // BUG-14. The names just recovered are about to be baked into every violation message for this
     // method; record them so the registry — and therefore every projection — says the same thing.
@@ -447,7 +482,48 @@ function planChecks(target: object, propertyKey: MethodKey, original: Function):
         }
     }
 
+    // The signature last, as the check of the first position past it (DEC-115), so a refused argument inside
+    // the signature is reported before a surplus one, on every path.
+    if (signatureCheck) plan.push(signatureCheck);
     return plan;
+}
+
+/**
+ * The signature check (DEC-115): a call that passes more arguments than `max` (a trailing `undefined` not
+ * counted) throws a caller-blamed violation with the shared value-free facts.
+ */
+function planSignatureCheck(name: string, max: number): PlannedCheck {
+    const facts: ViolationFactsSource = signatureFacts(max);
+    return function (args: any[]) {
+        const passed = passedCount(args);
+        if (passed > max) throw new ViolationError(signatureMessage(name, max, passed), facts);
+    };
+}
+
+/**
+ * A development diagnostic (DEC-115): the method's parameter list, as the name parse reads it, has more
+ * parameters than the signature, so a call that passes the extra ones is refused. That is a parameter with a
+ * default (or a rest parameter) and no parameter decorator. The parse is advisory here only: it never sets
+ * the signature, it only says where the signature and the source may disagree.
+ */
+function warnUnmarkedParameters(
+    objectName: string,
+    funcName: string,
+    paramNames: string[],
+    signature: number,
+) {
+    if (!isTrustworthySignature(paramNames) || paramNames.length <= signature) return;
+    const unmarked = paramNames
+        .slice(signature)
+        .map(name => `'${name}'`)
+        .join(', ');
+    reportDiagnostic(
+        `[adorn] ${objectName}.${funcName}: parameter ${unmarked} is past the method's signature ` +
+            `(${signature}: the parameters Function.length counts and those a parameter decorator marks), so a ` +
+            'call that passes it is refused (DEC-115).\n' +
+            "  Fix — mark it (@Optional(), @Default(value), or a constraint), or opt out with @Contract({extraArgs: 'allow'}).\n" +
+            '  (adorn development-mode diagnostic; silenced in production / setContractDiagnosticsEnabled(false).)',
+    );
 }
 
 function descriptorCheck(
