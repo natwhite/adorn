@@ -57,8 +57,10 @@ describe('Fields — predicate (optional-aware)', () => {
         expect(Verify.check(body, 'b', {seq: 3, note: undefined}).ok).toBe(true);
     });
 
-    it('accepts EXTRA keys — under-claim, like isShape (additionalProperties:false is prescriptive-only)', () => {
-        expect(Verify.check(body, 'b', {seq: 3, extra: 'x'}).ok).toBe(true);
+    it('rejects EXTRA keys by default (DEC-114); {extra: "allow"} accepts them, like isShape', () => {
+        expect(Verify.check(body, 'b', {seq: 3, extra: 'x'}).ok).toBe(false);
+        const open = Fields({seq: NumberContracts.Integer()}, {extra: 'allow'});
+        expect(Verify.check(open, 'b', {seq: 3, extra: 'x'}).ok).toBe(true);
     });
 
     it('rejects a non-plain-object', () => {

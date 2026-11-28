@@ -60,7 +60,7 @@ if (diff.verdict === 'breaking') process.exitCode = 1;
     {
       "position": "returns", "verdict": "breaking", "direction": "widened-output",
       "witness": {
-        "result": {"id": "00000000-0000-4000-8000-000000000000", "total": -1, "currency": ""},
+        "result": {"id": "00000000-0000-4000-8000-000000000000", "total": 0, "currency": ""},
         "args": [{"sku": "a", "quantity": 1}, ""]
       }
     }
@@ -69,8 +69,11 @@ if (diff.verdict === 'breaking') process.exitCode = 1;
 ```
 
 Raising the note limit from 200 to 500 is compatible (it accepts more). Lowering the quantity cap is breaking: an
-old caller may send `quantity: 100`. Adding a guaranteed `currency` is compatible (it promises more), but letting
-`total` go negative is breaking: an old caller relied on `total >= 0`. A witness is synthetic: adorn built it from
+old caller may send `quantity: 100`. The result is breaking twice over, and the witness shows the first: a
+`Fields` is exact by default, so 1.4.0 promised a result with no key besides `id` and `total`, and a `currency` key
+breaks that promise. Letting `total` go negative breaks it too: an old caller relied on `total >= 0`. Had 1.4.0
+declared its result open (`O.Fields({...}, {extra: 'allow'})`), adding `currency` would be compatible and the
+witness would be `total: -1`. A witness is synthetic: adorn built it from
 the params and ran it through the real checks of both versions before reporting it.
 
 ## What a position is, and when it breaks
@@ -173,8 +176,8 @@ Under it is `fragmentImplies(a, b)`: does every value `a` accepts also satisfy `
 Read exactly: numeric bounds (inclusive or exclusive, `Integer`, `Finite`, and `Infinity`, which a bound accepts and
 `Finite` refuses; `NaN` is refused by every numeric descriptor), string length in code points, `StartsWith` /
 `EndsWith` / `Contains`, the finite sets `OneOf` / `Const` / `Bool` (decided by enumeration, as is a short run of
-safe integers; past `2 ** 53` a run is not enumerated), `Nullable`, `ArrayOf` with its item counts, and `Fields` with required, optional and exact
-(`extra: 'reject'`) fields. An integer range with no integer in it, such as `Integer` and `GreaterThan(0)` and
+safe integers; past `2 ** 53` a run is not enumerated), `Nullable`, `ArrayOf` with its item counts, and `Fields` with required and optional fields,
+exact (the default) or open (`extra: 'allow'`). An integer range with no integer in it, such as `Integer` and `GreaterThan(0)` and
 `LessThan(1)`, is empty and implies anything.
 
 A relation clause is read where it states a fact about one reference: `Satisfies(ref, d)` and a reference compared

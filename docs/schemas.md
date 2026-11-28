@@ -40,22 +40,23 @@ Three deliberate shape decisions the tool schema makes:
 
 ### Exact objects
 
-`Fields({...})` accepts extra keys by default: `{id, debug}` passes `Fields({id})`, and its schema emits no
-`additionalProperties`. Pass `{extra: 'reject'}` to make one object exact. Once every declared field holds, the first
-own key that `fields` does not declare is refused at its path, and the schema emits `additionalProperties: false`,
-which is now a statement about enforcement rather than producer-steering. A declared optional key is never extra.
-Exactness belongs to the one `Fields` that opts in, not to the objects nested in it:
+`Fields({...})` is exact by default: once every declared field holds, the first own key that `fields` does not
+declare is refused at its path, so `{id, debug}` fails `Fields({id})`. Its schema emits `additionalProperties:
+false`, a statement about enforcement rather than producer-steering. A declared optional key is never extra.
 
 ```ts
 import {ArrayContracts, NumberContracts, ObjectContracts, Verify} from 'adorn';
 
-const items = ArrayContracts.ArrayOf(ObjectContracts.Fields({id: NumberContracts.Integer()}, {extra: 'reject'}));
+const items = ArrayContracts.ArrayOf(ObjectContracts.Fields({id: NumberContracts.Integer()}));
 Verify.check(items, 'items', [{id: 1}, {id: 2, debug: true}]);
 // {ok: false, path: [1, 'debug'], expected: "no field 'debug' (exact object with fields id)", ...}
 ```
 
-The tool schema closes every object anyway, so an exact `Fields` reads the same there; `{extra: 'allow'}` is the
-same as passing no options.
+Pass `{extra: 'allow'}` to let one object carry extra keys: `{id, debug}` then passes, and its schema emits no
+`additionalProperties`. Openness belongs to the one `Fields` that opts out, not to the objects nested in it. The tool
+schema closes every object anyway (producer-steering, as for `@Shape`), so an open `Fields` reads the same there as
+an exact one. `{extra: 'reject'}` is the same as passing no options. `@Shape` is not affected: it stays open at
+runtime.
 
 ### String and time fragments
 

@@ -24,7 +24,7 @@
  *   suffixes and parts (UTF-16 code units, DEC-102).
  * - arrays: an item reading and an item-count range (`ArrayOf`; a hole is skipped, as `every` skips it).
  * - objects: per-field readings with presence (`required`, `optional`, `absent`) and, for an exact `Fields`
- *   (DEC-107), the key set an object may hold.
+ *   (the default since DEC-114; DEC-107), the key set an object may hold.
  * - an atom is a descriptor read only by identity: its serialised form is its key (DEC-010: the wire form is
  *   the descriptor), and its rehydrated predicate, when there is one, filters finite sets exactly.
  *
@@ -343,8 +343,10 @@ export function readDescriptor(s: SerializedConstraint): Dom {
 function readFields(p: ConstraintParams): Dom | undefined {
     const fields = p.fields;
     if (!isObj(fields)) return undefined;
-    const hasExtra = Object.prototype.hasOwnProperty.call(p, 'extra');
-    if (hasExtra && p.extra !== 'reject') return undefined; // the definition refuses it; keep it opaque
+    // An omitted `extra` is an EXACT object (DEC-114); a stored `'allow'` is an open one. Any other stored mode
+    // (the 0.3.0 `'reject'` included) is refused by the definition, so it stays opaque here.
+    const open = Object.prototype.hasOwnProperty.call(p, 'extra');
+    if (open && p.extra !== 'allow') return undefined;
     const models = new Map<string, FieldModel>();
     for (const name of Object.keys(fields)) {
         const field = fields[name];
@@ -353,7 +355,7 @@ function readFields(p: ConstraintParams): Dom | undefined {
         const dom = withoutUndefined(readStack(field.stack as SerializedConstraint[]));
         models.set(name, {dom, presence: field.optional === true ? 'optional' : 'required'});
     }
-    return {obj: {fields: models, exactKeys: hasExtra ? Object.keys(fields) : null, atoms: NONE}};
+    return {obj: {fields: models, exactKeys: open ? null : Object.keys(fields), atoms: NONE}};
 }
 
 /** A stack is a conjunction: the meet of its readings. An empty stack accepts every value. */
