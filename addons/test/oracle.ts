@@ -60,6 +60,7 @@ import {
     getContractsForClass,
     getEffectiveParameterOptional,
     getFieldContractsForClass,
+    getParameterInstallFacts,
     Postcondition,
     Precondition,
 } from '../../src/Core/ContractRegistry';
@@ -1273,6 +1274,10 @@ export function buildCoverage(entry: ClassMethodContract): ParameterArbitrary[] 
     params.forEach(p => {
         if (p.index > highest) highest = p.index;
     });
+    // Never past the signature the installed wrapper enforces (DEC-115): a position the registry holds only a
+    // parsed name for (a defaulted parameter no decorator marks) is one a call may not pass.
+    const facts = getParameterInstallFacts(entry.target, entry.key);
+    if (facts && facts.extraArgs === 'refuse') highest = Math.min(highest, facts.signature - 1);
 
     const coverage: ParameterArbitrary[] = [];
     for (let index = 0; index <= highest; index++) {

@@ -14,17 +14,19 @@
  *   the OLD output contract is checked against everything the NEW one guarantees, for calls both accept. A
  *   guarantee the new contract no longer implies has **widened the output**.
  *
- * Arguments past the old contract's declared arity are taken to be absent (`undefined`): an old caller does
- * not pass a parameter it did not know about. So a new parameter that refuses `undefined` is breaking, and a
- * new optional one is not. The declared arity is read from the function's source (defaulted parameters
- * count; `Function.length` stops at the first one). When it cannot be read (a rest parameter, a body that
- * reads `arguments`, a {@link ContractSpec} with no function, a source the scan does not recognise) the
- * snapshot's `arity` is `null`, and a position past the checked ones may receive any value. The old contract's
- * own clauses receive every argument, so a position one of them reads (`Arg(k)` anywhere in a `requires` or
- * `ensures` relation, nested ones included) is one old callers do pass, whatever the function declares; and a
- * clause whose reads cannot be bounded (a closure, an `Old(...)` capture, a relation adorn does not own) makes
- * every position past the checked ones possibly passed, as an unknown arity does. This is applied when two
- * snapshots are diffed, so a stored snapshot is read by the same rule.
+ * ## The signature (DEC-115)
+ *
+ * A contract's signature is its typed parameter list, and enforcement refuses a call that passes more
+ * arguments than it declares (a trailing `undefined` not counted), unless the contract opted out with
+ * `extraArgs: 'allow'`. A snapshot records both: `arity` (the signature's length) and `extraArgs`. So what an
+ * old caller passes is what the old version's enforcement let through, never something read from the
+ * function's source: past the old signature, a position is absent (`undefined`) when the old version refuses
+ * extra arguments, and any value when it allowed them (or, for a method that was never installed, when
+ * nothing was enforced: `extraArgs: 'unknown'`). A new parameter that refuses `undefined` is therefore
+ * breaking, and a new optional one is not. On the new side, a version that refuses extra arguments has one
+ * more input position, `signature`: it breaks when an old caller may pass an argument past the new signature
+ * (a dropped parameter, or an old version that allowed extra arguments). This is applied when two snapshots are
+ * diffed, so a stored snapshot is read by the same rule.
  *
  * ## How a position is decided
  *
@@ -93,7 +95,7 @@ import {
     relationalPostcondition,
     relationalPrecondition,
 } from '../Core/relations';
-import {DecoratorFactory} from '../Core/common';
+import {passedCount, resolveExtraArgs} from '../Core/signature';
 import {contract, contractMetaOf, ContractSpec} from '../Functional/contract';
 import {normalise, sameNormalForm} from '../Contracts/normalise';
 import {Arg, Result, Satisfies} from '../Contracts/relation';
@@ -137,13 +139,18 @@ export type ClauseSnapshot =
 export interface ContractSnapshot {
     readonly format: typeof CONTRACT_SNAPSHOT_FORMAT;
     /**
-     * The declared parameter count (defaulted parameters included): a position at or past it is one an old
-     * caller does not pass, unless the contract's own clauses read it (see {@link contractDiff}). `null` when
-     * it is not known or not bounded (a rest parameter, `arguments`, a {@link ContractSpec} with no function):
-     * then a position past `params` may receive any value.
+     * The signature's length (DEC-115): how many arguments a call may pass. For a `contract()` function or a
+     * {@link ContractSpec}, `params.length`; for a decorated method, what the installer enforces (the
+     * parameters `Function.length` counts and every position a parameter decorator marks).
      */
-    readonly arity: number | null;
-    /** Per position; `null` is a position with nothing checked. */
+    readonly arity: number;
+    /**
+     * What enforcement does with a call past `arity`: `'refuse'` (the default) refuses it, so a position past
+     * the signature is absent for every accepted call; `'allow'` lets it through, so such a position may hold any
+     * value; `'unknown'` for a method that was never installed (nothing was enforced), read as `'allow'`.
+     */
+    readonly extraArgs: 'refuse' | 'allow' | 'unknown';
+    /** Per position, at most `arity` of them; `null` is a position with nothing checked. */
     readonly params: ReadonlyArray<ParamSnapshot | null>;
     readonly requires: ReadonlyArray<ClauseSnapshot>;
     /** The return descriptor stack; absent when the result is not checked by a descriptor. */
@@ -183,18 +190,24 @@ function snapshotFromMeta(
     spec: ContractSpec,
     pres: ReadonlyArray<Precondition>,
     posts: ReadonlyArray<Postcondition>,
-    arity: number | null,
 ): ContractSnapshot {
     const params = (spec.params ?? []).map(d => (d ? {stack: [d.toJSON()]} : null));
+    // The signature is `params` (DEC-115), as `contract()` enforces it.
+    const arity = params.length;
+    const extraArgs = resolveExtraArgs(spec.extraArgs, 'contractSnapshot');
     // A bare non-relation descriptor in `requires`/`ensures` keeps its pre-DEC-098 meaning, `predicate(...args)`
-    // / `predicate(result, ...args)`: the descriptor checks the first argument / the result. That is exactly
-    // `Satisfies(Arg(0), d)` / `Satisfies(Result(), d)`, so it is read as one.
+    // / `predicate(result, ...args)`. Its predicate receives every argument, so it is read as checking only the
+    // first argument / the result (`Satisfies(Arg(0), d)` / `Satisfies(Result(), d)`) only when nothing else
+    // can reach it: a signature that refuses extra arguments and has at most one parameter (`requires`) or none
+    // (`ensures`, whose predicate also receives the arguments after the result). Otherwise it is a closure (a
+    // consumer's predicate may read a later argument), never proved.
+    const exact = extraArgs === 'refuse';
     const bare = (entry: unknown) => isDescriptor(entry) && !isBuiltInRelation(entry);
     const requires = pres.map((p, i) => {
         const entry = spec.requires?.[i];
         const clause = clauseOf(
             p,
-            bare(entry) ? Satisfies(Arg(0), entry as ConstraintDescriptor) : undefined,
+            bare(entry) && exact && arity <= 1 ? Satisfies(Arg(0), entry as ConstraintDescriptor) : undefined,
         );
         LIVE_PRE.set(clause, p);
         return clause;
@@ -203,14 +216,17 @@ function snapshotFromMeta(
         const entry = spec.ensures?.[i];
         const clause = clauseOf(
             p,
-            bare(entry) ? Satisfies(Result(), entry as ConstraintDescriptor) : undefined,
+            bare(entry) && exact && arity === 0
+                ? Satisfies(Result(), entry as ConstraintDescriptor)
+                : undefined,
         );
         LIVE_POST.set(clause, p);
         return clause;
     });
     const snapshot: ContractSnapshot = {
         format: CONTRACT_SNAPSHOT_FORMAT,
-        arity: arity === null ? null : Math.max(arity, params.length),
+        arity,
+        extraArgs,
         params,
         requires,
         ...(spec.returns ? {returns: [spec.returns.toJSON()]} : {}),
@@ -232,10 +248,12 @@ function snapshotOfMethod(target: object, key: MethodKey): ContractSnapshot {
             throw new TypeError(`contractSnapshot: ${String(key)} is not a method with a recorded contract`);
         }
     }
-    // The installed wrapper reports the original's source, so this reads the method as declared.
-    const arity = typeof fn === 'function' ? DecoratorFactory.getDeclaredArity(fn) : null;
     const closureIndices = facts ? facts.closureIndices : [];
-    const indices = [...(method?.params.map(p => p.index) ?? []), ...closureIndices];
+    // The checked positions: a descriptor stack or a hand-written check (a captured name alone is not one).
+    const indices = [
+        ...(method?.params.filter(p => p.constraints.length > 0).map(p => p.index) ?? []),
+        ...closureIndices,
+    ];
     const size = indices.length ? Math.max(...indices) + 1 : 0;
     const params: Array<ParamSnapshot | null> = [];
     for (let i = 0; i < size; i++) {
@@ -263,9 +281,11 @@ function snapshotOfMethod(target: object, key: MethodKey): ContractSnapshot {
         LIVE_POST.set(clause, p);
         return clause;
     });
+    // The signature the installer enforces (DEC-115); before installation nothing is enforced.
     const snapshot: ContractSnapshot = {
         format: CONTRACT_SNAPSHOT_FORMAT,
-        arity: arity === null ? null : Math.max(arity, size),
+        arity: facts ? Math.max(facts.signature, size) : size,
+        extraArgs: facts ? facts.extraArgs : 'unknown',
         params,
         requires,
         ...(returns.length ? {returns: returns.map(r => r.toJSON())} : {}),
@@ -289,9 +309,10 @@ function validated(v: ContractSnapshot): ContractSnapshot {
     const bad = (what: string) => {
         throw new TypeError(`contractSnapshot: not a valid ${CONTRACT_SNAPSHOT_FORMAT} snapshot (${what})`);
     };
-    if (v.arity !== null && (typeof v.arity !== 'number' || !Number.isInteger(v.arity) || v.arity < 0))
-        bad('arity');
+    if (typeof v.arity !== 'number' || !Number.isInteger(v.arity) || v.arity < 0) bad('arity');
+    if (v.extraArgs !== 'refuse' && v.extraArgs !== 'allow' && v.extraArgs !== 'unknown') bad('extraArgs');
     if (!Array.isArray(v.params) || !Array.isArray(v.requires) || !Array.isArray(v.ensures)) bad('bands');
+    if (v.params.length > v.arity) bad('params past arity');
     v.params.forEach((p, i) => {
         if (p === null) return;
         if (!isRecord(p) || !Array.isArray(p.stack) || !p.stack.every(isSerialized)) bad(`params[${i}]`);
@@ -340,18 +361,13 @@ export function contractSnapshot(source: unknown, key?: MethodKey): ContractSnap
                 'contractSnapshot: a function must come from contract(); for a decorated method pass (Class.prototype, key)',
             );
         }
-        return snapshotFromMeta(
-            meta.spec,
-            meta.pres,
-            meta.posts,
-            DecoratorFactory.getDeclaredArity(meta.target),
-        );
+        return snapshotFromMeta(meta.spec, meta.pres, meta.posts);
     }
     if (isRecord(source)) {
+        // A spec states its whole signature (DEC-115), so it snapshots exactly as its contract() function does.
         const meta = contractMetaOf(contract(source as ContractSpec, () => undefined));
         if (!meta) throw new TypeError('contractSnapshot: could not read the spec');
-        // A spec has no function, so nothing says how many arguments a caller passes.
-        return snapshotFromMeta(meta.spec, meta.pres, meta.posts, null);
+        return snapshotFromMeta(meta.spec, meta.pres, meta.posts);
     }
     throw new TypeError(
         'contractSnapshot: expected a contract() function, a ContractSpec, a snapshot, or (target, key)',
@@ -364,11 +380,15 @@ export function contractSnapshot(source: unknown, key?: MethodKey): ContractSnap
 
 export type DiffVerdict = 'compatible' | 'breaking' | 'unknown';
 
-export type DiffBand = 'params' | 'requires' | 'returns' | 'ensures' | 'enabledWhen' | 'value';
+export type DiffBand = 'params' | 'signature' | 'requires' | 'returns' | 'ensures' | 'enabledWhen' | 'value';
 
 /** One position's answer. */
 export interface DiffPosition {
-    /** `params[0]`, `requires[1]` (of the NEW contract), `returns`, `ensures[0]` (of the OLD one), `enabledWhen`, `value`. */
+    /**
+     * `params[0]`, `signature`, `requires[1]` (of the NEW contract), `returns`, `ensures[0]` (of the OLD one),
+     * `enabledWhen`, `value`. `signature` (index: the new arity) is the new version's refusal of an argument
+     * past its signature (DEC-115), present when it refuses extra arguments.
+     */
     readonly position: string;
     readonly band: DiffBand;
     readonly index?: number;
@@ -476,9 +496,13 @@ function postHolds(c: ClauseSnapshot, result: unknown, args: ReadonlyArray<unkno
 const all = (xs: Tri[]): Tri =>
     xs.some(x => x === false) ? false : xs.every(x => x === true) ? true : undefined;
 
+/** Whether a call fits the signature: past it, only `undefined`, when the version refuses extra arguments. */
+const signatureHolds = (s: ContractSnapshot, args: ReadonlyArray<unknown>): boolean =>
+    s.extraArgs !== 'refuse' || passedCount(args) <= s.arity;
+
 function inputAccepts(s: ContractSnapshot, args: ReadonlyArray<unknown>): Tri {
     const n = Math.max(s.params.length, args.length);
-    const checks: Tri[] = [];
+    const checks: Tri[] = [signatureHolds(s, args)];
     for (let i = 0; i < n; i++) checks.push(positionAccepts(s.params[i], args[i]));
     s.requires.forEach(c => checks.push(preHolds(c, args)));
     return all(checks);
@@ -585,83 +609,6 @@ function paramDom(p: ParamSnapshot | null | undefined, side: 'producer' | 'consu
         : dom;
 }
 
-/** One past the highest argument position an operand reads (`0` for a literal or a non-`args` root); `null` when unread. */
-function operandReach(operand: unknown): number | null {
-    if (isValue(operand)) return 0;
-    if (!isRef(operand)) return null;
-    if (operand.ref[0] !== 'args') return 0;
-    const index = operand.ref[1];
-    return typeof index === 'number' && Number.isInteger(index) && index >= 0 ? index + 1 : null;
-}
-
-/**
- * One past the highest argument position a relation reads, through every child (`All`, `Any`, `Not`,
- * `Implies`); `null` when that cannot be read: a constraint adorn does not own (a consumer's relation is a
- * predicate over the whole `{args}` record) or a shape this does not recognise.
- */
-function relationReach(node: unknown): number | null {
-    if (!isSerialized(node)) return null;
-    const p = node.params;
-    const most = (xs: unknown[], read: (x: unknown) => number | null): number | null => {
-        let n = 0;
-        for (const x of xs) {
-            const r = read(x);
-            if (r === null) return null;
-            n = Math.max(n, r);
-        }
-        return n;
-    };
-    switch (node.constraint) {
-        case 'relation.compare':
-        case 'relation.time':
-            return most([p.left, p.right], operandReach);
-        case 'relation.satisfies':
-            return operandReach(p.operand); // its descriptor reads the operand's value, not the bindings
-        case 'relation.all':
-        case 'relation.any':
-            return Array.isArray(p.clauses) ? most(p.clauses, relationReach) : null;
-        case 'relation.not':
-            return relationReach(p.clause);
-        case 'relation.implies':
-            return most([p.if, p.then], relationReach);
-        default:
-            return null;
-    }
-}
-
-/**
- * One past the highest argument position a contract's own clauses read; `null` when it is not bounded: a
- * closure clause (or an `Old(...)` capture, a closure too) receives every argument, as does a relation whose
- * references cannot be read.
- */
-function clauseReach(s: ContractSnapshot): number | null {
-    let n = 0;
-    for (const c of [...s.requires, ...s.ensures]) {
-        if (!('relation' in c) || c.capture) return null;
-        const r = relationReach(c.relation);
-        if (r === null) return null;
-        n = Math.max(n, r);
-    }
-    return n;
-}
-
-/**
- * How many leading positions an old caller may pass, or `null` when any number (RE-REVIEW-2-040 F1). The rule
- * "an old caller does not pass a parameter it did not know about" holds only for a position the old contract
- * itself never reads: its clauses receive every argument, so one that reads `Arg(k)` (or may read any
- * position, as a closure may) states a position old callers do pass, whatever the function declares. So the
- * bound is the most of the declared arity, the checked positions and one past every position a clause reads;
- * none when the arity is unknown or a clause's reads cannot be bounded.
- */
-function passedBound(s: ContractSnapshot): number | null {
-    if (s.arity === null) return null;
-    const reach = clauseReach(s);
-    return reach === null ? null : Math.max(s.arity, s.params.length, reach);
-}
-
-/** The positions a contract states: those an old caller may pass, or its checked positions when unbounded. */
-const declared = (s: ContractSnapshot) => passedBound(s) ?? s.params.length;
-
 /** One past the highest `Arg(k)` written anywhere in a contract's relation clauses: the positions to examine. */
 function clauseRefs(s: ContractSnapshot): number {
     let n = 0;
@@ -677,34 +624,34 @@ function clauseRefs(s: ContractSnapshot): number {
     return n;
 }
 
-/** The argument positions a diff examines: every position either version states or any clause names. */
-const positionCount = (before: ContractSnapshot, after: ContractSnapshot) =>
-    Math.max(declared(before), declared(after), clauseRefs(before), clauseRefs(after));
+/** Only `undefined`: what a position past a signature that refuses extra arguments holds in an accepted call. */
+const absent = (): Dom => ({undef: []});
 
 /**
- * The producer reading of an input contract over `count` arguments. A position past what an old caller may
- * pass ({@link passedBound}) reads `undefined`; when that is unbounded, a position past the checked ones reads
- * any value (a rest parameter, `arguments` or a closure clause may read it).
+ * The argument positions a diff examines: every position either version declares or any clause names. When the
+ * new version refuses extra arguments and the old one did not, one position past the new signature is added,
+ * so an old caller's extra argument is examined against the new `signature` position.
  */
-function inputReading(s: ContractSnapshot, count: number): Bindings {
-    const b: Bindings = {args: [], result: TOP};
-    const bound = passedBound(s);
-    for (let i = 0; i < count; i++)
-        b.args.push(i < declared(s) ? paramDom(s.params[i], 'producer') : bound === null ? TOP : {undef: []});
-    s.requires.forEach(c => 'relation' in c && producerFacts(c.relation).forEach(f => applyFact(b, f)));
-    return b;
+function positionCount(before: ContractSnapshot, after: ContractSnapshot): number {
+    const count = Math.max(before.arity, after.arity, clauseRefs(before), clauseRefs(after));
+    return after.extraArgs === 'refuse' && before.extraArgs !== 'refuse'
+        ? Math.max(count, after.arity + 1)
+        : count;
 }
 
 /**
- * The calls an input contract admits, over `count` arguments: each checked position reads its stack, every
- * other position any value. This is the NEW version's side of the calls both versions accept: its arity says
- * what its own callers pass, never what an old caller passes, so it must not narrow a position to `undefined`
- * (an old caller still passes the arguments the new version stopped declaring).
+ * The calls an input contract accepts, read over `count` arguments (DEC-115): inside the signature each
+ * position reads its stack (a position with nothing checked, any value); past it, only `undefined` when the
+ * version refuses extra arguments, any value when it allows them or was never installed. Then the `requires`
+ * facts apply. The same reading serves the old version (what an old caller passes) and the new one (what it
+ * admits): both are what enforcement lets through, so neither is read from a function's source.
  */
-function admittedReading(s: ContractSnapshot, count: number): Bindings {
+function inputReading(s: ContractSnapshot, count: number): Bindings {
     const b: Bindings = {args: [], result: TOP};
     for (let i = 0; i < count; i++)
-        b.args.push(i < s.params.length ? paramDom(s.params[i], 'producer') : TOP);
+        b.args.push(
+            i < s.arity ? paramDom(s.params[i], 'producer') : s.extraArgs === 'refuse' ? absent() : TOP,
+        );
     s.requires.forEach(c => 'relation' in c && producerFacts(c.relation).forEach(f => applyFact(b, f)));
     return b;
 }
@@ -875,7 +822,7 @@ function inputPositions(before: ContractSnapshot, after: ContractSnapshot): Diff
         let tries = 0;
         for (const t of argTuples(reading, base, hints, focus)) {
             if (++tries > MAX_TRIES) break;
-            const args = trim(t, declared(before));
+            const args = trim(t, before.arity);
             if (inputAccepts(before, args) === true && rejects(args) === true) return args;
         }
         return undefined;
@@ -921,6 +868,37 @@ function inputPositions(before: ContractSnapshot, after: ContractSnapshot): Diff
         );
     }
 
+    // The new signature (DEC-115): a new version that refuses extra arguments refuses an old call that passes
+    // one past its arity. Proved when every examined position past it reads only `undefined` for old callers
+    // (past an old signature that refused extra arguments, every later position does too, so the examined
+    // ones are all of them); otherwise a witness is an old call with a present argument there.
+    if (after.extraArgs === 'refuse' && count > after.arity) {
+        const past = reading.args.slice(after.arity);
+        if (past.every(d => subset(d, absent()))) {
+            out.push({position: 'signature', band: 'signature', index: after.arity, verdict: 'compatible'});
+        } else {
+            const witness = search(args => !signatureHolds(after, args), new Map(), after.arity);
+            out.push(
+                witness
+                    ? {
+                          position: 'signature',
+                          band: 'signature',
+                          index: after.arity,
+                          verdict: 'breaking',
+                          direction: 'narrowed-input',
+                          witness: {args: witness},
+                      }
+                    : {
+                          position: 'signature',
+                          band: 'signature',
+                          index: after.arity,
+                          verdict: 'unknown',
+                          reason: `not proved: an old caller may pass an argument past the new signature (${after.arity}), and no candidate old call that does was found`,
+                      },
+            );
+        }
+    }
+
     after.requires.forEach((c, j) => {
         const position = `requires[${j}]`;
         if ('relation' in c && proves(c.relation, reading, producerClauses)) {
@@ -960,8 +938,8 @@ function outputPositions(before: ContractSnapshot, after: ContractSnapshot): Dif
     if (!before.returns && before.ensures.length === 0) return [];
     const count = positionCount(before, after);
     const old = inputReading(before, count);
-    // What old callers pass (old arity), met with what the new version admits (never its arity: see above).
-    const next = admittedReading(after, count);
+    // What old callers pass, met with what the new version admits: each is what its enforcement lets through.
+    const next = inputReading(after, count);
     // The calls both contracts accept, at entry; then what the body may leave of them.
     const entry: Bindings = {args: old.args.map((d, i) => meet(d, next.args[i] ?? TOP)), result: TOP};
     // No call both versions accept: no old caller reaches the new body, so no old guarantee is relied on.
@@ -982,7 +960,7 @@ function outputPositions(before: ContractSnapshot, after: ContractSnapshot): Dif
         c => 'relation' in c && producerFacts(c.relation).forEach(f => applyFact(reading, f)),
     );
     const producerClauses = flattenAll(after.ensures.flatMap(c => ('relation' in c ? [c.relation] : [])));
-    const base = trim(baseArgs(entry, before, count), declared(before));
+    const base = trim(baseArgs(entry, before, count), before.arity);
     const baseOk = inputAccepts(before, base) === true && inputAccepts(after, base) === true;
 
     const search = (
@@ -994,7 +972,7 @@ function outputPositions(before: ContractSnapshot, after: ContractSnapshot): Dif
         let tries = 0;
         const tuples = [...argTuples(entry, base, argHints)].slice(0, 40);
         for (const t of tuples) {
-            const args = trim(t, declared(before));
+            const args = trim(t, before.arity);
             if (inputAccepts(before, args) !== true || inputAccepts(after, args) !== true) continue;
             for (const result of candidates(reading.result, hint).slice(0, 200)) {
                 if (++tries > MAX_TRIES * 2) return undefined;

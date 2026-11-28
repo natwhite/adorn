@@ -60,6 +60,7 @@
 
 import {ConstraintDescriptor, ConstraintParams, JsonValue} from './Descriptor';
 import {globalSlot} from './singletons';
+import type {ExtraArgs} from './signature';
 
 /** A prototype or constructor. Deliberately not a decorator-specific type. */
 export type ContractTarget = object;
@@ -356,6 +357,14 @@ export interface ParameterInstallFacts {
     readonly arity: number;
     /** Positions carrying hand-written closure checks (`CreateSimpleDecorator`), which no descriptor states. */
     readonly closureIndices: ReadonlyArray<number>;
+    /**
+     * The signature the installed wrapper enforces (DEC-115): how many arguments a call may pass. The most of
+     * `arity` and one past every position a parameter decorator marks (a constraint, a hand-written check,
+     * `@Optional`/`@Default`).
+     */
+    readonly signature: number;
+    /** Whether the wrapper refuses a call past {@link signature} (`'refuse'`) or lets it through (`'allow'`). */
+    readonly extraArgs: ExtraArgs;
 }
 
 // --- internal mutable twins -------------------------------------------------
@@ -2123,8 +2132,38 @@ export function recordParameterInstallFacts(
     }
     methods.set(
         key,
-        Object.freeze({arity: facts.arity, closureIndices: Object.freeze([...facts.closureIndices])}),
+        Object.freeze({
+            arity: facts.arity,
+            closureIndices: Object.freeze([...facts.closureIndices]),
+            signature: facts.signature,
+            extraArgs: facts.extraArgs,
+        }),
     );
+}
+
+/**
+ * One past the highest parameter position of `target[key]` that a parameter decorator marks anywhere on the
+ * prototype chain: a descriptor constraint, or an `@Optional`/`@Default` marking (DEC-115). A position the
+ * registry holds only a captured name or type for is not counted: that comes from the function's source.
+ * Hand-written closure checks live in the adapter's staging table; the installer adds them.
+ */
+export function getMarkedParameterCount(target: ContractTarget, key: MethodKey): number {
+    if (!isRegisterableTarget(target)) return 0;
+    let count = 0;
+    for (let cursor: object | null = target; cursor !== null; cursor = Object.getPrototypeOf(cursor)) {
+        const contract = contractsByTarget.get(cursor)?.get(key);
+        if (contract) {
+            for (const p of contract.params)
+                if (p.constraints.length > 0) count = Math.max(count, p.index + 1);
+        }
+        parameterOptionalByTarget
+            .get(cursor)
+            ?.get(key)
+            ?.forEach((marking, index) => {
+                if (marking.optional) count = Math.max(count, index + 1);
+            });
+    }
+    return count;
 }
 
 /**

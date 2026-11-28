@@ -247,7 +247,10 @@ describe('contract() and contract.checked', () => {
 
     it('enforces a relational precondition, with its id and its relation as the verdict facts', () => {
         const checked = contract.checked(
-            {requires: [{relation: R.LessThanEqual(R.Arg(1), R.Arg(0, 'balance')), id: 'covers'}]},
+            {
+                params: [null, null],
+                requires: [{relation: R.LessThanEqual(R.Arg(1), R.Arg(0, 'balance')), id: 'covers'}],
+            },
             transfer,
         );
         expect(sync(checked({balance: 10}, 5)).ok).toBe(true);
@@ -265,7 +268,7 @@ describe('contract() and contract.checked', () => {
 
     it('enforces a bare relational postcondition and throws its description', () => {
         const wrong = contract(
-            {ensures: [R.LessThan(R.Result(), R.Arg(0, 'balance'))]},
+            {params: [null], ensures: [R.LessThan(R.Result(), R.Arg(0, 'balance'))]},
             (a: {balance: number}) => a.balance + 1,
         );
         expect(() => wrong({balance: 1})).toThrow('Postcondition not met (result < args[0].balance)');
@@ -277,6 +280,7 @@ describe('contract() and contract.checked', () => {
             return box.raw;
         };
         const spec = {
+            params: [null],
             ensures: [
                 {
                     relation: R.Implies(
@@ -312,7 +316,10 @@ describe('contract() and contract.checked', () => {
                 },
             describe: ({factor}) => `the result is ${factor} times the input`,
         });
-        const f = contract.checked({ensures: [{relation: doubled({factor: 2})}]}, (n: number) => n * 3);
+        const f = contract.checked(
+            {params: [null], ensures: [{relation: doubled({factor: 2})}]},
+            (n: number) => n * 3,
+        );
         const v = sync(f(2));
         expect(v.ok).toBe(false);
         if (!v.ok && v.band !== 'body') {
@@ -320,7 +327,12 @@ describe('contract() and contract.checked', () => {
             expect(v.facts.expectation).toBe('the result is 2 times the input');
         }
         expect(
-            sync(contract.checked({ensures: [{relation: doubled({factor: 3})}]}, (n: number) => n * 3)(2)).ok,
+            sync(
+                contract.checked(
+                    {params: [null], ensures: [{relation: doubled({factor: 3})}]},
+                    (n: number) => n * 3,
+                )(2),
+            ).ok,
         ).toBe(true);
     });
 
@@ -331,8 +343,10 @@ describe('contract() and contract.checked', () => {
         const positive = NumberContracts.GreaterThan(0);
         expect(contract({ensures: [positive]}, () => 5)()).toBe(5);
         expect(() => contract({ensures: [positive]}, () => -5)()).toThrow(/Postcondition not met/);
-        expect(contract({requires: [positive]}, (n: number) => n)(5)).toBe(5);
-        expect(() => contract({requires: [positive]}, (n: number) => n)(-1)).toThrow(/Precondition not met/);
+        expect(contract({params: [null], requires: [positive]}, (n: number) => n)(5)).toBe(5);
+        expect(() => contract({params: [null], requires: [positive]}, (n: number) => n)(-1)).toThrow(
+            /Precondition not met/,
+        );
         const v = sync(contract.checked({ensures: [positive]}, () => -5)());
         if (!v.ok && v.band !== 'body') expect(v.facts.constraint).toBe('_OTHER');
         else throw new Error('expected an ensures failure');
@@ -358,7 +372,10 @@ describe('contract() and contract.checked', () => {
     });
 
     it('does not read a Value literal or a foreign constraint as a reference (REVIEW-098 finding 3)', () => {
-        const echo = contract({requires: [R.Equal(R.Arg(0), R.Value({ref: ['result']}))]}, (x: unknown) => x);
+        const echo = contract(
+            {params: [null], requires: [R.Equal(R.Arg(0), R.Value({ref: ['result']}))]},
+            (x: unknown) => x,
+        );
         expect(echo({ref: ['result']})).toEqual({ref: ['result']});
         expect(() => echo({ref: ['args']})).toThrow(/Precondition not met/);
         expect(() =>
@@ -395,7 +412,10 @@ describe('contract() and contract.checked', () => {
         expect(() => Ensures({relation: between})).toThrow(/@Ensures: "between" checks a single number/);
         expect(() => Requires({relation: between})).toThrow(/@Requires: "between" checks a single number/);
         // The recipe holds where the refused form never did.
-        const f = contract.checked({requires: [R.Satisfies(R.Arg(0), between)]}, (n: number) => n);
+        const f = contract.checked(
+            {params: [null], requires: [R.Satisfies(R.Arg(0), between)]},
+            (n: number) => n,
+        );
         expect(sync(f(5)).ok).toBe(true);
         expect(sync(f(50)).ok).toBe(false);
         // A generic descriptor (how a consumer's relation is defined) is still accepted.

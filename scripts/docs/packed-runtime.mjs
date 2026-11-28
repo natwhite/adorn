@@ -63,6 +63,7 @@ const RETURNS_V1 = {
 const SNAP_V1 = {
     format: 'adorn.contract/1',
     arity: 1,
+    extraArgs: 'refuse',
     params: [{stack: [{kind: 'number', constraint: 'between', params: {min: 0, max: 10}}]}],
     requires: [],
     returns: [RETURNS_V1],
@@ -71,6 +72,7 @@ const SNAP_V1 = {
 const SNAP_V2 = {
     format: 'adorn.contract/1',
     arity: 1,
+    extraArgs: 'refuse',
     params: [{stack: [{kind: 'number', constraint: 'finite', params: {}}]}],
     requires: [],
     returns: [
@@ -143,8 +145,12 @@ function introspectionOnly(intro, json) {
 function withObserve(root, observe) {
     const {RelationContracts: R, TimeContracts: T, StringContracts: S, NumberContracts: N, contract} = root;
     const {ObjectContracts: O, ArrayContracts: A} = root;
+    // A spec without params declares an untyped slot per argument: params is the signature (DEC-115).
     const facts = (spec, ...args) => {
-        const verdict = contract.checked(spec, x => x)(...args);
+        const verdict = contract.checked(
+            {...spec, params: spec.params ?? args.map(() => null)},
+            x => x,
+        )(...args);
         if (verdict.ok) throw new Error('expected a refusal');
         return verdict.facts;
     };

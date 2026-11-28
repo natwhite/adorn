@@ -20,8 +20,8 @@
  *
  * ## Enforcement order (matches `@Contract` installed outermost, DEC-043/DEC-015)
  *
- * per-parameter (left to right) → preconditions → **call** → return descriptor (reified band first, DEC-033)
- * → postconditions. A precondition failure throws before the body runs (no `completed` event); a
+ * per-parameter (left to right) → the signature (no argument past `params`, DEC-115) → preconditions → **call**
+ * → return descriptor (reified band first, DEC-033) → postconditions. A precondition failure throws before the body runs (no `completed` event); a
  * postcondition failure throws after it returns (a `completed` event, then a `violation`). A throw from the
  * body itself skips the postconditions, exactly as a decorated method does.
  *
@@ -54,6 +54,7 @@ import {
 import {applyViolationPolicy, DEFAULT_TRUST, type ViolationSite} from '../Core/Configuration';
 import type {Precondition, Postcondition} from '../Core/ContractRegistry';
 import {settle, Settlement} from '../Core/settle';
+import {ExtraArgs, passedCount, resolveExtraArgs, signatureFacts, signatureMessage} from '../Core/signature';
 import {
     getObservationSink,
     nextCallId,
@@ -64,7 +65,7 @@ import {
     SpanKind,
 } from '../Core/Observation';
 
-/** Any descriptor, for a positional `params` slot; `null` is a deliberate hole (an argument with no contract). */
+/** Any descriptor, for a positional `params` slot; `null` is a parameter with no descriptor (any value). */
 type AnyDescriptor = ConstraintDescriptor<ConstraintParams, unknown>;
 
 /** A function of any shape — the thing {@link contract} wraps, returning one of the same signature. */
@@ -116,13 +117,23 @@ interface CapturingRelationClause extends RelationClause {
 }
 
 /**
- * The declarative contract for {@link contract}. Every field is optional — an all-empty spec is a no-op
- * wrapper. `params` is **positional** (a `null` slot is an argument with nothing to say about it, so it is
- * skipped), mirroring a decorated signature where an undecorated parameter is simply unconstrained.
+ * The declarative contract for {@link contract}. Every field is optional. `params` is **positional** and is the
+ * function's **signature** (DEC-115): one slot per parameter the function accepts, a descriptor or `null` (a
+ * parameter with no descriptor, which accepts any value). A call that passes more arguments than `params` has
+ * slots is refused, unless `extraArgs: 'allow'`; an absent `params` is a function that takes no arguments.
  */
 export interface ContractSpec {
-    /** Per-parameter descriptors, positional. `null` = an unconstrained argument (a hole). */
+    /**
+     * The signature: per-parameter descriptors, positional. `null` = a parameter with no descriptor (it accepts
+     * any value, and is still part of the signature). A trailing `undefined` argument is not counted against it.
+     */
     readonly params?: ReadonlyArray<AnyDescriptor | null>;
+    /**
+     * Whether a call may pass arguments past `params` (DEC-115). `'refuse'`, the default, refuses such a call in
+     * the params band, blaming the caller; `'allow'` passes them through unchecked (a callback handed extra
+     * arguments by `Array.prototype.map`, a function that forwards `...rest`).
+     */
+    readonly extraArgs?: ExtraArgs;
     /**
      * Cross-parameter preconditions, `@Requires`-shaped: `(...args) => boolean`, `{predicate, description?, id?}`,
      * or a relation over `{args}` as `{relation, description?, id?}` (DEC-098). A built-in `RelationContracts`
@@ -345,6 +356,32 @@ const paramFailure = (index: number, r: CheckFailure): VerdictFailure => ({
     message: r.message,
 });
 
+/** A call past the signature (DEC-115): the params band, at the first position past it, blaming the caller. */
+const signatureFailure = (max: number, received: number, name: string): VerdictFailure => ({
+    band: 'params',
+    index: max,
+    facts: {...signatureFacts(max), trust: 'guard', blame: 'caller'},
+    message: signatureMessage(name, max, received),
+});
+
+/**
+ * The signature a spec declares (DEC-115), checked once when the function is wrapped. A function whose
+ * `length` (its parameters before the first default or rest) exceeds `params` declares a parameter the
+ * contract does not, and every call that passes it would be refused, so that is refused here, naming the fix.
+ */
+function signatureOf(spec: ContractSpec, fn: AnyFn, where: string): {max: number; extraArgs: ExtraArgs} {
+    const extraArgs = resolveExtraArgs(spec.extraArgs, where);
+    const max = spec.params ? spec.params.length : 0;
+    if (extraArgs === 'refuse' && typeof fn === 'function' && fn.length > max) {
+        throw new TypeError(
+            `${where}: ${fn.name || 'the function'} declares ${fn.length} parameter${fn.length === 1 ? '' : 's'} but params has ${max} ` +
+                `slot${max === 1 ? '' : 's'}, so every call passing the others would be refused (DEC-115). Give each ` +
+                "parameter a params slot (null for one with no descriptor), or pass extraArgs: 'allow'.",
+        );
+    }
+    return {max, extraArgs};
+}
+
 const requiresFailure = (index: number, failed: Precondition, error: unknown): VerdictFailure => ({
     band: 'requires',
     index,
@@ -418,6 +455,7 @@ function evaluateToVerdict<R>(
     thisArg: unknown,
     args: any[],
     evaluate: 'first' | 'all',
+    signature: {readonly max: number; readonly extraArgs: ExtraArgs; readonly name: string},
 ): ContractVerdict<R> | Promise<ContractVerdict<R>> {
     const all = evaluate === 'all';
     const pre: VerdictFailure[] = [];
@@ -433,6 +471,14 @@ function evaluateToVerdict<R>(
                 if (!all) return failureVerdict<R>(pre, false, undefined, 0, false);
             }
         }
+    }
+
+    // 1b. The signature (DEC-115): no argument past `params`. Last in the params band, as the check of the first
+    //     position past the signature.
+    const passed = passedCount(args);
+    if (signature.extraArgs === 'refuse' && passed > signature.max) {
+        pre.push(signatureFailure(signature.max, passed, signature.name));
+        if (!all) return failureVerdict<R>(pre, false, undefined, 0, false);
     }
 
     // 2. Cross-parameter preconditions — the SAME evaluator enforcement runs. Per-clause in `all` mode (to
@@ -531,6 +577,7 @@ function evaluateToVerdict<R>(
 function contractImpl<F extends AnyFn>(spec: ContractSpec, fn: F): F {
     const pres = (spec.requires || []).map(toPrecondition);
     const posts = (spec.ensures || []).map(toPostcondition);
+    const {max, extraArgs} = signatureOf(spec, fn, 'contract()');
     const observe = spec.observe;
     const observation = observe ? makeObservation(observe, fn) : undefined;
 
@@ -581,6 +628,14 @@ function contractImpl<F extends AnyFn>(spec: ContractSpec, fn: F): F {
                     applyViolationPolicy(new Error(f.message), callerSite);
                 }
             }
+        }
+
+        // 1b. The signature (DEC-115), from the same builder `contract.checked` uses.
+        const passed = passedCount(args);
+        if (extraArgs === 'refuse' && passed > max) {
+            const f = signatureFailure(max, passed, siteName);
+            emitViolation(f.facts);
+            applyViolationPolicy(new Error(f.message), callerSite);
         }
 
         // 2. Cross-parameter preconditions — the same oracle @Requires runs.
@@ -700,9 +755,12 @@ function checked<F extends AnyFn>(
 ): CheckedFn<F> {
     const pres = (spec.requires || []).map(toPrecondition);
     const posts = (spec.ensures || []).map(toPostcondition);
+    const {max, extraArgs} = signatureOf(spec, fn, 'contract.checked()');
     const evaluate: 'first' | 'all' = options && options.evaluate === 'all' ? 'all' : 'first';
+    // Named as the enforcing wrapper names its site, so the two throw and report the same message.
+    const signature = {max, extraArgs, name: (spec.observe && spec.observe.name) || fn.name || 'anonymous'};
     const run = function (this: unknown, ...args: any[]): ContractVerdict | Promise<ContractVerdict> {
-        return evaluateToVerdict(fn, spec, pres, posts, this, args, evaluate);
+        return evaluateToVerdict(fn, spec, pres, posts, this, args, evaluate, signature);
     };
     // Carry the wrapped function's identity, exactly as the enforcing wrapper does (voice-agent L19/L22).
     Object.defineProperty(run, 'name', {value: fn.name, configurable: true});

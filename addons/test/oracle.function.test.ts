@@ -201,8 +201,10 @@ describe('fuzzFunction infers arity, so a params-less spec is not a false positi
         // A spec with only `returns` is legal — every ContractSpec field is optional. The function still
         // takes an argument; deriving zero positions and calling it with none would throw and misreport a
         // clean function. Arity is now read from the function, so the position is generated and gap-filled.
+        // Since DEC-115 such a spec must opt out of the exact signature (by default the declaration is refused,
+        // since every call passing the argument would be).
         const usesArg = contract(
-            {returns: NumberContracts.GreaterThanEqual(0)},
+            {returns: NumberContracts.GreaterThanEqual(0), extraArgs: 'allow'},
             function usesArg(o: {n: number}): number {
                 return Math.abs(o.n); // dereferences its argument — a no-arg call would throw
             },
@@ -217,7 +219,7 @@ describe('fuzzFunction infers arity, so a params-less spec is not a false positi
 
     it('generates every position up to the arity, gap-filling the ones the spec does not declare', () => {
         const twoArgs = contract(
-            {params: [NumberContracts.Between(0, 10)]}, // declares position 0 only
+            {params: [NumberContracts.Between(0, 10)], extraArgs: 'allow'}, // declares position 0 only (DEC-115 opt-out)
             function twoArgs(a: number, b: {n: number}): number {
                 return a + b.n;
             },
@@ -262,7 +264,7 @@ describe('the wrapper is now introspectable (L19)', () => {
 
     it('preserves the wrapped function arity (Function.length), not just its name (L22)', () => {
         const f = contract(
-            {returns: NumberContracts.GreaterThanEqual(0)},
+            {params: [null, null], returns: NumberContracts.GreaterThanEqual(0)},
             function add(a: number, b: number): number {
                 return a + b;
             },

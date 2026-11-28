@@ -98,8 +98,22 @@ import {
     buildParameterEnforcement,
     getEffectiveStagedMethodKeys,
     getStagedMethodKeys,
+    hasParameterChecks,
     markStagedInstalled,
 } from './ParameterDecoratorFactory';
+import {ExtraArgs, resolveExtraArgs} from '../../Core/signature';
+
+/**
+ * The options `@Contract()`, `installContracts` and `@Validate()` take: the trust level (DEC-008) and whether a
+ * call may pass arguments past a method's signature (DEC-115; `'refuse'` by default).
+ */
+export interface ContractOptions extends TrustOptions {
+    /**
+     * `'refuse'` (the default) refuses a call that passes more arguments than the method's signature declares;
+     * `'allow'` lets the extra arguments through unchecked.
+     */
+    readonly extraArgs?: ExtraArgs;
+}
 import {
     CreateMethodDecorator,
     findMethod,
@@ -133,7 +147,7 @@ import {ViolationError} from '../../Core/ViolationError';
  * Idempotent: installing twice is a no-op for already-installed methods, so re-applying it or
  * decorating a subclass whose parent is already contracted does not double-wrap.
  */
-export function Contract(options?: TrustOptions): ClassDecorator {
+export function Contract(options?: ContractOptions): ClassDecorator {
     return function (constructor: Function) {
         installContracts(constructor, options);
         return constructor as any;
@@ -146,19 +160,21 @@ export function Contract(options?: TrustOptions): ClassDecorator {
  *
  * `options.trust` classifies every contract on the class (P3.2 / DEC-008). It defaults to `guard`,
  * so contracts survive production unless an author deliberately says they are internal self-checks.
+ * `options.extraArgs` (DEC-115) says whether each installed method refuses a call past its signature.
  */
-export function installContracts(constructor: Function, options?: TrustOptions): void {
+export function installContracts(constructor: Function, options?: ContractOptions): void {
     if (typeof constructor !== 'function') {
         throw new TypeError('@Contract() must be applied to a class');
     }
 
     const trust = resolveTrust(options);
+    const extraArgs = resolveExtraArgs(options && options.extraArgs, '@Contract()');
 
     registerContractedClass(constructor);
 
     // Statics are recorded against the constructor itself, instance methods against the prototype.
-    installOn(constructor, trust);
-    if (constructor.prototype) installOn(constructor.prototype, trust);
+    installOn(constructor, trust, extraArgs);
+    if (constructor.prototype) installOn(constructor.prototype, trust, extraArgs);
 }
 
 /**
@@ -185,8 +201,9 @@ export function installContracts(constructor: Function, options?: TrustOptions):
  * Suppressing a class from a generated artifact is a projection-level concern; an enforcement
  * decorator is the wrong lever for it.
  */
-export function Validate(options?: TrustOptions): MethodDecorator {
+export function Validate(options?: ContractOptions): MethodDecorator {
     const trust = resolveTrust(options);
+    const extraArgs = resolveExtraArgs(options && options.extraArgs, '@Validate()');
 
     return function (target: object, propertyKey: MethodKey, descriptor: PropertyDescriptor) {
         const original = descriptor && descriptor.value;
@@ -203,7 +220,6 @@ export function Validate(options?: TrustOptions): MethodDecorator {
 
         if (isInstalled(target, propertyKey)) return descriptor;
 
-        const enforce = buildParameterEnforcement(target, propertyKey, original);
         // Both postcondition bands are read effectively (inheritance-aware): the `@Ensures` closure
         // band AND the reified `@Returns` descriptor band (DEC-033). Note the ordering caveat: because
         // `@Validate()` runs at member-decoration time, it only sees clauses that recorded first —
@@ -214,7 +230,7 @@ export function Validate(options?: TrustOptions): MethodDecorator {
         const posts = getEffectivePostconditions(target, propertyKey);
         const returns = getEffectiveReturnConstraints(target, propertyKey);
         if (
-            !enforce &&
+            !hasParameterChecks(target, propertyKey) &&
             pres.length === 0 &&
             guards.length === 0 &&
             posts.length === 0 &&
@@ -224,6 +240,8 @@ export function Validate(options?: TrustOptions): MethodDecorator {
             // a method that has neither parameter constraints nor pre/postconditions/guards (yet).
             return descriptor;
         }
+        // The parameter checks and the signature (DEC-115), planned once.
+        const enforce = buildParameterEnforcement(target, propertyKey, original, extraArgs);
 
         // If an INNER `@Observe` already owns the `{kind:'completed'}` emit, enforcement must not emit a
         // second one (plan §5). Detected here off the method being wrapped — zero per-call cost.
@@ -290,7 +308,7 @@ function registerOwningClass(target: object): void {
  * "no such method" diagnostic below would blame a declaration the author of *this* class never
  * wrote. Own keys keep the existing throw, because there the blame is correct.
  */
-function installOn(host: object, trust: ContractTrust): void {
+function installOn(host: object, trust: ContractTrust, extraArgs: ExtraArgs): void {
     const own = new Set<MethodKey>();
     getContracts(host).forEach((_contract, key) => own.add(key));
     getStagedMethodKeys(host).forEach(key => own.add(key));
@@ -315,7 +333,7 @@ function installOn(host: object, trust: ContractTrust): void {
 
     if (keys.size === 0) return;
 
-    keys.forEach(key => installMethod(host, key, trust));
+    keys.forEach(key => installMethod(host, key, trust, extraArgs));
 }
 
 /** Whether `host` itself declares `key` as a plain method, shadowing anything inherited. */
@@ -324,7 +342,7 @@ function overridesMethod(host: object, key: MethodKey): boolean {
     return !!descriptor && typeof descriptor.value === 'function';
 }
 
-function installMethod(host: object, key: MethodKey, trust: ContractTrust): void {
+function installMethod(host: object, key: MethodKey, trust: ContractTrust, extraArgs: ExtraArgs): void {
     if (isInstalled(host, key)) return;
 
     const original = findMethod(host, key);
@@ -336,13 +354,20 @@ function installMethod(host: object, key: MethodKey, trust: ContractTrust): void
         );
     }
 
-    const enforce = buildParameterEnforcement(host, key, original);
     const pres = getEffectivePreconditions(host, key);
     const guards = getEffectiveEnablednessGuards(host, key);
     const posts = getEffectivePostconditions(host, key);
     const returns = getEffectiveReturnConstraints(host, key);
-    if (!enforce && pres.length === 0 && guards.length === 0 && posts.length === 0 && returns.length === 0)
+    if (
+        !hasParameterChecks(host, key) &&
+        pres.length === 0 &&
+        guards.length === 0 &&
+        posts.length === 0 &&
+        returns.length === 0
+    )
         return;
+    // The parameter checks and the signature (DEC-115), planned once.
+    const enforce = buildParameterEnforcement(host, key, original, extraArgs);
 
     // GAP-20 (round-3 §3): warn at install if a parameter stacks a container constraint with an
     // `@OneOf`/`@Const` — an always-false, unsatisfiable conjunction that projects a plausible schema.

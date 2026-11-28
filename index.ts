@@ -105,6 +105,10 @@ import {Telemetry} from './src/Telemetry/Telemetry';
 
 // --- Installation & diagnostics -------------------------------------------
 import {Contract, Validate} from './src/Adapters/legacy/ContractInstaller';
+// `@Contract({extraArgs})` / `@Validate({extraArgs})` / `contract({extraArgs})`: whether a call may pass arguments
+// past the signature (DEC-115). Type-only.
+export type {ContractOptions} from './src/Adapters/legacy/ContractInstaller';
+export type {ExtraArgs} from './src/Core/signature';
 import {
     setContractDiagnosticsEnabled,
     setContractDiagnosticsSink,
