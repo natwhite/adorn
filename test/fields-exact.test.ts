@@ -1,7 +1,8 @@
 /**
- * DEC-107 — `Fields(fields, {extra: 'reject'})`: an opt-in EXACT object. Once every declared field holds, an own
- * enumerable key that `fields` does not declare is refused, localized to that key. Width subtyping stays the
- * default, byte-for-byte: a default descriptor's JSON and schema are what 0.2.0 emitted.
+ * DEC-114 (reversing DEC-107's opt-in default) — `Fields(fields)` is an EXACT object by default: once every
+ * declared field holds, an own enumerable key that `fields` does not declare is refused, localized to that key.
+ * `Fields(fields, {extra: 'allow'})` opts out (width subtyping). The exact default is stored as an omitted key;
+ * the stored opt-out is `extra: 'allow'`; the 0.3.0 stored spelling `extra: 'reject'` is refused with its fix.
  */
 
 import {
@@ -34,47 +35,24 @@ const spec = () => ({
     name: {descriptor: StringContracts.NotEmpty(), optional: true},
 });
 
-describe('Fields — the default is unchanged (width subtyping)', () => {
-    // The 0.2.0 serialised form, written out so a change to the default is a visible diff here.
-    const V020_JSON =
-        '{"kind":"generic","constraint":"fields","params":{"fields":{"id":{"stack":[{"kind":"string",' +
-        '"constraint":"notEmpty","params":{"minLength":1}}]},"name":{"stack":[{"kind":"string","constraint":"notEmpty",' +
-        '"params":{"minLength":1}}],"optional":true}}}}';
+// The exact default's serialised form (no `extra` key), written out so a change to the stored form is a visible
+// diff here. It is also byte-identical to a 0.3.0 DEFAULT descriptor, which meant an open object then.
+const EXACT_JSON =
+    '{"kind":"generic","constraint":"fields","params":{"fields":{"id":{"stack":[{"kind":"string",' +
+    '"constraint":"notEmpty","params":{"minLength":1}}]},"name":{"stack":[{"kind":"string","constraint":"notEmpty",' +
+    '"params":{"minLength":1}}],"optional":true}}}}';
 
-    it('serialises exactly as 0.2.0 did, omitted or {extra: "allow"}', () => {
-        expect(JSON.stringify(Fields(spec()))).toBe(V020_JSON);
-        expect(JSON.stringify(Fields(spec(), {extra: 'allow'}))).toBe(V020_JSON);
-        expect(JSON.stringify(Fields(spec(), {}))).toBe(V020_JSON);
+describe('Fields — the default is exact', () => {
+    const exact = Fields(spec());
+
+    it('stores the default as an omitted key: omitted, {} and {extra: "reject"} are one form', () => {
+        expect(JSON.stringify(exact)).toBe(EXACT_JSON);
+        expect(JSON.stringify(Fields(spec(), {}))).toBe(EXACT_JSON);
+        expect(JSON.stringify(Fields(spec(), {extra: 'reject'}))).toBe(EXACT_JSON);
+        expect('extra' in exact.toJSON().params).toBe(false);
     });
 
-    it('emits the 0.2.0 schema, with no additionalProperties', () => {
-        const schema = Fields(spec()).schema?.();
-        expect(schema).toEqual({
-            type: 'object',
-            properties: {id: {type: 'string', minLength: 1}, name: {type: 'string', minLength: 1}},
-            required: ['id'],
-        });
-        expect(schema && 'additionalProperties' in schema).toBe(false);
-    });
-
-    it('accepts extra keys and describes itself as before', () => {
-        const d = Fields(spec());
-        expect(Verify.check(d, 'x', {id: 'a', debug: true}).ok).toBe(true);
-        expect(d.describe()).toBe('an object with fields id, name?');
-    });
-
-    it('stored JSON with no `extra` rehydrates unchanged', () => {
-        const back = constraintFromJSON(JSON.parse(V020_JSON));
-        expect(JSON.stringify(back)).toBe(V020_JSON);
-        expect(back.predicate({id: 'a', debug: 1})).toBe(true);
-    });
-});
-
-describe('Fields — {extra: "reject"} refuses undeclared keys', () => {
-    const exact = Fields(spec(), {extra: 'reject'});
-
-    it('stores extra: "reject" and describes itself as exact', () => {
-        expect(exact.toJSON().params.extra).toBe('reject');
+    it('describes itself as exact', () => {
         expect(exact.describe()).toBe('an exact object with fields id, name?');
     });
 
@@ -126,47 +104,73 @@ describe('Fields — {extra: "reject"} refuses undeclared keys', () => {
         expect(() => Fields(spec(), null as unknown as FieldsOptions)).toThrow(TypeError);
     });
 
-    it('Contracts.object passes the options through', () => {
-        const d = Contracts.object({id: StringContracts.NotEmpty()}, {extra: 'reject'});
-        expect(d.predicate({id: 'a', debug: 1})).toBe(false);
+    it('Contracts.object is exact by default and passes the options through', () => {
+        expect(Contracts.object({id: StringContracts.NotEmpty()}).predicate({id: 'a', debug: 1})).toBe(false);
+        const open = Contracts.object({id: StringContracts.NotEmpty()}, {extra: 'allow'});
+        expect(open.predicate({id: 'a', debug: 1})).toBe(true);
     });
 });
 
-describe('Fields — exactness is per descriptor', () => {
-    it('ArrayOf(exact Fields) localizes to [index, key]', () => {
-        const list = ArrayContracts.ArrayOf(Fields({id: NumberContracts.Integer()}, {extra: 'reject'}));
+describe('Fields — {extra: "allow"} opts out (width subtyping)', () => {
+    const open = Fields(spec(), {extra: 'allow'});
+
+    it('stores extra: "allow" and describes itself as an object', () => {
+        expect(open.toJSON().params.extra).toBe('allow');
+        expect(open.describe()).toBe('an object with fields id, name?');
+    });
+
+    it('accepts extra keys, still requiring the declared ones', () => {
+        expect(Verify.check(open, 'x', {id: 'a', debug: true}).ok).toBe(true);
+        const missing = Verify.check(open, 'x', {debug: true});
+        expect(!missing.ok && missing.path).toEqual(['id']);
+    });
+
+    it('emits no additionalProperties in its schema', () => {
+        const schema = open.schema?.();
+        expect(schema).toEqual({
+            type: 'object',
+            properties: {id: {type: 'string', minLength: 1}, name: {type: 'string', minLength: 1}},
+            required: ['id'],
+        });
+        expect(schema && 'additionalProperties' in schema).toBe(false);
+    });
+});
+
+describe('Fields — exactness and openness are per descriptor', () => {
+    it('ArrayOf(Fields) localizes to [index, key]', () => {
+        const list = ArrayContracts.ArrayOf(Fields({id: NumberContracts.Integer()}));
         const r = Verify.check(list, 'items', [{id: 1}, {id: 2, debug: true}]);
         expect(r.ok).toBe(false);
         if (r.ok) return;
         expect(r.path).toEqual([1, 'debug']);
         expect(r.expected).toBe("no field 'debug' (exact object with fields id)");
         expect(r.rejectedBy?.constraint).toBe('fields');
-        expect(r.rejectedBy?.params.extra).toBe('reject');
+        expect(r.rejectedBy && 'extra' in r.rejectedBy.params).toBe(false);
     });
 
-    it('an exact outer object does not make a nested Fields exact', () => {
-        const outer = Fields({inner: Fields({id: NumberContracts.Integer()})}, {extra: 'reject'});
-        expect(outer.predicate({inner: {id: 1, debug: true}})).toBe(true);
-        const r = Verify.check(outer, 'o', {inner: {id: 1}, debug: true});
-        expect(!r.ok && r.path).toEqual(['debug']);
-    });
-
-    it('a nested exact Fields inside a default one localizes deep', () => {
-        const outer = Fields({inner: Fields({id: NumberContracts.Integer()}, {extra: 'reject'})});
+    it('an open outer object does not open a nested Fields', () => {
+        const outer = Fields({inner: Fields({id: NumberContracts.Integer()})}, {extra: 'allow'});
         expect(outer.predicate({inner: {id: 1}, other: 1})).toBe(true);
         const r = Verify.check(outer, 'o', {inner: {id: 1, debug: true}});
         expect(!r.ok && r.path).toEqual(['inner', 'debug']);
     });
 
-    it('Nullable(exact Fields) keeps the refusal', () => {
-        const d = NullableContracts.Nullable(Fields({id: NumberContracts.Integer()}, {extra: 'reject'}));
+    it('an exact outer object does not close a nested open Fields', () => {
+        const outer = Fields({inner: Fields({id: NumberContracts.Integer()}, {extra: 'allow'})});
+        expect(outer.predicate({inner: {id: 1, debug: true}})).toBe(true);
+        const r = Verify.check(outer, 'o', {inner: {id: 1}, debug: true});
+        expect(!r.ok && r.path).toEqual(['debug']);
+    });
+
+    it('Nullable(Fields) keeps the refusal', () => {
+        const d = NullableContracts.Nullable(Fields({id: NumberContracts.Integer()}));
         expect(d.predicate(null)).toBe(true);
         expect(d.predicate({id: 1, debug: 1})).toBe(false);
     });
 });
 
 describe('Fields — exact refusals through contract() verdicts', () => {
-    const Item = Fields({id: NumberContracts.Integer()}, {extra: 'reject'});
+    const Item = Fields({id: NumberContracts.Integer()});
 
     it('band "params": the caller sent the extra key', () => {
         const f = contract.checked({params: [ArrayContracts.ArrayOf(Item)]}, (_items: unknown) => 'ok');
@@ -202,18 +206,32 @@ describe('Fields — exact refusals through contract() verdicts', () => {
 
 describe('Fields — JSON round trip and rehydration', () => {
     it('an exact descriptor round-trips and still refuses extras', () => {
-        const d = Fields(spec(), {extra: 'reject'});
+        const d = Fields(spec());
         const back = constraintFromJSON(JSON.parse(JSON.stringify(d)));
-        expect(JSON.stringify(back)).toBe(JSON.stringify(d));
+        expect(JSON.stringify(back)).toBe(EXACT_JSON);
         expect(back.predicate({id: 'a'})).toBe(true);
         expect(back.predicate({id: 'a', debug: 1})).toBe(false);
         expect(back.schema?.()).toEqual(d.schema?.());
     });
 
-    it('a stored extra: "allow" is refused: the default is stored only as an omitted key', () => {
+    it('an open descriptor round-trips and still accepts extras', () => {
+        const d = Fields(spec(), {extra: 'allow'});
+        const back = constraintFromJSON(JSON.parse(JSON.stringify(d)));
+        expect(JSON.stringify(back)).toBe(JSON.stringify(d));
+        expect(back.predicate({id: 'a', debug: 1})).toBe(true);
+        expect(back.schema?.()).toEqual(d.schema?.());
+    });
+
+    it('stored JSON with no `extra` (a 0.3.0 default included) rehydrates as exact', () => {
+        const back = constraintFromJSON(JSON.parse(EXACT_JSON));
+        expect(back.predicate({id: 'a'})).toBe(true);
+        expect(back.predicate({id: 'a', debug: 1})).toBe(false);
+    });
+
+    it('a stored extra: "reject" (the 0.3.0 exact spelling) is refused, naming the fix', () => {
         const stored = Fields(spec()).toJSON();
-        expect(() => constraintFromJSON({...stored, params: {...stored.params, extra: 'allow'}})).toThrow(
-            /"allow" is not a stored extra mode/,
+        expect(() => constraintFromJSON({...stored, params: {...stored.params, extra: 'reject'}})).toThrow(
+            /0\.3\.0 spelling of an exact object.*remove it/,
         );
     });
 
@@ -232,37 +250,42 @@ describe('Fields — JSON round trip and rehydration', () => {
 });
 
 describe('Fields — schema', () => {
-    it('an exact Fields emits additionalProperties:false; a default one does not', () => {
-        expect(Fields(spec(), {extra: 'reject'}).schema?.()).toEqual({
+    it('a default Fields emits additionalProperties:false; an open one does not', () => {
+        expect(Fields(spec()).schema?.()).toEqual({
             type: 'object',
             properties: {id: {type: 'string', minLength: 1}, name: {type: 'string', minLength: 1}},
             required: ['id'],
             additionalProperties: false,
         });
-        const nested = ArrayContracts.ArrayOf(Fields({id: NumberContracts.Integer()}, {extra: 'reject'}));
+        const nested = ArrayContracts.ArrayOf(Fields({id: NumberContracts.Integer()}));
         expect(nested.schema?.()).toMatchObject({type: 'array', items: {additionalProperties: false}});
-        const open = ArrayContracts.ArrayOf(Fields({id: NumberContracts.Integer()}));
+        const open = ArrayContracts.ArrayOf(Fields({id: NumberContracts.Integer()}, {extra: 'allow'}));
         expect('additionalProperties' in (open.schema?.().items as object)).toBe(false);
     });
 
-    it('a class field carries the exact keyword into the descriptive schema', () => {
-        const ExactBody = CreateFieldDecorator(Fields({id: NumberContracts.Integer()}, {extra: 'reject'}));
+    it('a class field carries the keyword into the descriptive schema only when exact', () => {
+        const ExactBody = CreateFieldDecorator(Fields({id: NumberContracts.Integer()}));
+        const OpenBody = CreateFieldDecorator(Fields({id: NumberContracts.Integer()}, {extra: 'allow'}));
         class Holder {
             @ExactBody
             body: unknown = {id: 1};
+
+            @OpenBody
+            loose: unknown = {id: 1};
         }
-        const schema = schemaForClass(Holder) as {properties: {body: Record<string, unknown>}};
+        const schema = schemaForClass(Holder) as {properties: Record<string, Record<string, unknown>>};
         expect(schema.properties.body.additionalProperties).toBe(false);
+        expect('additionalProperties' in schema.properties.loose).toBe(false);
     });
 
-    it('the tool schema still closes and tightens, writing the keyword once', () => {
-        const inner = Fields({tag: StringContracts.NotEmpty()}); // default: tightened by the projection
+    it('the tool schema closes and tightens both modes, writing the keyword once', () => {
+        const inner = Fields({tag: StringContracts.NotEmpty()}, {extra: 'allow'}); // closed prescriptively
         const schema = toolSchemaFrom({
             name: 'save',
             description: 'Save items.',
             params: {
-                item: Fields({id: NumberContracts.Integer(), meta: inner}, {extra: 'reject'}),
-                list: ArrayContracts.ArrayOf(Fields({id: NumberContracts.Integer()}, {extra: 'reject'})),
+                item: Fields({id: NumberContracts.Integer(), meta: inner}),
+                list: ArrayContracts.ArrayOf(Fields({id: NumberContracts.Integer()})),
             },
         });
         const item = schema.properties.item as Record<string, any>;
@@ -309,7 +332,10 @@ describe('Fields — schema', () => {
         expect(body).toEqual(fragment);
     });
 
-    it('OpenAI strict accepts an exact Fields', () => {
+    it.each([
+        ['exact', undefined],
+        ['open', {extra: 'allow'} as const],
+    ])('OpenAI strict accepts a %s Fields', (_label, options) => {
         const schema = toolSchemaFrom(
             {
                 name: 'save',
@@ -323,7 +349,7 @@ describe('Fields — schema', () => {
                                 optional: true,
                             },
                         },
-                        {extra: 'reject'},
+                        options,
                     ),
                 },
             },
@@ -336,12 +362,13 @@ describe('Fields — schema', () => {
 });
 
 describe('Fields — normal form (DEC-105)', () => {
-    it('{extra: "allow"} and omitted have the same normal form', () => {
-        const a = R.Satisfies(R.Arg(0), Fields(spec(), {extra: 'allow'}));
-        const b = R.Satisfies(R.Arg(0), Fields(spec()));
+    it('omitted and {extra: "reject"} have one normal form; {extra: "allow"} another', () => {
+        const a = R.Satisfies(R.Arg(0), Fields(spec()));
+        const b = R.Satisfies(R.Arg(0), Fields(spec(), {extra: 'reject'}));
         expect(sameNormalForm(a, b)).toBe(true);
-        const c = R.Satisfies(R.Arg(0), Fields(spec(), {extra: 'reject'}));
+        const c = R.Satisfies(R.Arg(0), Fields(spec(), {extra: 'allow'}));
         expect(sameNormalForm(a, c)).toBe(false);
-        expect(normalise(c).predicate({args: [{id: 'a', debug: 1}]})).toBe(false);
+        expect(normalise(a).predicate({args: [{id: 'a', debug: 1}]})).toBe(false);
+        expect(normalise(c).predicate({args: [{id: 'a', debug: 1}]})).toBe(true);
     });
 });

@@ -788,12 +788,13 @@ function tightenObjects(fragment: JsonValue): JsonValue {
     if (typeIncludes(fragment, 'object')) {
         const properties = fragment.properties;
         const additional = fragment.additionalProperties;
-        // A closed DTO (`@Shape`/`@Fields`, incl. a `Nullable(...)` one whose `type` is `['object','null']` —
-        // D-3): carries `properties`, no `additionalProperties` yet → close + require (the null branch stays).
-        // An EXACT `@Fields` (DEC-107) already carries `additionalProperties:false` AND its own `required`: it takes
-        // the same branch, so its properties are still tightened and the keyword is written once. A fragment that is
-        // closed but carries no `required` (a consumer schema) is NOT taken here: synthesising a `required` for it
-        // would claim fields enforcement doesn't require, and 0.2.0 passed it through unchanged.
+        // A fixed-key DTO (`@Shape`, an open `Fields(..., {extra: 'allow'})`, incl. a `Nullable(...)` one whose
+        // `type` is `['object','null']` — D-3): carries `properties`, no `additionalProperties` yet → close (the
+        // prescriptive DEC-055 steer) + require (the null branch stays). An EXACT `Fields` (the default, DEC-114)
+        // already carries `additionalProperties:false` AND its own `required`: it takes the same branch, so its
+        // properties are still tightened and the keyword is written once. A fragment that is closed but carries no
+        // `required` (a consumer schema) is NOT taken here: synthesising a `required` for it would claim fields
+        // enforcement doesn't require, and 0.2.0 passed it through unchanged.
         if (
             isObjectFragment(properties) &&
             (!('additionalProperties' in fragment) ||

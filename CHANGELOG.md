@@ -48,6 +48,19 @@ All notable changes to this project are documented here. The format is based on
   Numeric intervals, code-point lengths, literal text, `OneOf` / `Const` / `Bool`, `Nullable`, `ArrayOf` and `Fields`
   (exact or open) are read; any other descriptor is matched only by identity.
 
+### Changed (breaking)
+
+- **`Fields` is exact by default** (`ObjectContracts.Fields`, also `Contracts.object`, DEC-114). Once every
+  declared field holds, an own enumerable key that `fields` does not declare is refused at its path, and the schema
+  emits `additionalProperties: false`; before, extra keys passed unless `{extra: 'reject'}` was given. The opt-out
+  is `Fields(fields, {extra: 'allow'})`: extra keys pass and the schema emits no `additionalProperties`. Openness
+  applies only to the `Fields` that opts out, not to objects nested in it. `{extra: 'reject'}` still builds, as the
+  default. Stored JSON: the exact default is an omitted `extra` key and the opt-out is `extra: 'allow'`, so a stored
+  0.3.0 default `Fields` now rehydrates as exact, and a stored `extra: 'reject'` throws (remove the key). A
+  `contractDiff` now reports adding a key to an exact returned `Fields` as breaking. `@Shape` is unchanged (open at
+  runtime). Migration: add `{extra: 'allow'}` to each `Fields` that must accept undeclared keys, regenerate
+  stored descriptors and contract snapshots, and drop `{extra: 'reject'}` where you like.
+
 ### Changed
 
 - **`CheckResult` failures gain an `expectation` key** (the checked descriptor's `describe()`). A test that asserts

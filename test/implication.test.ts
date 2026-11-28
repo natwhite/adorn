@@ -256,7 +256,11 @@ describe('Nullable, ArrayOf, Fields', () => {
     });
 
     it('reads Fields presence: required, optional, and absent', () => {
-        expect(verdict(O.Fields({a: S.Str(), b: S.Str()}), O.Fields({a: S.Str()}))).toBe('implies');
+        // Width subtyping needs an OPEN consumer (DEC-114): an exact one refuses the producer's `b`.
+        expect(verdict(O.Fields({a: S.Str(), b: S.Str()}), O.Fields({a: S.Str()}, {extra: 'allow'}))).toBe(
+            'implies',
+        );
+        expect(witnessOf(O.Fields({a: S.Str(), b: S.Str()}), O.Fields({a: S.Str()}))).toHaveProperty('b');
         expect(
             witnessOf(O.Fields({a: {descriptor: S.Str(), optional: true}}), O.Fields({a: S.Str()})),
         ).toEqual({});
@@ -266,10 +270,10 @@ describe('Nullable, ArrayOf, Fields', () => {
         expect(witnessOf(O.Fields({a: N.Between(0, 10)}), O.Fields({a: N.Between(0, 5)}))).toEqual({a: 10});
     });
 
-    it('reads exact against open objects (DEC-107)', () => {
-        const open = O.Fields({a: S.Str()});
-        const exact = O.Fields({a: S.Str()}, {extra: 'reject'});
-        const withB = O.Fields({a: S.Str(), b: {descriptor: N.Integer(), optional: true}});
+    it('reads exact (the default, DEC-114) against open objects (DEC-107)', () => {
+        const open = O.Fields({a: S.Str()}, {extra: 'allow'});
+        const exact = O.Fields({a: S.Str()});
+        const withB = O.Fields({a: S.Str(), b: {descriptor: N.Integer(), optional: true}}, {extra: 'allow'});
         expect(verdict(exact, open)).toBe('implies');
         const extra = witnessOf(open, exact) as Record<string, unknown>;
         expect(Object.keys(extra).length).toBeGreaterThan(1);
@@ -278,10 +282,7 @@ describe('Nullable, ArrayOf, Fields', () => {
         // An exact object cannot carry `b` at all, so the consumer's `b` is never read.
         expect(verdict(exact, withB)).toBe('implies');
         expect(
-            witnessOf(
-                O.Fields({a: S.Str(), b: {descriptor: S.Str(), optional: true}}, {extra: 'reject'}),
-                exact,
-            ),
+            witnessOf(O.Fields({a: S.Str(), b: {descriptor: S.Str(), optional: true}}), exact),
         ).toHaveProperty('b');
     });
 });
@@ -322,9 +323,14 @@ describe('descriptors with no reader, and witnesses the real predicates refuse',
 
     it('keeps a stored Fields with an extra mode the definition refuses opaque, never exact', () => {
         const stack = [{kind: 'string', constraint: 'string', params: {}}];
-        const allow = {kind: 'generic', constraint: 'fields', params: {fields: {a: {stack}}, extra: 'allow'}};
-        const exact = O.Fields({a: S.Str()}, {extra: 'reject'});
-        expect(fragmentImplies(allow as never, exact).verdict).toBe('unknown');
+        // `'reject'` is the 0.3.0 stored spelling of an exact object; since DEC-114 the definition refuses it.
+        const legacy = {
+            kind: 'generic',
+            constraint: 'fields',
+            params: {fields: {a: {stack}}, extra: 'reject'},
+        };
+        const exact = O.Fields({a: S.Str()});
+        expect(fragmentImplies(legacy as never, exact).verdict).toBe('unknown');
     });
 
     it('reads an identity that is not registered as an atom with no predicate', () => {
@@ -373,9 +379,10 @@ const POOL: Array<[string, D]> = [
     ['Nullable(Integer)', NullableContracts.Nullable(N.Integer())],
     ['ArrayOf(Integer)', A.ArrayOf(N.Integer())],
     ['ArrayOf(Finite,1..2)', A.ArrayOf(N.Finite(), {minItems: 1, maxItems: 2})],
-    ['Fields{a}', O.Fields({a: N.Integer()})],
-    ['Fields{a?}', O.Fields({a: {descriptor: N.Integer(), optional: true}})],
-    ['Fields{a} exact', O.Fields({a: N.Integer()}, {extra: 'reject'})],
+    ['Fields{a} open', O.Fields({a: N.Integer()}, {extra: 'allow'})],
+    ['Fields{a?} open', O.Fields({a: {descriptor: N.Integer(), optional: true}}, {extra: 'allow'})],
+    ['Fields{a} exact', O.Fields({a: N.Integer()})],
+    ['Fields{a?} exact', O.Fields({a: {descriptor: N.Integer(), optional: true}})],
     ['even', even({})],
 ];
 
