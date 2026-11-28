@@ -6,12 +6,11 @@
  * - **`Dictionary(value)`** — an OPEN map (`Record<string, V>`): arbitrary string keys, every value
  *   satisfying `value`. Projects to `{type:'object', additionalProperties:<value schema>}` — open by
  *   construction. This is the shape a `Record<string,string>` tool argument needs (round-2 §2).
- * - **`Shape(FieldClass)`** — a CLOSED DTO: the fixed set of `@Contract`ed fields on `FieldClass`, each
- *   validated by its own field constraints. Projects (descriptively) to `{type:'object', properties}`;
- *   the prescriptive tool schema tightens it to `required` + `additionalProperties:false` (DEC-055).
- *   It reads `FieldClass`'s field contracts at authoring time (DEC-007 ordering) via a `Core` registry
- *   read that takes a constructor — no decorator types, so DEC-012-clean (the layering guard forbids only
- *   `Adapters/` imports).
+ * - **`Fields({...})`** — a fixed-key object, EXACT by default (DEC-114). **`Shape(FieldClass)`** builds
+ *   the same `Fields` data from a class's declared fields (DEC-116), so a class-sourced and a literal
+ *   object are one stored form. `Shape` reads `FieldClass`'s field contracts at authoring time (DEC-007
+ *   ordering) via a `Core` registry read that takes a constructor — no decorator types, so DEC-012-clean
+ *   (the layering guard forbids only `Adapters/` imports).
  *
  * Both ride `kind:'generic'` (as `arrayOf`/`oneOf` do) and both are TOTAL (BUG-4): the predicate gates
  * `value` to a plain object — rejecting `null`, an array, or a non-object — before touching any entry.
@@ -34,7 +33,11 @@ import {
     Predicate,
     SerializedConstraint,
 } from '../Core/Descriptor';
-import {getFieldContractsForClass} from '../Core/ContractRegistry';
+import {
+    getEffectiveFieldOptional,
+    getFieldContractsForClass,
+    getOptionalFieldKeys,
+} from '../Core/ContractRegistry';
 
 /** A plain (non-null, non-array) object — the container gate both object kinds apply first (BUG-4). */
 const isPlainObjectValue = (value: unknown): value is {[key: string]: unknown} =>
@@ -123,39 +126,10 @@ export function Dictionary<V>(
     >;
 }
 
-// ---------------------------------------------------------------------------
-// @Shape — a closed DTO over another class's field contracts (DEC-055)
-// ---------------------------------------------------------------------------
-
-/**
- * The modelled class's field contracts, flattened to data: each instance field name mapped to its
- * serialised constraint stack. Read once at authoring time by {@link Shape}.
- */
-export interface ShapeParams extends JsonObject {
-    fields: {[name: string]: SerializedConstraint[]};
-}
-
-const isShape = (params: Readonly<ShapeParams>): Predicate => {
-    // Rebuild each field's predicate stack ONCE (DEC-050), not per call.
-    const fieldPredicates: Array<[string, Predicate[]]> = Object.keys(params.fields).map(name => [
-        name,
-        params.fields[name].map(serialized => constraintFromJSON(serialized).predicate),
-    ]);
-    return (value: unknown) => {
-        if (!isPlainObjectValue(value)) return false;
-        // Every field's stack must hold on value[name]. A MISSING field is `undefined`, which the total
-        // field predicates (BUG-4) reject — so every contracted field is required (present AND valid),
-        // matching the tool schema's `required: <all fields>` exactly (DEC-055, no drift).
-        return fieldPredicates.every(([name, predicates]) =>
-            predicates.every(predicate => predicate(value[name])),
-        );
-    };
-};
-
 /**
  * A field's schema fragment, self-contained (DEC-012): rebuild each of the field's constraints' own
  * `schema()` and conjoin with `allOf` — never the projection's `mergeFragments`. A single constraint
- * contributes its fragment directly (so a nested `@Shape`/`@Dictionary` field stays a recursible
+ * contributes its fragment directly (so a nested `Fields`/`@Dictionary` field stays a recursible
  * `{type:'object',…}` the tool tightener can descend); `{}` is the hookless floor.
  */
 function fieldFragment(serialized: SerializedConstraint[]): JsonObject {
@@ -165,83 +139,6 @@ function fieldFragment(serialized: SerializedConstraint[]): JsonObject {
     });
     if (fragments.length === 1) return fragments[0];
     return {allOf: fragments};
-}
-
-export const shapeConstraint = defineConstraint<ShapeParams>({
-    kind: 'generic',
-    constraint: 'shape',
-    derive: isShape,
-    // First failing FIELD (DEC-060): same field-then-stack order as `isShape`'s nested `every`. The stack
-    // index is NOT a path segment (it is the same field); a nested compositional field deepens the path.
-    locate: params => {
-        const fields = Object.keys(params.fields).map(
-            name => [name, params.fields[name].map(serialized => constraintFromJSON(serialized))] as const,
-        );
-        return (value: unknown) => {
-            if (!isPlainObjectValue(value)) return undefined;
-            for (const [name, descriptors] of fields) {
-                for (const descriptor of descriptors) {
-                    if (!descriptor.predicate(value[name])) {
-                        const sub = descriptor.locate ? descriptor.locate(value[name]) : undefined;
-                        return sub
-                            ? {
-                                  path: [name, ...(sub.path ?? [])],
-                                  expected: sub.expected ?? descriptor.describe(),
-                                  ...(sub.rejectedBy ? {rejectedBy: sub.rejectedBy} : {}),
-                              }
-                            : {
-                                  path: [name],
-                                  expected: descriptor.describe(),
-                                  rejectedBy: descriptor.toJSON(),
-                              };
-                    }
-                }
-            }
-            return undefined;
-        };
-    },
-    describe: params => `an object with fields ${Object.keys(params.fields).join(', ')}`,
-    schema: params => {
-        // DESCRIPTIVE, under-claim (DEC-029): `properties` only, NO `required`/`additionalProperties`.
-        // The prescriptive tool projection tightens recursively (DEC-055); `schemaForClass` leaves it open.
-        const properties: JsonObject = {};
-        Object.keys(params.fields).forEach(name => {
-            properties[name] = fieldFragment(params.fields[name]);
-        });
-        return {type: 'object', properties};
-    },
-});
-
-/**
- * A descriptor validating an object against the `@Contract`ed **instance** fields of `FieldClass`.
- *
- * Reads `FieldClass`'s field contracts NOW (DEC-007 ordering — decorate `FieldClass` first, earlier in
- * module order). Statics are excluded (a DTO's shape is its instance fields); inheritance is honoured
- * (`getFieldContractsForClass` resolves the DEC-021 union). A class with no contracted instance field is
- * an authoring error and **throws** — an empty shape would project to an object schema that accepts
- * anything, the "looks complete, isn't" failure DEC-006/DEC-016 reject (the review's MAJOR-3).
- */
-export function Shape<T = unknown>(
-    fieldClass: (abstract new (...args: any[]) => T) | Function,
-): ConstraintDescriptor<ShapeParams, T> {
-    if (typeof fieldClass !== 'function') {
-        throw new TypeError('Shape: expected a class (constructor function) whose fields carry contracts');
-    }
-    const fields: {[name: string]: SerializedConstraint[]} = {};
-    getFieldContractsForClass(fieldClass)
-        .filter(entry => !entry.isStatic)
-        .forEach(entry => {
-            const serialized = entry.contract.constraints.map(constraint => constraint.toJSON());
-            if (serialized.length > 0) fields[String(entry.key)] = serialized;
-        });
-    if (Object.keys(fields).length === 0) {
-        throw new TypeError(
-            `Shape: ${fieldClass.name || '(anonymous class)'} has no contracted instance fields to ` +
-                'model. Decorate its fields (e.g. @Enforce / CreateFieldDecorator) and make sure the ' +
-                'class is defined before @Shape reads it (DEC-007).',
-        );
-    }
-    return shapeConstraint({fields}) as ConstraintDescriptor<ShapeParams, T>;
 }
 
 // ---------------------------------------------------------------------------
@@ -257,10 +154,10 @@ type SerializedField = {
 };
 
 /**
- * The modelled fields, flattened to data. Unlike {@link ShapeParams} (all-required, class-sourced), a
- * `Fields` carries per-field `optional`/`description`/`default`, so an object LITERAL — the commonest shape,
- * including every HTTP body and every optional-arg tool call — is ONE declaration for both the validator and
- * the tool schema (round-4 §2.1).
+ * The modelled fields, flattened to data. A `Fields` carries per-field `optional`/`description`/`default`, so
+ * an object LITERAL — the commonest shape, including every HTTP body and every optional-arg tool call — is ONE
+ * declaration for both the validator and the tool schema (round-4 §2.1). `Shape(FieldClass)` builds the same
+ * params from a class (DEC-116).
  */
 export interface FieldsParams extends JsonObject {
     fields: {[name: string]: SerializedField};
@@ -382,7 +279,7 @@ const isFields = (params: Readonly<FieldsParams>): Predicate => {
         }
         // By default the object is EXACT (DEC-114): an own enumerable key `fields` does not declare is refused; a
         // declared optional key, present or absent, is never extra. An OPEN one (`extra: 'allow'`) lets extra keys
-        // pass (width subtyping, as `isShape`).
+        // pass (width subtyping).
         return !exact || firstExtraKey(value, declared) === undefined;
     };
 };
@@ -453,7 +350,7 @@ export const fieldsConstraint = defineConstraint<FieldsParams>({
         // Emits its OWN `required` = the non-optional subset. The tool projection's `tightenObjects` respects
         // it (adds `additionalProperties:false`, closes recursively); descriptively it is an HONEST necessary
         // condition — `isFields` rejects a value missing a required field, so nested `required` never rejects a
-        // value enforcement accepts (the narrow DEC-029 refinement, DEC-067). `@Shape` differs — see Q-33.
+        // value enforcement accepts (the narrow DEC-029 refinement, DEC-067). A `Shape` is a `Fields` (DEC-116).
         const properties: JsonObject = {};
         const required: string[] = [];
         Object.keys(params.fields).forEach(name => {
@@ -499,19 +396,7 @@ export function Fields<const T extends Record<string, FieldSpec>>(
             'Fields: expected an object mapping field names to a descriptor, a stack, or a spec',
         );
     }
-    if (
-        options !== undefined &&
-        (options === null || typeof options !== 'object' || Array.isArray(options))
-    ) {
-        throw new TypeError("Fields: options must be an object such as {extra: 'allow'}");
-    }
-    const extra: unknown = options?.extra;
-    if (extra !== undefined && extra !== 'allow' && extra !== 'reject') {
-        throw new TypeError(
-            `Fields: unknown extra mode ${typeof extra === 'string' ? JSON.stringify(extra) : String(extra)}. ` +
-                "Use 'allow' (extra keys pass) or 'reject' (an exact object, the default).",
-        );
-    }
+    const open = isOpenOption('Fields', options);
     const serialized: {[name: string]: SerializedField} = {};
     Object.keys(fields).forEach(name => {
         serialized[name] = normalizeFieldSpec(name, fields[name]);
@@ -522,10 +407,35 @@ export function Fields<const T extends Record<string, FieldSpec>>(
                 'an accept-anything schema (DEC-006/DEC-016).',
         );
     }
-    // `extra` is stored only when it changes the meaning (DEC-114): the exact default is an omitted key.
-    return fieldsConstraint(
-        extra === 'allow' ? {fields: serialized, extra: 'allow'} : {fields: serialized},
-    ) as ConstraintDescriptor<FieldsParams, FieldsOut<T>>;
+    return fieldsConstraint(fieldsParams(serialized, open)) as ConstraintDescriptor<
+        FieldsParams,
+        FieldsOut<T>
+    >;
+}
+
+/** `extra` is stored only when it changes the meaning (DEC-114): the exact default is an omitted key. */
+const fieldsParams = (fields: {[name: string]: SerializedField}, open: boolean): FieldsParams =>
+    open ? {fields, extra: 'allow'} : {fields};
+
+/**
+ * Validate a `Fields`/`Shape` options argument and read whether it opts out of exactness. Omitted options,
+ * `{}` and `{extra: 'reject'}` are the exact default; `{extra: 'allow'}` is open; anything else throws.
+ */
+function isOpenOption(fn: string, options: FieldsOptions | undefined): boolean {
+    if (
+        options !== undefined &&
+        (options === null || typeof options !== 'object' || Array.isArray(options))
+    ) {
+        throw new TypeError(`${fn}: options must be an object such as {extra: 'allow'}`);
+    }
+    const extra: unknown = options?.extra;
+    if (extra !== undefined && extra !== 'allow' && extra !== 'reject') {
+        throw new TypeError(
+            `${fn}: unknown extra mode ${typeof extra === 'string' ? JSON.stringify(extra) : String(extra)}. ` +
+                "Use 'allow' (extra keys pass) or 'reject' (an exact object, the default).",
+        );
+    }
+    return extra === 'allow';
 }
 
 /** Normalise one field spec to its serialised form, validating every descriptor (DEC-050). */
@@ -569,4 +479,68 @@ function normalizeFieldSpec(name: string, spec: FieldSpec): SerializedField {
         ...(description !== undefined ? {description} : {}),
         ...(defaultValue !== undefined ? {default: defaultValue} : {}),
     };
+}
+
+// ---------------------------------------------------------------------------
+// @Shape — a `Fields` read from a class's declared fields (DEC-055, DEC-116)
+// ---------------------------------------------------------------------------
+
+/**
+ * A descriptor validating an object against the declared **instance** fields of `FieldClass`.
+ *
+ * Since 0.4.0 (DEC-116) a `Shape` IS a `Fields` descriptor: it reads `FieldClass`'s field contracts now
+ * (DEC-007 ordering: decorate `FieldClass` first, earlier in module order) and builds the same data a
+ * `Fields({...})` literal over those fields would, so the two are one stored form, one schema and one
+ * implication reading. The key set is the class's *declared* fields: every instance field that carries a
+ * field constraint (`@Enforce.*`, `@CreateFieldDecorator(...)`), base classes' first (DEC-021). A field with
+ * no decorator leaves no data and is not part of the shape; declare it with a type, e.g.
+ * `@CreateFieldDecorator(Contracts.string.str())`. A field also marked `@Optional()` may be absent.
+ *
+ * The object is EXACT by default, as `Fields` is (DEC-114): an own enumerable key the class does not declare
+ * is refused, localized to that key. `options.extra: 'allow'` opts out (stored as `extra: 'allow'`).
+ * Statics are excluded (a DTO's shape is its instance fields). A class with no declared instance field, a
+ * field marked `@Optional()` with no type, and a symbol-keyed field are authoring errors and **throw**.
+ */
+export function Shape<T = unknown>(
+    fieldClass: (abstract new (...args: any[]) => T) | Function,
+    options?: FieldsOptions,
+): ConstraintDescriptor<FieldsParams, T> {
+    if (typeof fieldClass !== 'function') {
+        throw new TypeError('Shape: expected a class (constructor function) whose fields carry contracts');
+    }
+    const open = isOpenOption('Shape', options);
+    const className = fieldClass.name || '(anonymous class)';
+    const prototype: object | undefined = fieldClass.prototype;
+    const fields: {[name: string]: SerializedField} = {};
+    getFieldContractsForClass(fieldClass)
+        .filter(entry => !entry.isStatic)
+        .forEach(entry => {
+            const stack = entry.contract.constraints.map(constraint => constraint.toJSON());
+            if (stack.length === 0) return;
+            if (typeof entry.key === 'symbol') {
+                throw new TypeError(
+                    `Shape: ${className}.${String(entry.key)} is symbol-keyed. A shape models the string keys ` +
+                        'of a plain object; contract it outside the shape.',
+                );
+            }
+            const optional = prototype !== undefined && getEffectiveFieldOptional(prototype, entry.key);
+            fields[entry.key] = optional ? {stack, optional: true} : {stack};
+        });
+    if (prototype !== undefined) {
+        for (const key of getOptionalFieldKeys(prototype)) {
+            if (typeof key === 'string' && Object.prototype.hasOwnProperty.call(fields, key)) continue;
+            throw new TypeError(
+                `Shape: ${className}.${String(key)} is marked @Optional() but declares no type. Add a field ` +
+                    'constraint that states it, e.g. @CreateFieldDecorator(Contracts.string.str()) (DEC-116).',
+            );
+        }
+    }
+    if (Object.keys(fields).length === 0) {
+        throw new TypeError(
+            `Shape: ${className} has no contracted instance fields to ` +
+                'model. Decorate its fields (e.g. @Enforce / CreateFieldDecorator) and make sure the ' +
+                'class is defined before @Shape reads it (DEC-007).',
+        );
+    }
+    return fieldsConstraint(fieldsParams(fields, open)) as ConstraintDescriptor<FieldsParams, T>;
 }

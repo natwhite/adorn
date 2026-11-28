@@ -96,7 +96,7 @@ const ACCEPTANCE_SAMPLE_SIZE = 200;
 const MULTIPLE_OF_RANGE = 1_000_000;
 
 /**
- * Maximum nesting depth for composite generation (`shape`/`fields`/`dictionary`/`nullable`/`arrayOf`).
+ * Maximum nesting depth for composite generation (`fields`/`dictionary`/`nullable`/`arrayOf`).
  * A validly constructed descriptor is a finite tree — `Shape` reads and *serialises* another class's
  * fields eagerly, so a self-referential cycle cannot be built — but a hand-crafted or pathologically
  * deep `params` graph could recurse without bound. Past this depth the composite declines rather than
@@ -330,38 +330,8 @@ export function arbitraryForConstraint(descriptor: ConstraintDescriptor, depth =
                 note: `Record<string, ${value.strategy} value>`,
             };
         }
-        case 'shape': {
-            if (depth >= MAX_COMPOSITE_DEPTH) return declinedDepth(constraint);
-            const shapeFields = (params as {fields: {[name: string]: SerializedConstraint[]}}).fields;
-            const model: {[name: string]: Arbitrary<unknown>} = {};
-            for (const name of Object.keys(shapeFields)) {
-                // Route each field's stack through the PARAMETER composer, not `arbitraryForConstraint`, so a
-                // stacked field like `[NotEmpty(), Matches(TIME)]` inherits DEC-082's narrowest-base choice.
-                const field = arbitraryForParameter(
-                    shapeFields[name].map(constraintFromJSON),
-                    0,
-                    name,
-                    depth + 1,
-                );
-                if (field.declined || !field.arbitrary) {
-                    // Every contracted field is required (`isShape` rejects a missing/invalid field), so a field
-                    // with no sound generator makes the whole shape ungeneratable.
-                    return {
-                        strategy: 'declined',
-                        arbitrary: null,
-                        constraint,
-                        note: `field '${name}': ${field.note ?? 'declined'}`,
-                    };
-                }
-                model[name] = field.arbitrary;
-            }
-            return {
-                strategy: 'parametric',
-                arbitrary: fc.record(model).filter(descriptor.predicate),
-                constraint,
-                note: `closed object, ${Object.keys(model).length} field(s)`,
-            };
-        }
+        // `Shape(FieldClass)` builds a `fields` descriptor (DEC-116), so a class-sourced object is generated here
+        // too: only declared keys, so an exact object accepts every generated value.
         case 'fields': {
             if (depth >= MAX_COMPOSITE_DEPTH) return declinedDepth(constraint);
             const litFields = (

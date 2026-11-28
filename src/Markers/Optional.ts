@@ -24,6 +24,12 @@
  * effective read is therefore "optional iff marked on ≥1 declaration AND no declaration on the chain
  * requires it"; see {@link getEffectiveParameterOptional} for the full rule and the invariants it pins.
  *
+ * ## On a field (DEC-116)
+ *
+ * `@Optional()` on a class field records into the field optional band. The field's own accessor skips
+ * its checks when the value is `undefined`, and `Shape(FieldClass)` marks the key optional, so a value
+ * may omit it. Resolution is the same required-wins rule (`getEffectiveFieldOptional` in the registry).
+ *
  * ## Record-only
  *
  * Like `@Sensitive`, this installs nothing and never enters an enforcement band directly; it is plain
@@ -31,7 +37,7 @@
  * learns the position *is optional*, never that a decorator named `@Optional` produced the marking.
  */
 
-import {MethodKey, recordParameterOptional} from '../Core/ContractRegistry';
+import {MethodKey, recordFieldOptional, recordParameterOptional} from '../Core/ContractRegistry';
 
 /**
  * The method key a constructor parameter's marking is recorded under. Constructor-parameter decorators
@@ -41,17 +47,28 @@ import {MethodKey, recordParameterOptional} from '../Core/ContractRegistry';
 const CONSTRUCTOR_PARAMETERS: unique symbol = Symbol('adorn.optional.constructor');
 
 /**
- * Mark a parameter as optional (record-only). An absent (`undefined`) argument then satisfies the
- * position, and the tool schema drops it from `required`.
+ * Mark a parameter or a class field as optional (record-only). An absent (`undefined`) value then
+ * satisfies it: on a parameter, the position's checks are skipped and the tool schema drops it from
+ * `required`; on a field (DEC-116), the field's accessor skips its checks for `undefined` and a `Shape`
+ * of the class lets the key be absent (it is still declared, so an exact `Shape` accepts it when present).
+ * A field marked `@Optional` must still carry a field constraint that states its type (for a field
+ * with no further constraint, a bare type such as `@CreateFieldDecorator(Contracts.string.str())`).
  *
- * Must be applied to a parameter — it throws if used anywhere else.
+ * Must be applied to a parameter or a field — it throws on a method or a class.
  */
 export function Optional(): (target: object, propertyKey?: MethodKey, parameterIndex?: number) => void {
     return function (target: object, propertyKey?: MethodKey, parameterIndex?: number): void {
-        if (typeof parameterIndex !== 'number') {
-            throw new TypeError('@Optional() must be applied to a parameter.');
+        if (typeof parameterIndex === 'number') {
+            const key: MethodKey = propertyKey ?? CONSTRUCTOR_PARAMETERS;
+            recordParameterOptional(target, key, parameterIndex);
+            return;
         }
-        const key: MethodKey = propertyKey ?? CONSTRUCTOR_PARAMETERS;
-        recordParameterOptional(target, key, parameterIndex);
+        // A legacy property decorator receives (target, key) and no third argument; a method or accessor
+        // decorator receives its descriptor there, and a class decorator no key.
+        if (propertyKey !== undefined && parameterIndex === undefined) {
+            recordFieldOptional(target, propertyKey);
+            return;
+        }
+        throw new TypeError('@Optional() must be applied to a parameter or a field.');
     };
 }

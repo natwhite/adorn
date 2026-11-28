@@ -54,9 +54,13 @@ Verify.check(items, 'items', [{id: 1}, {id: 2, debug: true}]);
 
 Pass `{extra: 'allow'}` to let one object carry extra keys: `{id, debug}` then passes, and its schema emits no
 `additionalProperties`. Openness belongs to the one `Fields` that opts out, not to the objects nested in it. The tool
-schema closes every object anyway (producer-steering, as for `@Shape`), so an open `Fields` reads the same there as
-an exact one. `{extra: 'reject'}` is the same as passing no options. `@Shape` is not affected: it stays open at
-runtime.
+schema closes every object anyway (producer-steering for an open one), so an open `Fields` reads the same there as
+an exact one. `{extra: 'reject'}` is the same as passing no options.
+
+`@Shape(FieldClass)` is the same descriptor built from a class's declared fields, so all of the above holds for it:
+it is exact by default, `@Shape(FieldClass, {extra: 'allow'})` opts out, and its schema carries `required` (every
+declared field not marked `@Optional()`) and, when exact, `additionalProperties: false`. A class field with no field
+decorator is not part of the shape (see [decorators](decorators.md)).
 
 ### String and time fragments
 

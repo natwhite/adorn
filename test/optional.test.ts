@@ -364,9 +364,15 @@ describe('@Default (DEC-051)', () => {
 // ---------------------------------------------------------------------------
 
 describe('@Optional / @Default reject non-parameter placement', () => {
-    it('@Optional throws when not applied to a parameter', () => {
-        expect(() => (Optional() as (t: object, k?: string) => void)({}, 'method')).toThrow(
-            /must be applied to a parameter/,
+    it('@Optional throws on a method (descriptor third argument) or a class (no key)', () => {
+        // A field is a valid placement since DEC-116 (see shape-exact.test.ts); a method decorator receives its
+        // property descriptor as the third argument, and a class decorator no key.
+        const method = Optional() as unknown as (t: object, k: string, d: PropertyDescriptor) => void;
+        expect(() => method({}, 'method', {value: () => undefined})).toThrow(
+            /must be applied to a parameter or a field/,
+        );
+        expect(() => (Optional() as unknown as (t: object) => void)(class {})).toThrow(
+            /must be applied to a parameter or a field/,
         );
     });
 

@@ -186,7 +186,8 @@ too: `All` is proved when every child is, `Any` when one is. On the side the fac
 new `ensures`), only `All` contributes its children's facts; an `Any` states no single fact, so it is left out.
 Two clauses with the same normal form (`normalise`) match, and `a < b` gives `a <= b`.
 
-Any other descriptor (a pattern, a format, `MultipleOf`, `Dictionary`, `Shape`, one of your own from
+A `Shape(FieldClass)` is a `Fields` descriptor (DEC-116), so it is read as an object like any `Fields`. Any other
+descriptor (a pattern, a format, `MultipleOf`, `Dictionary`, one of your own from
 `defineConstraint`) is read only by identity: the same descriptor (the same JSON) on both sides is compatible,
 and anything else is either shown breaking by a checked witness or `unknown`. Never compatible because nothing said
 otherwise.

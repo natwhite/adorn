@@ -193,12 +193,15 @@ const ArrayOf = (item: ConstraintDescriptor, options?: {minItems?: number; maxIt
 const Dictionary = (value: ConstraintDescriptor) => constraintDecorator(Objects.Dictionary(value));
 
 /**
- * A closed DTO: an object validated against the `@Contract`ed instance fields of `fieldClass`. Projects
- * (descriptively) to `{type:'object', properties}`; a tool schema tightens it to `required` +
- * `additionalProperties:false` (DEC-055). `fieldClass` must be decorated *before* `@Shape` reads it
- * (DEC-007); a class with no contracted instance field throws. See `src/Contracts/object.ts`.
+ * An exact DTO: an object validated against the declared instance fields of `fieldClass` (each field that
+ * carries a field constraint; an `@Optional()` one may be absent), refusing an undeclared key unless
+ * `options.extra` is `'allow'` (DEC-116). It is a `Fields` descriptor, so it projects to
+ * `{type:'object', properties, required, additionalProperties:false}`. `fieldClass` must be decorated
+ * *before* `@Shape` reads it (DEC-007); a class with no contracted instance field throws. See
+ * `src/Contracts/object.ts`.
  */
-const Shape = (fieldClass: Function) => constraintDecorator(Objects.Shape(fieldClass));
+const Shape = (fieldClass: Function, options?: Objects.FieldsOptions) =>
+    constraintDecorator(Objects.Shape(fieldClass, options));
 
 // ---------------------------------------------------------------------------
 // Nullable combinator (DEC-056) — @Nullable

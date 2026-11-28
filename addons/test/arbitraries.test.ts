@@ -15,7 +15,9 @@ import * as Strings from '../../src/Contracts/string';
 import * as Enums from '../../src/Contracts/enum';
 import * as Arrays from '../../src/Contracts/array';
 import {Nullable} from '../../src/Contracts/nullable';
-import {Dictionary, Fields, shapeConstraint} from '../../src/Contracts/object';
+import {Dictionary, Fields, Shape} from '../../src/Contracts/object';
+import {CreateFieldDecorator} from '../../src/Adapters/legacy/FieldDecoratorFactory';
+import {Optional} from '../../src/Markers/Optional';
 import {arbitraryForConstraint, arbitraryForParameter} from './arbitraries';
 
 const SAMPLES = 500;
@@ -388,26 +390,47 @@ describe('dictionary recurses through the value generator (open Record<string, V
     });
 });
 
-describe('shape generates a closed object over its fields (DEC-055)', () => {
-    it('generates objects with every contracted field present and valid', () => {
-        const descriptor = shapeConstraint({
-            fields: {
-                name: [Strings.NotEmpty().toJSON()],
-                age: [Numbers.GreaterThanEqual(0).toJSON(), Numbers.Integer().toJSON()],
-            },
-        });
+describe('Shape generates an exact object over its declared fields (DEC-055, DEC-116)', () => {
+    it('generates objects with every contracted field present and valid, and no other key', () => {
+        class Person {
+            @CreateFieldDecorator(Strings.NotEmpty()) name!: string;
+            @CreateFieldDecorator(Numbers.GreaterThanEqual(0))
+            @CreateFieldDecorator(Numbers.Integer())
+            age!: number;
+        }
+        const descriptor = Shape(Person);
         const result = arbitraryForConstraint(descriptor);
         expect(result.strategy).toBe('parametric');
         assertAllAccepted(result.arbitrary!, descriptor.predicate);
         const values = fc.sample(result.arbitrary!, {numRuns: 50, seed: 2}) as Array<Record<string, unknown>>;
         expect(values.every(o => typeof o.name === 'string' && typeof o.age === 'number')).toBe(true);
+        expect(values.every(o => Object.keys(o).every(key => key === 'name' || key === 'age'))).toBe(true);
+    });
+
+    it('sometimes omits an @Optional field and still generates only accepted values', () => {
+        class Profile {
+            @CreateFieldDecorator(Strings.NotEmpty()) id!: string;
+            @Optional() @CreateFieldDecorator(Strings.Str()) nickname?: string;
+        }
+        const descriptor = Shape(Profile);
+        const result = arbitraryForConstraint(descriptor);
+        assertAllAccepted(result.arbitrary!, descriptor.predicate);
+        const values = fc.sample(result.arbitrary!, {numRuns: SAMPLES, seed: 8}) as Array<
+            Record<string, unknown>
+        >;
+        expect(values.every(o => 'id' in o)).toBe(true);
+        expect(values.some(o => !('nickname' in o))).toBe(true);
+        expect(values.some(o => 'nickname' in o)).toBe(true);
     });
 
     it('routes a stacked field through the parameter composer — no DEC-082 starvation inside a shape', () => {
         const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
-        const descriptor = shapeConstraint({
-            fields: {at: [Strings.NotEmpty().toJSON(), Strings.Matches(TIME).toJSON()]},
-        });
+        class Slot {
+            @CreateFieldDecorator(Strings.NotEmpty())
+            @CreateFieldDecorator(Strings.Matches(TIME))
+            at!: string;
+        }
+        const descriptor = Shape(Slot);
         const result = arbitraryForConstraint(descriptor);
         expect(result.arbitrary).not.toBeNull();
         assertAllAccepted(result.arbitrary!, descriptor.predicate);
@@ -416,13 +439,11 @@ describe('shape generates a closed object over its fields (DEC-055)', () => {
     });
 
     it('declines the whole shape when a required field cannot be generated', () => {
-        const descriptor = shapeConstraint({
-            fields: {
-                ok: [Strings.NotEmpty().toJSON()],
-                bad: [bigintOnly('addon-test-og-shape-field').toJSON()],
-            },
-        });
-        const result = arbitraryForConstraint(descriptor);
+        class Bad {
+            @CreateFieldDecorator(Strings.NotEmpty()) ok!: string;
+            @CreateFieldDecorator(bigintOnly('addon-test-og-shape-field')) bad!: bigint;
+        }
+        const result = arbitraryForConstraint(Shape(Bad));
         expect(result.strategy).toBe('declined');
         expect(result.arbitrary).toBeNull();
         expect(result.note).toMatch(/'bad'/);
@@ -471,22 +492,20 @@ describe('fields generates an optional-aware object literal (DEC-065)', () => {
 });
 
 describe('composite nesting is bounded — deep nesting declines, never hangs', () => {
-    it('a shape nested past the depth bound declines cleanly instead of recursing without end', () => {
-        let d: ConstraintDescriptor = shapeConstraint({
-            fields: {leaf: [Numbers.GreaterThanEqual(0).toJSON()]},
-        });
+    it('an object nested past the depth bound declines cleanly instead of recursing without end', () => {
+        let d: ConstraintDescriptor = Fields({leaf: Numbers.GreaterThanEqual(0)});
         for (let i = 0; i < 10; i++) {
-            d = shapeConstraint({fields: {nested: [d.toJSON()]}});
+            d = Fields({nested: d});
         }
         const result = arbitraryForConstraint(d);
         expect(result.strategy).toBe('declined');
         expect(result.arbitrary).toBeNull();
     });
 
-    it('a shape within the depth bound still generates soundly', () => {
-        const inner = shapeConstraint({fields: {v: [Numbers.Integer().toJSON()]}});
-        const middle = shapeConstraint({fields: {inner: [inner.toJSON()]}});
-        const outer = shapeConstraint({fields: {middle: [middle.toJSON()]}});
+    it('an object within the depth bound still generates soundly', () => {
+        const inner = Fields({v: Numbers.Integer()});
+        const middle = Fields({inner});
+        const outer = Fields({middle});
         const result = arbitraryForConstraint(outer);
         expect(result.arbitrary).not.toBeNull();
         assertAllAccepted(result.arbitrary!, outer.predicate);

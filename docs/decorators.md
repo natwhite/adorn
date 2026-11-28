@@ -111,9 +111,27 @@ violation, never a bare `TypeError`) — which matters because a fuzzer feeds it
   fragment>, …}`, nests, and round-trips through JSON.
 - **`@Dictionary(value)`** — an **open** map (`Record<string, V>`): arbitrary string keys, every value
   satisfying an inner descriptor. Projects to `{type:'object', additionalProperties: <value fragment>}`.
-- **`@Shape(FieldClass)`** — a DTO validated against another class's `@Contract`ed instance fields. Extra keys pass at runtime; only the prescriptive tool schema closes it (DEC-055). For a runtime-exact object use `Fields(...)`, which is exact by default (DEC-114).
-  `toolSchemaForMethod` tightens it recursively (`required` = every field, `additionalProperties: false`),
-  descending array items and dictionary values.
+- **`@Shape(FieldClass, {extra?})`** — an **exact** DTO validated against another class's declared instance
+  fields (DEC-116). It is the same descriptor as a `Fields({...})` literal over those fields: every declared
+  field is required unless it is marked `@Optional()`, and an own key the class does not declare is refused
+  at its path (`{x, y, z}` fails `@Shape(Point)` at `['z']`). Pass `{extra: 'allow'}` to let extra keys pass.
+  It projects to `{type:'object', properties, required, additionalProperties: false}` (no
+  `additionalProperties` when open), and `toolSchemaForMethod` tightens nested objects recursively, descending
+  array items and dictionary values.
+  - **The key set is the fields that carry a field decorator.** An undecorated field leaves no data, so it is
+    not part of the shape and a value carrying it is refused. Declare every field with its type; a field with
+    no further rule takes a bare type, and an optional one adds `@Optional()`:
+
+    ```ts
+    class Event {
+        @Enforce.notEmpty() id!: string;
+        @CreateFieldDecorator(Contracts.string.str()) createdAt!: string;
+        @Optional() @CreateFieldDecorator(Contracts.string.str()) note?: string;
+    }
+    ```
+
+    A subclass's shape is its base fields plus its own. A field marked `@Optional()` with no type, and a
+    symbol-keyed field, throw when `Shape` reads the class.
 - **`@Nullable(item)`** — a compositional combinator widening any constraint to also accept `null`, distinct
   from `@Optional`'s "may be absent". Stays *required* in a tool schema (the model must send a value or explicit
   `null`).
@@ -163,7 +181,9 @@ every declaration on its prototype chain, and may only *strengthen*, never weake
 
 - **`@Optional` / `@Default(value)`** — enforcement-aware. `@Optional` makes an *absent* (`undefined`) argument
   satisfy the position (dropped from the tool schema's `required`); `@Default` annotates a JSON default and
-  implies `@Optional`. Inheritance is **required-wins**.
+  implies `@Optional`. Inheritance is **required-wins**. `@Optional()` also goes on a class field (DEC-116):
+  the field's accessor then accepts `undefined`, and a `@Shape` of the class lets the key be absent. The field
+  still needs a field constraint that states its type.
 - **`@Describe('…')` / `@Tool('…')`** — pure annotation. `@Describe` is the sole source of a property's
   `description`; `@Tool` is the method/tool description. Both flow into docs.
 

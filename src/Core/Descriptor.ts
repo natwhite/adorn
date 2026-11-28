@@ -336,6 +336,16 @@ export function getConstraintIdentities(): string[] {
 }
 
 /**
+ * Built-in identities a past release stored and this one no longer defines, each with the fix to name when
+ * stored JSON still carries it (an unknown identity's generic message would send the reader to an import).
+ */
+const RETIRED_IDENTITIES: {readonly [identity: string]: string} = Object.freeze({
+    shape:
+        "Since 0.4.0 Shape(FieldClass) is stored as a 'fields' descriptor (an exact object by default). " +
+        'Regenerate the stored descriptor or snapshot from the class (DEC-116).',
+});
+
+/**
  * Rebuild an enforceable descriptor from its serialised form.
  *
  * The predicate is re-derived from the round-tripped `params`, so a rehydrated descriptor
@@ -349,6 +359,12 @@ export function constraintFromJSON<P extends ConstraintParams = ConstraintParams
     }
     const definition = definitions.get(serialized.constraint);
     if (!definition) {
+        if (Object.prototype.hasOwnProperty.call(RETIRED_IDENTITIES, serialized.constraint)) {
+            throw new Error(
+                `constraintFromJSON: '${serialized.constraint}' is a retired constraint identity. ` +
+                    RETIRED_IDENTITIES[serialized.constraint],
+            );
+        }
         throw new Error(
             `constraintFromJSON: unknown constraint identity '${serialized.constraint}'. ` +
                 'The module defining it must be imported before its descriptors can be rehydrated.',
