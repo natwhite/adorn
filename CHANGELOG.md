@@ -37,16 +37,31 @@ All notable changes to this project are documented here. The format is based on
   checks of both versions, and the direction: `narrowed-input` or `widened-output`), or `unknown` (with the reason).
   `contractSnapshot` turns a `contract()` function, a `ContractSpec`, or a decorated method into plain JSON, so a
   stored release can be diffed against the current code. Closures and `Old(...)` clauses are never proved. Two
-  descriptors can also be diffed, as an input or (`{as: 'output'}`) a return. `ContractSnapshot.arity` (the declared
-  parameter count, read from the function's source) is `number | null`: `null` when the source cannot bound it (a
-  rest parameter, `arguments`, a bound or native function, a `ContractSpec` alone, or a parameter list the scan cannot
-  read with certainty), and then any later position may receive any value. A position the old contract's own
-  clauses read (an `Arg(k)` in a relation) is one old callers pass, whatever the arity; a closure clause may read
-  any. Guide: `docs/contract-diff.md`.
+  descriptors can also be diffed, as an input or (`{as: 'output'}`) a return. A snapshot records the signature
+  enforcement applies (`arity`) and what it does with extra arguments (`extraArgs`), so what an old caller passes is
+  read from the old version's enforcement, never from a function's source (see Changed). Guide:
+  `docs/contract-diff.md`.
 - **Descriptor implication** (`fragmentImplies` on `adorn/introspection`): whether every value one descriptor (or
   stack) accepts also satisfies another, answered `implies`, `does-not-imply` with a checked witness, or `unknown`.
   Numeric intervals, code-point lengths, literal text, `OneOf` / `Const` / `Bool`, `Nullable`, `ArrayOf` and `Fields`
   (exact or open) are read; any other descriptor is matched only by identity.
+
+### Changed (breaking)
+
+- **A call may not pass more arguments than the contract's signature declares** (DEC-115). The signature is
+  `params` for `contract()` / `contract.checked` (no `params` is a function of no arguments; a `null` slot is a
+  parameter with no descriptor), and for a decorated method the parameters `Function.length` counts plus every
+  position a parameter decorator marks (a constraint, a hand-written check, `@Optional()`, `@Default()`). A call past
+  it (a trailing `undefined` not counted) is refused before the body, in the params band, blaming the caller, with
+  the value-free facts `{constraint: 'signature.arity', params: {max}}`; the verdict's `index` is the first position
+  past the signature. `contract()` with a function whose `length` exceeds `params` now throws at declaration. The
+  opt-out is `extraArgs: 'allow'` on the spec, on `@Contract()` or on `@Validate()` (the type `ContractOptions`).
+  `contractDiff` gains a `signature` input position (dropping a parameter is now breaking), and the source scan
+  behind the arity (`DecoratorFactory.getDeclaredArity`) is gone.
+  **Migration:** give every parameter a `params` slot (`null` when it has no descriptor), mark a defaulted
+  parameter of a decorated method with `@Default(value)` or `@Optional()`, and pass `extraArgs: 'allow'` (or
+  `@Contract({extraArgs: 'allow'})`) where a function is handed extra arguments on purpose, such as a callback
+  given to `Array.prototype.map`.
 
 ### Changed
 

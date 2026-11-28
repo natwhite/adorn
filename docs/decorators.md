@@ -59,7 +59,7 @@ descriptor still has to be authored to match:
 
 A build-time linter that cross-checks the two is a plausible future, but is not shipped.
 
-**Three shapes that surprise new consumers:**
+**Shapes that surprise new consumers:**
 
 - **A TypeScript default value is honoured.** `detect(@GreaterThanEqual(1000) timeoutMs = 30_000)` called as
   `detect()` uses the default rather than throwing — adorn treats any parameter at or after the first defaulted
@@ -69,6 +69,17 @@ A build-time linter that cross-checks the two is a plausible future, but is not 
   `@Default()` explicitly if you must write it. `@Default(x)` is still worth reaching for — after this, its job
   is publishing the default into the generated **schema** (a TS default is invisible to projections), not
   enforcement, which a plain TS default now handles on its own.
+- **A call may not pass more arguments than the signature declares** (DEC-115). An installed method's signature
+  is the parameters `Function.length` counts (those before the first default or rest parameter) plus every
+  position a parameter decorator marks (a constraint, a hand-written check, `@Optional()`, `@Default()`), inherited
+  marks included. A call past it is refused before the body, caller-blamed, with the facts
+  `{constraint: 'signature.arity', params: {max}}`; a trailing `undefined` is not counted. So a default parameter
+  with no decorator, `detect(@GreaterThanEqual(0) page: number, timeoutMs = 30_000)`, is past the signature:
+  `detect(1)` works and `detect(1, 5_000)` is refused, and installing it reports a development diagnostic naming
+  `timeoutMs`. Mark the parameter (`@Default(30_000)` or `@Optional()`), or opt out for the class with
+  `@Contract({extraArgs: 'allow'})` (or one method with `@Validate({extraArgs: 'allow'})`), which lets extra
+  arguments through unchecked, as a method passed as a callback to `Array.prototype.map` needs. A method with no
+  contract at all is not installed, and nothing is enforced on it.
 - **adorn's parameter decorators don't apply to constructor parameters yet** — an adorn limitation, not a
   TypeScript one. Legacy TypeScript *does* allow constructor-parameter decorators; a constructor parameter's
   `propertyKey` is simply `undefined`. adorn's decorator signature types that key as `string | symbol` (and its

@@ -75,53 +75,52 @@ the params and ran it through the real checks of both versions before reporting 
 
 ## What a position is, and when it breaks
 
-- **Input positions** are the new version's: each parameter (`params[i]`) and each `requires` clause
-  (`requires[j]`). Each is checked against everything the old version's input contract says (all of its
-  parameters and clauses). It is breaking when it refuses a call the old version accepts: `narrowed-input`, and
-  the witness is `{args}`.
+- **Input positions** are the new version's: each parameter (`params[i]`), its signature (`signature`, when it
+  refuses extra arguments; see below) and each `requires` clause (`requires[j]`). Each is checked against
+  everything the old version's input contract says (all of its parameters, its signature and its clauses). It is
+  breaking when it refuses a call the old version accepts: `narrowed-input`, and the witness is `{args}`.
 - **Output positions** are the old version's: `returns` and each `ensures` clause (`ensures[j]`). Each is checked
   against everything the new version guarantees, for calls both versions accept. It is breaking when the new
   version allows a result the old one ruled out: `widened-output`, and the witness is `{result, args}`.
 - **The verdict** is `breaking` if any position is, otherwise `unknown` if any position is, otherwise
   `compatible`. A `compatible` verdict means every position was proved.
 
-Arguments past the old version's declared arity are taken to be absent: an old caller does not pass a parameter it
-did not know about. So a new parameter that refuses `undefined` is breaking, and a new `@Optional()` one is not.
-On the input side, removing a parameter, or a constraint on one, is compatible: the new version refuses no call the
-old one accepted. It does not make the output side compatible. An old caller still passes the argument the new
-version stopped declaring, so the output positions are read over the calls the old version accepts, with every
-argument the new version does not check read as any value. If the old version guaranteed `returns >= 0` and the new
-one drops both the second parameter and that guarantee, the diff is `breaking` with a call both versions accept.
-Only the old version's arity says what an old caller passes; the new version's never narrows it.
-
-The old contract's own clauses receive every argument, so "an old caller does not pass it" holds only for a
-position the old contract never reads. What an old caller may pass is therefore the most of: the declared arity, the
-checked parameter positions, and one past the highest `Arg(k)` that any old `requires` or `ensures` relation names,
-nested ones (`All`, `Any`, `Not`, `Implies`) included. A position below that is read from the old contract (any value,
-narrowed by what its parameters and clauses state); only a position at or past it is read as absent. If any old
-`requires` or `ensures` clause is a closure, an `Old(...)` capture, or a relation adorn does not own (a consumer's
-relation is a predicate over the whole `{args}` record), its reads cannot be bounded, and every position past the
-checked ones may receive any value, as with an unknown arity. So
-`contract({requires: [GreaterThan(Arg(1), 0)]}, (a) => a)` against a new version that refuses a positive second
-argument is `breaking`, and so is `@Requires((_a, b) => b > 0) run(a)` against `run(a, @Optional() @GreaterThanEqual(10) b?)`.
-A new `@Optional()` parameter at a position the old contract does not read, with only relation clauses that read
-other positions, stays `compatible`. This rule is applied when two snapshots are diffed, so a snapshot stored as JSON
-is read by it too.
-
-The declared arity is read from the function's source, so a parameter with a default counts
-(`(name, retries = 3) => ...` declares two, although its `length` is 1). When the source cannot bound it, the
-snapshot's `arity` is `null` and a position past the checked ones may receive any value: a rest parameter, a body
-that reads `arguments` (in the body or in a default), a bound or native function, and a `ContractSpec` on its own (a
-spec has no function). The scan is a lexer over the parameter list, not a parser: where it cannot be certain how a
-default reads (a `/` that could be either division or the start of a regular expression, for example), it gives up
-and the arity is `null`, read as any value, rather than guessing a count. It reads ASCII words only, so a parameter
-list with a non-ASCII character, a `\` or a `#` outside a string, template or regular expression (`Δin`,
-`\u{e9}in`, `this.#typeof`, any of which once read as ending in a keyword) is `null` too, as is a source that may
-name `arguments` without spelling it (a unicode escape, a direct `eval`). An unknown arity can only make a position
-`unknown` or `breaking` where an exact one would say `compatible`; it never makes a break look compatible.
-
 Moving a rule between a parameter and a clause is not a change: `params: [N.Between(0, 10)]` and
 `params: [N.Finite()], requires: [R.Satisfies(R.Arg(0), N.Between(0, 10))]` diff as compatible both ways.
+
+## The signature: what an old caller passes
+
+A contract's signature is its typed parameter list (DEC-115): `params` for `contract()` and a `ContractSpec`, and
+for a decorated method the parameters `Function.length` counts plus every position a parameter decorator marks.
+Enforcement refuses a call that passes more arguments than the signature declares (a trailing `undefined` is not
+counted), unless the contract opted out with `extraArgs: 'allow'`. A snapshot records both: `arity` (the signature's
+length) and `extraArgs` (`'refuse'`, `'allow'`, or `'unknown'` for a decorated method that was never installed, which
+enforces nothing).
+
+So what an old caller passes is what the old version's enforcement let through, and the diff never reads a
+function's source:
+
+- **Past the old signature, under the default**, a position is absent (`undefined`) in every call the old version
+  accepted. A new parameter that refuses `undefined` is breaking, and a new optional one (`@Optional()`, a
+  `@Default`, or a descriptor that accepts `undefined`) is compatible. This holds whatever the old contract's clauses
+  read: `contract({params: [null], requires: [GreaterThan(Arg(1), 0)]}, (a) => a)` accepted no call at all (a second
+  argument is refused, and without one the clause fails), so nothing a new version does at position 1 breaks an old
+  caller.
+- **Past the old signature, when the old version opted out** (or was never installed), a position may hold any value,
+  so a new check there is breaking with a witness or `unknown`.
+- **The new signature is an input position**, `signature`, when the new version refuses extra arguments. It breaks
+  when an old caller may pass an argument past it: dropping a parameter from `(a, b)` to `(a)` is breaking, with a
+  two-argument witness, and so is an old version that allowed extra arguments against a new one that refuses them.
+  A new version that opts out accepts the old calls, and then the output positions are read over them: if the old
+  version guaranteed `returns >= 0` and the new one drops the second parameter and that guarantee, the old call
+  `(-1, 2)` reaches the new body, and the diff is `breaking` with a call both versions accept.
+
+A parameter with a default, or a rest parameter, is past `Function.length`. In a `contract()` spec it is in the
+signature only if `params` gives it a slot; on a decorated method only if a parameter decorator marks it (a
+constraint, `@Optional()`, `@Default(value)`). Otherwise a call that passes it is refused, and the old version's
+snapshot says so: its `arity` is the shorter signature, and the diff reads the default as never passed. Declaring
+`contract()` with a function whose `length` exceeds `params` throws at declaration, and installing a method whose
+parameter list (as its source names it) runs past the signature reports a development diagnostic.
 
 ## Where a snapshot comes from
 
@@ -143,8 +142,8 @@ const fromMethod = contractSnapshot(Billing.prototype, 'charge'); // a decorated
   exactly as `contract()` would.
 - `contractSnapshot(Class.prototype, 'method')` reads a decorated method from the registry, inherited clauses
   included (pass the class itself for a static method). Install the class with `@Contract()` first: the installer
-  records which positions a TypeScript default makes optional, and before that the snapshot says
-  `optional: 'unknown'`.
+  records the signature it enforces and which positions a TypeScript default makes optional; before that the
+  snapshot says `extraArgs: 'unknown'` and `optional: 'unknown'`.
 - `contractSnapshot(json)` checks and returns a stored snapshot. `contractDiff` takes any of these on either side,
   so you can diff a stored release against a live function directly.
 
