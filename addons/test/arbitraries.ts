@@ -23,9 +23,12 @@
  * never over-claim": a schema must never reject a value enforcement accepts; a generator must never
  * *produce* a value enforcement rejects. Every mapping below is one of:
  *
- * - **parametric** — derived from `params`, sound by construction (numeric bounds, lengths, integer).
+ * - **parametric** — derived from `params`, sound by construction (numeric bounds, lengths, integer), or
+ *   built from a descriptor's stated definition (`formats.ts`, DEC-122: the named formats, `email`,
+ *   `dateTime`, literal text composed with lengths, and the `time.*` values within their millisecond bounds).
  * - **delegation** — `matches` rides `fc.stringMatching` (foundation §4.4).
- * - **curated** — `email`/`url` are an honest, partial sample set, never a pretence of generality.
+ * - **curated** — `url` (and an `email` holding a non-canonical pattern) is an honest, partial sample set,
+ *   never a pretence of generality.
  * - **filter** — a broad arbitrary narrowed by the constraint's own `predicate` (sound; may starve).
  * - **declined** — an identity this bridge does not recognise; generate nothing and say so (Q-3).
  *
@@ -38,6 +41,19 @@
 
 import * as fc from 'fast-check';
 import {ConstraintDescriptor, constraintFromJSON, SerializedConstraint} from '../../src/Core/Descriptor';
+import {Email} from '../../src/Contracts/string';
+import {
+    Built,
+    dateTimeArbitrary,
+    emailArbitrary,
+    FORMAT_ALPHABETS,
+    LengthBounds,
+    literalTextArbitrary,
+    namedFormatArbitrary,
+    stackedTimeArbitrary,
+    timeArbitrary,
+    uuidArbitrary,
+} from './formats';
 
 /**
  * The narrowed alias. Core's `Arbitrary = unknown` becomes `fc.Arbitrary<T>` here, and **only**
@@ -123,6 +139,9 @@ const EMAIL_SAMPLES: ReadonlyArray<string> = [
     'q1w2e3@numbers123.net',
 ];
 
+/** The pattern `Email()` stores, so a descriptor holding exactly it can be generated from its definition. */
+const CANONICAL_EMAIL = (Email().params as {pattern: {source: string; flags: string}}).pattern;
+
 // ---------------------------------------------------------------------------
 // The per-constraint map — the crux (foundation §4.2)
 // ---------------------------------------------------------------------------
@@ -189,9 +208,32 @@ export function arbitraryForConstraint(descriptor: ConstraintDescriptor, depth =
         case 'matches':
             return matchesArbitrary(descriptor);
 
-        // --- string, curated (foundation §4.2) ----------------------------------
-        case 'email':
-            return curatedFrom(constraint, EMAIL_SAMPLES, descriptor.predicate);
+        // --- string, constructed from the stated email shape (DEC-102, DEC-122) --
+        case 'email': {
+            // Built from the canonical pattern's definition, mixed with the curated set. An `email` descriptor
+            // holding any other pattern (a 0.1.x loose one, or `emailConstraint({pattern})`) keeps the curated
+            // set: the construction follows the canonical shape, not an arbitrary stored regex.
+            const pattern = (params as {pattern?: {source?: string; flags?: string}}).pattern;
+            if (
+                pattern?.source !== CANONICAL_EMAIL.source ||
+                (pattern?.flags ?? '') !== CANONICAL_EMAIL.flags
+            ) {
+                return curatedFrom(constraint, EMAIL_SAMPLES, descriptor.predicate);
+            }
+            const samples = EMAIL_SAMPLES.filter(descriptor.predicate);
+            return constructed(
+                constraint,
+                {
+                    ok: true,
+                    arbitrary: fc.oneof(
+                        {arbitrary: emailArbitrary(), weight: 4},
+                        {arbitrary: fc.constantFrom(...samples), weight: 1},
+                    ),
+                },
+                descriptor.predicate,
+                'constructed from the stated email shape (dot-atom local part, LDH labels), plus the curated set',
+            );
+        }
         case 'url':
             return curatedUrl(descriptor);
 
@@ -259,22 +301,50 @@ export function arbitraryForConstraint(descriptor: ConstraintDescriptor, depth =
 
         // --- string formats, delegation (foundation §4.4) ----------------------
         case 'uuid':
-            return delegation(constraint, fc.uuid(), descriptor.predicate);
+            // fast-check's lower-case UUIDs, also upper-cased, plus the nil and max UUIDs.
+            return delegation(constraint, uuidArbitrary(), descriptor.predicate);
         case 'dateTime':
-            return delegation(
+            // Years 0000-9999, any offset and spelling, any fraction digits, and leap seconds where the time is
+            // 23:59:60 UTC (DEC-102) — see `formats.ts`. `toISOString()` reached only `Z` and three digits.
+            return constructed(
                 constraint,
-                // Bound to 4-digit years so `toISOString()` stays RFC-3339 (the strict predicate rejects the
-                // ±YYYYYY extended form); 1000–9999 also dodges the `Date.UTC` 0–99 → 1900s legacy remap.
-                fc
-                    .date({
-                        min: new Date(Date.UTC(1000, 0, 1)),
-                        max: new Date(Date.UTC(9999, 11, 31, 23, 59, 59)),
-                    })
-                    .map(d => d.toISOString()),
+                {ok: true, arbitrary: dateTimeArbitrary()},
                 descriptor.predicate,
+                'constructed RFC 3339 date-time: any offset and spelling, leap seconds at 23:59:60 UTC',
             );
         case 'ipv4':
             return delegation(constraint, fc.ipV4(), descriptor.predicate);
+
+        // --- named formats, literal text and time values (DEC-122) -------------
+        case 'format': {
+            const name = String((params as {format?: unknown}).format);
+            return constructed(
+                constraint,
+                namedFormatArbitrary(name),
+                descriptor.predicate,
+                `constructed from the ${name} definition`,
+            );
+        }
+        case 'startsWith':
+        case 'endsWith':
+        case 'contains':
+            return constructed(
+                constraint,
+                literalTextArbitrary(literalTextOf([descriptor]), {}),
+                descriptor.predicate,
+                'the literal laid into printable-ASCII filler',
+            );
+        case 'time.date':
+        case 'time.timestamp':
+        case 'time.duration': {
+            const type = constraint.slice('time.'.length) as 'date' | 'timestamp' | 'duration';
+            return constructed(
+                constraint,
+                timeArbitrary(type, params as {min?: unknown; max?: unknown}),
+                descriptor.predicate,
+                `exact milliseconds within the ${type} bounds, in any accepted spelling`,
+            );
+        }
 
         // --- the single literal (DEC-056) --------------------------------------
         case 'const':
@@ -540,7 +610,61 @@ export function arbitraryForParameter(
     // exactly what silently starved a stacked pattern like `[NotEmpty(), Matches(TIME)]` (voice-agent
     // L20). Weigh every residual's own base against the merged base and pick whichever base the full
     // conjunction accepts the most of.
-    const chosen = chooseFilterBase(constraints, base, predicate, depth);
+    // Literal text composes with the stacked lengths (and a stacked character-class format's alphabet) into one
+    // constructed base (DEC-122). When the literals cannot be composed — they disagree, or laid end to end they
+    // exceed `maxLength` — the position declines with that reason rather than filtering for a value it cannot
+    // build.
+    const lengths: LengthBounds = base.kind === 'string' ? mergeStringLengths(constraints) : {};
+    const composed: FilterCandidate[] = [];
+    if (base.kind === 'string' && constraints.some(c => LITERAL_TEXT.has(c.constraint))) {
+        const alphabet = sharedAlphabet(constraints);
+        const plan =
+            alphabet === ''
+                ? ({ok: false, reason: 'unsatisfiable: no character is in every stacked format'} as const)
+                : literalTextArbitrary(literalTextOf(constraints), lengths, alphabet);
+        if (!plan.ok) {
+            return {
+                index,
+                name,
+                strategy: 'declined',
+                arbitrary: null,
+                constraints: identities,
+                filtered: false,
+                starved: false,
+                declined: true,
+                note: `literal text: ${plan.reason}`,
+            };
+        }
+        composed.push({
+            arbitrary: plan.arbitrary,
+            strategy: 'parametric',
+            note: 'literal text composed with the stacked length bounds',
+        });
+    }
+    // Stacked time descriptors generate over the intersection of their bounds; disjoint kinds or bounds decline.
+    const time = base.kind === 'string' ? stackedTimeArbitrary(constraints) : undefined;
+    if (time && !time.ok) {
+        return {
+            index,
+            name,
+            strategy: 'declined',
+            arbitrary: null,
+            constraints: identities,
+            filtered: false,
+            starved: false,
+            declined: true,
+            note: `time: ${time.reason}`,
+        };
+    }
+    if (time && time.ok) {
+        composed.push({
+            arbitrary: time.arbitrary,
+            strategy: 'parametric',
+            note: 'time values within the intersection of the stacked bounds',
+        });
+    }
+
+    const chosen = chooseFilterBase(constraints, base, predicate, depth, lengths, composed);
     if (!chosen || chosen.acceptance === 0) {
         return {
             index,
@@ -599,18 +723,36 @@ interface ChosenBase {
  * contribute no base and fall back to the merged base, exactly as before. Short-circuits on the first
  * base the conjunction accepts wholly.
  */
+interface FilterCandidate {
+    readonly arbitrary: Arbitrary<unknown>;
+    readonly strategy: GenerationStrategy;
+    readonly note?: string;
+}
+
 function chooseFilterBase(
     constraints: ReadonlyArray<ConstraintDescriptor>,
     mergedBase: MergedBase,
     predicate: (value: unknown) => boolean,
     depth: number,
+    lengths: LengthBounds = {},
+    composed: ReadonlyArray<FilterCandidate> = [],
 ): ChosenBase | null {
-    const candidates: Array<{arbitrary: Arbitrary<unknown>; strategy: GenerationStrategy; note?: string}> =
-        [];
-    // Each residual constraint's own targeted base, when it has one.
+    // A composed base (literal text with lengths) first: when it is exact it wins without further measuring.
+    const candidates: FilterCandidate[] = [...composed];
+    // Each residual constraint's own targeted base, when it has one. A named format whose length is free is
+    // built within the stacked length bounds, so `[Format('digits'), MaxLength(4)]` does not filter for short
+    // strings (DEC-122).
     for (const c of constraints) {
         if (!isResidualConstraint(c.constraint)) continue;
-        const single = arbitraryForConstraint(c, depth);
+        const single =
+            c.constraint === 'format'
+                ? constructed(
+                      c.constraint,
+                      namedFormatArbitrary(String((c.params as {format?: unknown}).format), lengths),
+                      c.predicate,
+                      'named format within the stacked length bounds',
+                  )
+                : arbitraryForConstraint(c, depth);
         if (single.arbitrary && single.strategy !== 'declined') {
             candidates.push({arbitrary: single.arbitrary, strategy: single.strategy, note: single.note});
         }
@@ -846,6 +988,52 @@ function delegation(
         constraint,
         note: 'fast-check delegation, guarded by the predicate',
     };
+}
+
+/**
+ * A generator built from a descriptor's stated definition (`formats.ts`), guarded by the descriptor's own
+ * predicate (the near-free soundness guard), or a decline carrying the builder's reason (DEC-122).
+ */
+function constructed(
+    constraint: string,
+    result: Built,
+    predicate: (v: unknown) => boolean,
+    note: string,
+): ConstraintArbitrary {
+    if (!result.ok) return {strategy: 'declined', arbitrary: null, constraint, note: result.reason};
+    return {strategy: 'parametric', arbitrary: result.arbitrary.filter(predicate), constraint, note};
+}
+
+/** The literal-text identities, which compose with each other and with lengths (`literalTextArbitrary`). */
+const LITERAL_TEXT: ReadonlySet<string> = new Set(['startsWith', 'endsWith', 'contains']);
+
+/**
+ * The characters every stacked character-class format allows (`hex` ∧ `digits` is the digits), for the filler
+ * of a literal-text value; `undefined` when no such format is stacked (printable ASCII filler), `''` when the
+ * formats share no character.
+ */
+function sharedAlphabet(constraints: ReadonlyArray<ConstraintDescriptor>): string | undefined {
+    let shared: string | undefined;
+    for (const c of constraints) {
+        if (c.constraint !== 'format') continue;
+        const name = String((c.params as {format?: unknown}).format);
+        if (!Object.prototype.hasOwnProperty.call(FORMAT_ALPHABETS, name)) continue;
+        const alphabet = FORMAT_ALPHABETS[name];
+        shared = shared === undefined ? alphabet : [...shared].filter(ch => alphabet.includes(ch)).join('');
+    }
+    return shared;
+}
+
+/** The prefixes, suffixes and parts a stack's literal-text descriptors require. */
+function literalTextOf(constraints: ReadonlyArray<ConstraintDescriptor>) {
+    const text = {prefixes: [] as string[], suffixes: [] as string[], parts: [] as string[]};
+    for (const c of constraints) {
+        const p = c.params as {prefix?: unknown; suffix?: unknown; part?: unknown};
+        if (c.constraint === 'startsWith' && typeof p.prefix === 'string') text.prefixes.push(p.prefix);
+        if (c.constraint === 'endsWith' && typeof p.suffix === 'string') text.suffixes.push(p.suffix);
+        if (c.constraint === 'contains' && typeof p.part === 'string') text.parts.push(p.part);
+    }
+    return text;
 }
 
 /** Declined because composite nesting hit {@link MAX_COMPOSITE_DEPTH} — bounded generation, never a hang. */

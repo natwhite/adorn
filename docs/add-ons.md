@@ -47,6 +47,25 @@ effects included.
 `Equal(Arg(0, 'mode'), 'strict')`), the literal and its neighbours (499, 500, 501) are mixed into that argument's
 generator, so edge cases come up early and an `Implies` premise that names a literal gets exercised. A candidate the
 parameter's descriptors or the precondition refuse is never used. `result.boundaryCandidates` lists what was mixed in.
+A time comparison (`TimeContracts.LessThan('timestamp', Arg(0), '2026-01-01T00:00:00Z')`) gives the literal and the
+values one millisecond (one day, for a date) either side.
+
+**What generates, and what declines.** Every generated value passes the descriptor's own predicate; where no sound
+generator exists the position declines and `note` says why.
+
+| Identity | Generates | Declines when |
+| --- | --- | --- |
+| numeric bounds, `integer`, `multipleOf`, lengths, `notEmpty` | from the params | the stacked bounds leave no value |
+| `matches` | `fc.stringMatching`, or a filter when the regex has a flag fast-check cannot invert | the filter accepts nothing |
+| `format` (`hex`, `lowercase-hex`, `digits`, `ascii-letters`, `e164-phone`, `iso-date`, `url-http`) | built from the format's definition, within stacked lengths | stacked lengths exclude every value (an `iso-date` is 10 characters) |
+| `email` | built from the stated shape plus a curated set; a descriptor holding another pattern uses the curated set only | no curated address passes a non-canonical pattern |
+| `uuid`, `ipv4` | `fc.uuid()` (both cases, nil and max), `fc.ipV4()` | never |
+| `dateTime` | any offset and spelling, any fraction digits, leap seconds only at 23:59:60 UTC | never |
+| `startsWith`, `endsWith`, `contains` | the literals laid into filler, with stacked lengths and a stacked character-class format's alphabet | the prefixes or suffixes disagree, or the literals laid end to end exceed `maxLength` (overlapping placements such as `StartsWith('ab')`, `EndsWith('bc')`, `MaxLength(3)` are not searched) |
+| `time.date`, `time.timestamp`, `time.duration` | exact milliseconds within the bounds, in any accepted spelling; stacked ones over the intersection of their bounds | two kinds are stacked, or the stacked bounds do not overlap |
+| `url` | a curated set over the allowed protocols | never |
+| `oneOf`, `const`, `defined`, `function`, `arrayOf`, `nullable`, `dictionary`, `fields` | from the params, recursively | a required item or field declines, or nesting is too deep |
+| any other identity | a broad base filtered by its predicate | the filter accepts nothing |
 
 **Optional peer:** `fast-check`.
 

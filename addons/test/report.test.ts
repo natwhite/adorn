@@ -11,12 +11,12 @@ import * as fc from 'fast-check';
 import {Contract} from '../../src/Adapters/legacy/ContractInstaller';
 import {
     Between,
-    Email,
     GreaterThanEqual,
     Integer,
     Matches,
     MultipleOf,
     NotEmpty,
+    Url,
 } from '../../src/ParameterDecorators/Constraints';
 import {ParameterDecoratorFactory} from '../../src/Adapters/legacy/ParameterDecoratorFactory';
 import {resetConfiguration} from '../../src/Core/Configuration';
@@ -71,12 +71,13 @@ describe('every generation strategy is named in the coverage block (§8)', () =>
         class Profile {
             update(
                 @NoBlanks handle: string,
-                @Email() email: string,
+                // `@Url()` is curated; `@Email()` is constructed from its stated shape since DEC-122.
+                @Url() site: string,
                 @Matches(/^[a-z]{2,4}$/) code: string,
                 @GreaterThanEqual(0) age: number,
             ): void {
                 void handle;
-                void email;
+                void site;
                 void code;
                 void age;
             }

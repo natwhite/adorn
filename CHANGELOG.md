@@ -4,6 +4,20 @@ All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and adorn follows
 [Semantic Versioning](https://semver.org/). Pre-1.0, minor releases may include breaking changes.
 
+## [Unreleased]
+
+### Changed
+
+- **`adorn/test` generates the named formats, literal text and time values** (DEC-122). `Format(...)`'s named
+  formats, `StartsWith`/`EndsWith`/`Contains` (composed with each other, with `MinLength`/`MaxLength` and with a
+  stacked character-class format) and `TimeContracts.Date`/`Timestamp`/`Duration` (exact milliseconds within their
+  bounds, in every spelling the readers accept; stacked ones over the intersection of their bounds) now generate
+  instead of declining or starving. `Email()` is built from its stated shape and `DateTime()` reaches offsets,
+  lower-case `t`/`z`, long fractions and leap seconds at 23:59:60 UTC; both now report `parametric`. A
+  `TimeContracts` comparison with a literal plans boundary candidates. Unsatisfiable or overlapping literal stacks,
+  mixed time kinds and disjoint time bounds decline with the reason. Soundness is unchanged; the same seed may
+  draw different inputs for these identities.
+
 ## [0.4.0] — 2026-11-28
 
 Strict by default, and contracts you can test and diff. Breaking: objects (`Fields`, `@Shape`) refuse

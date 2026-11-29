@@ -102,12 +102,23 @@ describe('matches delegates to fc.stringMatching (foundation §4.4)', () => {
     });
 });
 
-describe('email and url are curated, honest-but-partial sample sets (foundation §4.2)', () => {
-    it('email is a finite curated set, every member accepted by the predicate', () => {
+describe('email is constructed from its stated shape; url is curated (foundation §4.2, DEC-122)', () => {
+    it('email is constructed from the canonical pattern’s definition, every value accepted by the predicate', () => {
         const descriptor = Strings.Email();
         const result = arbitraryForConstraint(descriptor);
+        expect(result.strategy).toBe('parametric');
+        expect(result.note).toMatch(/constructed/);
+        const values = fc.sample(result.arbitrary!, {numRuns: SAMPLES, seed: 3});
+        expect(values.every(descriptor.predicate)).toBe(true);
+        expect(new Set(values).size).toBeGreaterThan(100);
+    });
+
+    it('an email descriptor holding another pattern keeps the finite curated set', () => {
+        const descriptor = Strings.emailConstraint({
+            pattern: {source: '^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$', flags: ''},
+        });
+        const result = arbitraryForConstraint(descriptor);
         expect(result.strategy).toBe('curated');
-        expect(result.note).toMatch(/curated/);
         const values = fc.sample(result.arbitrary!, {numRuns: SAMPLES, seed: 3});
         expect(values.every(descriptor.predicate)).toBe(true);
         // "Curated" means finite by design — not a pretence of RFC 5322 generality.
@@ -356,10 +367,10 @@ describe('Defined() and Func() generate sound values (DEC-117)', () => {
     });
 });
 
-describe('string-format delegations are sound (uuid, date-time, ipv4)', () => {
+// date-time is constructed (any offset, spelling and leap second) since DEC-122; see formats.test.ts.
+describe('string-format delegations are sound (uuid, ipv4)', () => {
     const cases: Array<[string, ConstraintDescriptor]> = [
         ['uuid', Strings.Uuid()],
-        ['date-time', Strings.DateTime()],
         ['ipv4', Strings.Ipv4()],
     ];
     for (const [label, descriptor] of cases) {

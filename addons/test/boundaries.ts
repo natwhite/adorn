@@ -6,7 +6,8 @@
  * drawn only by chance. A relation is data (DEC-098), so its literals can be read: `500` gives 499, 500 and 501,
  * and `Equal(Arg(0), 'strict')` gives `'strict'`. They are mixed into the position's arbitrary as a weighted
  * `constantFrom`, which finds edge failures sooner and lets an implication whose premise names a literal be
- * exercised at all (DEC-108's counts show it).
+ * exercised at all (DEC-108's counts show it). A time comparison (`relation.time`, DEC-104) gives its literal and
+ * the values one unit either side, read and written as the relation's kind (DEC-122).
  *
  * Soundness is unchanged. A candidate is used only when the value it produces passes every per-position
  * descriptor predicate the position carries (the same predicates enforcement runs, DEC-010); otherwise the base
@@ -18,6 +19,7 @@ import * as fc from 'fast-check';
 import {ConstraintDescriptor, JsonValue} from '../../src/Core/Descriptor';
 import {Postcondition, Precondition} from '../../src/Core/ContractRegistry';
 import {Arbitrary} from './arbitraries';
+import {timeNeighbours} from './formats';
 
 type Literal = string | number | boolean | null;
 
@@ -115,6 +117,28 @@ function collect(
                 const key = JSON.stringify([ref.index, ref.path]);
                 const entry = out.get(key) ?? {...ref, values: []};
                 for (const v of neighbours(op, literal.value)) {
+                    if (!entry.values.some(e => Object.is(e, v))) entry.values.push(v);
+                }
+                out.set(key, entry);
+            }
+            break;
+        }
+        case 'relation.time': {
+            // A time comparison with a literal (DEC-122): the literal and the values one unit either side of it,
+            // read and written as the relation's own kind (a day for a date, a millisecond otherwise).
+            const type = String(params.type);
+            const op = String(params.op);
+            const pairs: Array<[JsonValue | undefined, JsonValue | undefined]> = [
+                [params.left, params.right],
+                [params.right, params.left],
+            ];
+            for (const [refSide, literalSide] of pairs) {
+                const ref = argReference(refSide);
+                const literal = literalOf(literalSide);
+                if (!ref || !literal || typeof literal.value !== 'string') continue;
+                const key = JSON.stringify([ref.index, ref.path]);
+                const entry = out.get(key) ?? {...ref, values: []};
+                for (const v of timeNeighbours(type, op, literal.value)) {
                     if (!entry.values.some(e => Object.is(e, v))) entry.values.push(v);
                 }
                 out.set(key, entry);
