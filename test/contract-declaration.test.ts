@@ -6,6 +6,7 @@
 
 import {
     contract,
+    contractSpecOf,
     Contracts as C,
     defineConstraint,
     NumberContracts as N,
@@ -209,8 +210,10 @@ describe('a contract() around a contract() function is composed (F2c)', () => {
             false,
             false,
         ]);
-        // Neither layer alone is the contract.
+        // Neither layer alone is the contract: the inner one is wider, and so is the outer spec on its own (the
+        // inner requires refuses 0, which the outer spec alone accepts).
         expect(contractDiff(inner, outer).verdict).toBe('breaking');
+        expect(contractDiff(contractSpecOf(outer)!, outer).verdict).toBe('breaking');
     });
 
     it('takes the shorter of two exact signatures, and an exact one over an allowing one', () => {
