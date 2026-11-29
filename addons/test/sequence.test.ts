@@ -13,7 +13,8 @@
  */
 
 import {Contract} from '../../src/Adapters/legacy/ContractInstaller';
-import {Between, Integer} from '../../src/ParameterDecorators/Constraints';
+import * as fc from 'fast-check';
+import {Between, Defined, Integer} from '../../src/ParameterDecorators/Constraints';
 import {Enforce} from '../../src/FieldDecorators/Enforce';
 import {Requires} from '../../src/MethodDecorators/Requires';
 import {EnabledWhen} from '../../src/MethodDecorators/EnabledWhen';
@@ -292,5 +293,30 @@ describe('report — the boundary is always stated', () => {
             fuzzSequence(Safe, {subject: undefined as unknown as () => object}),
         );
         expect(declined).toMatch(/DECLINED/);
+    });
+});
+
+describe('gapFill — a @Defined() position takes it, without undefined (FINAL2-B F1)', () => {
+    it('a Defined() parameter of a command takes gapFill', () => {
+        const seen: unknown[] = [];
+        @Contract()
+        class Sized {
+            size(@Defined() m: Map<unknown, unknown>): number {
+                seen.push(m);
+                return m.size;
+            }
+        }
+
+        const result = fuzzSequence(Sized, {
+            subject: () => new Sized(),
+            numRuns: 20,
+            maxSteps: 5,
+            gapFill: fc.oneof(fc.constant(new Map()), fc.constant(undefined)),
+        });
+
+        expect(result.declined).toBe(false);
+        expect(result.passed).toBe(true);
+        expect(seen.length).toBeGreaterThan(0);
+        expect(seen.every(v => v instanceof Map)).toBe(true);
     });
 });
