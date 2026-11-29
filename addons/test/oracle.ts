@@ -58,6 +58,7 @@ import {
     ClassFieldContract,
     ClassMethodContract,
     getContractsForClass,
+    getEffectiveFieldOptional,
     getEffectiveParameterOptional,
     getFieldContractsForClass,
     getParameterInstallFacts,
@@ -1115,13 +1116,19 @@ function checkSettled(
     return null;
 }
 
-/** The Phase A field-invariant re-check, factored out so both modes share it. */
+/**
+ * The Phase A field-invariant re-check, factored out so both modes share it. An `@Optional` field (DEC-116) is
+ * satisfied by `undefined`, as the field accessor's own check is: the same required-wins read, from the
+ * receiver's own prototype, so a subclass that constrains the field without the marker makes it required.
+ */
 function checkFieldInvariants(
     receiver: object,
     fieldContracts: ReadonlyArray<ClassFieldContract>,
 ): OracleOutcome | null {
+    const owner: object | null = Object.getPrototypeOf(receiver);
     for (const field of fieldContracts) {
         const value = readField(receiver, field.key);
+        if (value === undefined && owner !== null && getEffectiveFieldOptional(owner, field.key)) continue;
         for (const constraint of field.contract.constraints) {
             if (!constraint.predicate(value)) {
                 return {

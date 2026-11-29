@@ -17,6 +17,9 @@ import {
     NotEmpty,
 } from '../../src/ParameterDecorators/Constraints';
 import {Enforce} from '../../src/FieldDecorators/Enforce';
+import {CreateFieldDecorator} from '../../src/Adapters/legacy/FieldDecoratorFactory';
+import {Optional} from '../../src/Markers/Optional';
+import * as Strings from '../../src/Contracts/string';
 import {resetConfiguration} from '../../src/Core/Configuration';
 import {fuzzClass, fuzzMethod} from './oracle';
 
@@ -126,6 +129,52 @@ describe('invariant preservation — the narrow delta over field accessors (stat
         const result = fuzzMethod({target: Safe, method: 'add', subject: () => new Safe(), numRuns: 200});
         expect(result.passed).toBe(true);
         expect(result.finding).toBeUndefined();
+    });
+
+    it('an @Optional field left undefined holds its invariant, as the accessor reads it (DEC-116)', () => {
+        @Contract()
+        class Profile {
+            @Optional() @CreateFieldDecorator(Strings.Str()) nickname?: string = 'nick';
+            // Clearing an optional field is legal: the accessor admits undefined, so the re-check must too.
+            clear(@Between(0, 1) _flag: number): void {
+                this.nickname = undefined;
+            }
+        }
+
+        const result = fuzzMethod({
+            target: Profile,
+            method: 'clear',
+            subject: () => new Profile(),
+            numRuns: 30,
+        });
+        expect(result.invariantsChecked).toContain('nickname');
+        expect(result.finding).toBeUndefined();
+        expect(result.passed).toBe(true);
+    });
+
+    it('a required field left undefined still breaks its invariant', () => {
+        @Contract()
+        class Profile {
+            @CreateFieldDecorator(Strings.Str()) nickname: string = 'nick';
+            // A defineProperty bypass, so only the re-check sees the undefined.
+            clear(@Between(0, 1) _flag: number): void {
+                Object.defineProperty(this, 'nickname', {
+                    value: undefined,
+                    configurable: true,
+                    writable: true,
+                });
+            }
+        }
+
+        const result = fuzzMethod({
+            target: Profile,
+            method: 'clear',
+            subject: () => new Profile(),
+            numRuns: 30,
+        });
+        expect(result.passed).toBe(false);
+        expect(result.finding!.type).toBe('invariant-violation');
+        expect(result.finding!.field).toBe('nickname');
     });
 });
 

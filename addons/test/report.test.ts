@@ -11,6 +11,7 @@ import * as fc from 'fast-check';
 import {Contract} from '../../src/Adapters/legacy/ContractInstaller';
 import {
     Between,
+    Defined,
     GreaterThanEqual,
     Integer,
     Matches,
@@ -21,7 +22,8 @@ import {
 import {ParameterDecoratorFactory} from '../../src/Adapters/legacy/ParameterDecoratorFactory';
 import {resetConfiguration} from '../../src/Core/Configuration';
 import {fuzzMethod} from './oracle';
-import {formatFuzzReport} from './report';
+import {fuzzSequence} from './sequence';
+import {formatFuzzReport, formatSequenceReport} from './report';
 
 beforeEach(() => {
     resetConfiguration();
@@ -104,6 +106,41 @@ describe('every generation strategy is named in the coverage block (§8)', () =>
         // The Q-3 closure floor, named at the position rather than pretended covered.
         expect(report).toMatch(/gap-filled with a broad arbitrary/);
         expect(report).toMatch(/hand-written closure invisible to the registry/);
+    });
+});
+
+describe('a Defined() position is reported as typed, not undecorated (DEC-117/118)', () => {
+    const make = () => {
+        @Contract()
+        class Store {
+            put(@Defined() value: unknown, @Integer() slot: number): number {
+                void value;
+                return slot;
+            }
+        }
+        return Store;
+    };
+
+    it('in a fuzzMethod report', () => {
+        const Store = make();
+        const result = fuzzMethod({target: Store, method: 'put', subject: () => new Store(), numRuns: 20});
+        const report = formatFuzzReport(result);
+        expect(result.coverage[0].constraints).toEqual(['defined']);
+        expect(report).toMatch(/\[0\] 'value': typed Defined\(\) \(any value except undefined\)/);
+        expect(report).not.toMatch(/undecorated/);
+    });
+
+    it('in a fuzzSequence report', () => {
+        const Store = make();
+        const result = fuzzSequence(Store, {
+            subject: () => new Store(),
+            methods: ['put'],
+            numRuns: 5,
+            maxSteps: 3,
+        });
+        const report = formatSequenceReport(result);
+        expect(report).toMatch(/typed Defined\(\) \(any value except undefined\)/);
+        expect(report).not.toMatch(/undecorated/);
     });
 });
 
