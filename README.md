@@ -5,9 +5,9 @@
 > documentation, tests, observability, and an LLM tool schema are all **derived from that one declaration**, so
 > those artifacts can't drift from each other by construction, not by discipline.
 
-**MIT · TypeScript · pre-1.0.** The core has a single runtime dependency (`tslib`). Two opt-in add-ons —
-`adorn/otel` (OpenTelemetry) and `adorn/test` (property-based testing) — sit behind an optional peer dependency
-each, so the package root stays `tslib`-only.
+**MIT · TypeScript · pre-1.0.** The core has a single runtime dependency (`tslib`). Three opt-in add-ons —
+`adorn/otel` (OpenTelemetry), `adorn/test` (property-based testing) and `adorn/eslint` (build-time contract lint) —
+sit behind optional peer dependencies, so the package root stays `tslib`-only.
 
 ```bash
 npm install adorn
@@ -98,6 +98,7 @@ nested objects, nullable-optional fields, and OpenAI strict mode included. The v
 | **Observability** — value-free violation & completion facts through a neutral sink | [`adorn/observe`](docs/observability.md) |
 | **Privacy review** — the disclosure each parameter/return carries (`telemetryForClass`) | [`adorn/privacy`](docs/observability.md) |
 | **Property-based tests** — `fast-check` inputs derived from the contract | [`adorn/test`](docs/add-ons.md) |
+| **Build-time compliance** — adorn's refusals in the editor and CI, from the TypeScript checker | [`adorn/eslint`](docs/add-ons.md#adorneslint--build-time-contract-lint) |
 
 **adorn is a validator, not a coercion library.** It *rejects* an invalid value; it never silently coerces,
 defaults, or transforms one. A malformed argument is a violation, not something to degrade into a fallback.
@@ -169,6 +170,7 @@ it uses and a bundler can tree-shake the rest. Each subpath also exports the Typ
 | `adorn/privacy` | The telemetry / privacy-review projection — `telemetryForClass`, `generateTelemetryReport`. |
 | `adorn/otel` | An OpenTelemetry `ObservationSink` (optional peer `@opentelemetry/api`). |
 | `adorn/test` | Property-based testing from descriptors (optional peer `fast-check`). |
+| `adorn/eslint` | A typed typescript-eslint plugin with `recommended`, `strict` and `boundary(globs)` presets (optional peers `@typescript-eslint/utils`, `eslint`). |
 | `adorn/package.json` | The package manifest, so a consumer can record the installed version (`require('adorn/package.json').version`). |
 
 ## Documentation
@@ -186,7 +188,8 @@ The guides below cover the full surface; the website hosts an interactive refere
 - **[Contract diff](docs/contract-diff.md)** — is a change breaking? `contractDiff` compares two versions of a
   contract (a stored release against the current one) and says which positions narrowed an input or widened an
   output, with a checked witness.
-- **[Add-ons](docs/add-ons.md)** — `adorn/otel` (OpenTelemetry sink) and `adorn/test` (property-based testing).
+- **[Add-ons](docs/add-ons.md)** — `adorn/otel` (OpenTelemetry sink), `adorn/test` (property-based testing) and
+  `adorn/eslint` (build-time contract lint).
 - **Interactive reference & playground:** [adorn-ts.dev](https://adorn-ts.dev)
 - **Runnable examples:** [`examples/`](examples/README.md) · **Decision log:** [`docs/DECISIONS.md`](docs/DECISIONS.md) · **Releases:** [`CHANGELOG.md`](CHANGELOG.md)
 
@@ -224,6 +227,7 @@ npm install
 npm run build      # tsc -> ./dist (CJS mirror + CLI), then tsup -> ./dist/esm (the ESM bundles)
 npm test           # jest — the full suite
 npm run typecheck  # tsc --noEmit over src, tests, add-ons, tools
+npm run lint:contracts  # after build: the typed adorn/eslint strict preset over examples/ and test/
 npm run demo       # ts-node examples/demo.ts — a genuine install smoke test
 npm run hooks      # enable the repo's pre-commit Prettier gate (.githooks)
 ```

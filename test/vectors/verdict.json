@@ -2134,6 +2134,196 @@
           "expect": {"first": {"ok": true, "value": 0}}
         }
       ]
+    },
+    {
+      "name": "exactness",
+      "why": "A fields descriptor is an exact object by default (DEC-114): once every declared field holds, the first own enumerable key it does not declare, in own-key order, is refused at that key, rejectedBy the fields descriptor itself. The key's name is caller data, not schema (DEC-121), so the path carries it as \"[REDACTED]\"; a declared field name is schema and is kept. extra: \"allow\" opts out, and is the only stored extra mode. A @Shape is stored as this same fields descriptor (DEC-116), so these cases pin a Shape too. Openness is per descriptor: a nested fields is exact unless it opts out itself.",
+      "cases": [
+        {
+          "id": "fields-extra-key-refused",
+          "why": "An exact Fields refuses an undeclared key, localized to it, and the body does not run.",
+          "spec": {
+            "params": [
+              {
+                "kind": "generic",
+                "constraint": "fields",
+                "params": {
+                  "fields": {"n": {"stack": [{"kind": "number", "constraint": "integer", "params": {}}]}}
+                }
+              }
+            ]
+          },
+          "args": [{"n": 1, "debug": true}],
+          "body": {"returns": 0},
+          "expect": {
+            "first": {
+              "ok": false,
+              "band": "params",
+              "index": 0,
+              "facts": {
+                "constraint": "fields",
+                "params": {
+                  "fields": {"n": {"stack": [{"kind": "number", "constraint": "integer", "params": {}}]}}
+                },
+                "path": ["[REDACTED]"],
+                "rejectedBy": {
+                  "kind": "generic",
+                  "constraint": "fields",
+                  "params": {
+                    "fields": {"n": {"stack": [{"kind": "number", "constraint": "integer", "params": {}}]}}
+                  }
+                }
+              },
+              "blame": "caller"
+            }
+          }
+        },
+        {
+          "id": "fields-declared-failure-before-extra-key",
+          "why": "A declared field that fails is reported before an undeclared key.",
+          "spec": {
+            "params": [
+              {
+                "kind": "generic",
+                "constraint": "fields",
+                "params": {
+                  "fields": {"n": {"stack": [{"kind": "number", "constraint": "integer", "params": {}}]}}
+                }
+              }
+            ]
+          },
+          "args": [{"debug": true, "n": 1.5}],
+          "body": {"returns": 0},
+          "expect": {
+            "first": {
+              "ok": false,
+              "band": "params",
+              "index": 0,
+              "facts": {
+                "constraint": "fields",
+                "params": {
+                  "fields": {"n": {"stack": [{"kind": "number", "constraint": "integer", "params": {}}]}}
+                },
+                "path": ["n"],
+                "rejectedBy": {"kind": "number", "constraint": "integer", "params": {}}
+              },
+              "blame": "caller"
+            }
+          }
+        },
+        {
+          "id": "fields-absent-optional-key-not-extra",
+          "why": "A declared optional key is never extra, present or absent; an exact object of declared keys passes.",
+          "spec": {
+            "params": [
+              {
+                "kind": "generic",
+                "constraint": "fields",
+                "params": {
+                  "fields": {
+                    "n": {"stack": [{"kind": "number", "constraint": "integer", "params": {}}]},
+                    "note": {
+                      "stack": [{"kind": "string", "constraint": "string", "params": {}}],
+                      "optional": true
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          "args": [{"n": 1}],
+          "body": {"returns": 1},
+          "expect": {"first": {"ok": true, "value": 1}}
+        },
+        {
+          "id": "fields-extra-allowed",
+          "why": "extra: \"allow\" lets an undeclared key through; the declared fields are still checked.",
+          "spec": {
+            "params": [
+              {
+                "kind": "generic",
+                "constraint": "fields",
+                "params": {
+                  "fields": {"n": {"stack": [{"kind": "number", "constraint": "integer", "params": {}}]}},
+                  "extra": "allow"
+                }
+              }
+            ]
+          },
+          "args": [{"n": 1, "debug": true}],
+          "body": {"returns": 1},
+          "expect": {"first": {"ok": true, "value": 1}}
+        },
+        {
+          "id": "fields-open-outer-exact-inner",
+          "why": "An open outer object does not open a nested one: the nested exact fields refuses its own undeclared key.",
+          "spec": {
+            "params": [
+              {
+                "kind": "generic",
+                "constraint": "fields",
+                "params": {
+                  "fields": {
+                    "inner": {
+                      "stack": [
+                        {
+                          "kind": "generic",
+                          "constraint": "fields",
+                          "params": {
+                            "fields": {
+                              "n": {"stack": [{"kind": "number", "constraint": "integer", "params": {}}]}
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  },
+                  "extra": "allow"
+                }
+              }
+            ]
+          },
+          "args": [{"inner": {"n": 1, "debug": true}, "outerExtra": true}],
+          "body": {"returns": 0},
+          "expect": {
+            "first": {
+              "ok": false,
+              "band": "params",
+              "index": 0,
+              "facts": {
+                "constraint": "fields",
+                "params": {
+                  "fields": {
+                    "inner": {
+                      "stack": [
+                        {
+                          "kind": "generic",
+                          "constraint": "fields",
+                          "params": {
+                            "fields": {
+                              "n": {"stack": [{"kind": "number", "constraint": "integer", "params": {}}]}
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  },
+                  "extra": "allow"
+                },
+                "path": ["inner", "[REDACTED]"],
+                "rejectedBy": {
+                  "kind": "generic",
+                  "constraint": "fields",
+                  "params": {
+                    "fields": {"n": {"stack": [{"kind": "number", "constraint": "integer", "params": {}}]}}
+                  }
+                }
+              },
+              "blame": "caller"
+            }
+          }
+        }
+      ]
     }
   ],
   "messages": {

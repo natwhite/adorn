@@ -23,9 +23,9 @@
  * linted file). They belong in the scope report ({@link ./report}), which the CLI prints over the same
  * core to satisfy DEC-026 point 4.
  *
- * Being type-aware, this rule requires typed linting (`parserServices` with a `program`). It is
- * delivered as a rule module for a future adorn ESLint plugin / CLI to register; it is deliberately
- * NOT wired into adorn's own `eslint.config.mjs`, which is non-type-checked by design (GAP-5).
+ * Being type-aware, this rule requires typed linting (`parserServices` with a `program`). The
+ * `adorn/eslint` plugin registers it as `no-sensitive-to-adorn-sink` (ADN0505, DEC-132); it is not
+ * wired into adorn's own `eslint.config.mjs`, which is non-type-checked by design (GAP-5).
  */
 
 import {ESLintUtils, TSESTree} from '@typescript-eslint/utils';

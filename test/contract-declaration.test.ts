@@ -4,6 +4,7 @@
  * so `contractSnapshot` and `fuzzFunction` see both (FINAL-REVIEW-A F2c).
  */
 
+/* eslint-disable adorn/justify-opt-out, adorn/contract-spec-shape -- this file pins declaration refusals, with the opt-out as the accepted case */
 import {
     contract,
     contractSpecOf,

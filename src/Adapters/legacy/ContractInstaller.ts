@@ -524,6 +524,7 @@ function warnUnsatisfiableStacks(host: object, key: MethodKey): void {
         const member = typeof key === 'symbol' ? key.toString() : String(key);
         const name = parameter.name ? `'${parameter.name}'` : `#${parameter.index}`;
         reportDiagnostic(
+            'ADN0002',
             `[adorn] Unsatisfiable constraint stack on ${owner}.${member} parameter ${name}: ` +
                 `\`${pair[0]}\` (a container) stacked with \`${pair[1]}\` (a primitive enum/const) can never ` +
                 'be satisfied — the two are conjoined, so no value is both a container AND a member, and the ' +

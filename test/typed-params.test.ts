@@ -4,6 +4,7 @@
  * wrappers report the original's `length`; `@Defined()` types a value adorn cannot type more precisely.
  */
 
+/* eslint-disable adorn/typed-parameters, adorn/optional-matches-ts, adorn/relation-in-signature -- this file pins the DEC-119 install refusals of exactly these forms */
 import 'reflect-metadata';
 import {
     Contract,
@@ -154,6 +155,7 @@ describe('the decorator twins of the DEC-118 declaration rules (DEC-119)', () =>
             return Svc;
         }).toThrow(/a @Ensures clause on Svc\.run reads Arg\(2\)/);
         // Opted out, an extra argument is passed through, so the clause reads a real argument.
+        // adorn-allow: the opted-out signature is the case under test
         @Contract({extraArgs: 'allow'})
         class Open {
             @Requires(R.GreaterThan(R.Arg(1), 0))
@@ -264,6 +266,7 @@ describe('install diagnostics (FINAL2-B F4, F5)', () => {
 
     it("a decorated rest parameter under extraArgs: 'allow' is reported: the later arguments pass unchecked", () => {
         const messages = withDiagnostics(() => {
+            // adorn-allow: the later rest arguments passing unchecked is the case under test
             @Contract({extraArgs: 'allow'})
             class Svc {
                 run(@NotEmpty() a: string, @GreaterThanEqual(0) ...rest: number[]) {
@@ -280,6 +283,7 @@ describe('install diagnostics (FINAL2-B F4, F5)', () => {
 
     it('an undecorated method with a rest parameter inside the signature is not reported', () => {
         const messages = withDiagnostics(() => {
+            // adorn-allow: an untyped rest parameter past an allowing signature is the case under test
             @Contract({extraArgs: 'allow'})
             class Svc {
                 run(@NotEmpty() a: string, ...rest: unknown[]) {

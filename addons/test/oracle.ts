@@ -58,6 +58,7 @@ import {
     ClassFieldContract,
     ClassMethodContract,
     getContractsForClass,
+    getEffectiveFieldOptional,
     getEffectiveParameterOptional,
     getFieldContractsForClass,
     getParameterInstallFacts,
@@ -84,6 +85,7 @@ import {REDACTED, shouldDiscloseValue} from '../../src/Core/redaction';
 // postcondition's `old` exactly as the wrapper does (no drift). Captured BEFORE the method runs, since
 // makeCall may mutate the arguments. Internal, like the redaction primitives above.
 import {captureOldState} from '../../src/Core/prestate';
+import {parameterNameOf} from '../../src/Core/parameterNames';
 // The assert-trust gate — read/restored around a postcondition-mode run so the driver can obtain the
 // settled return value to check it independently. See the header note ("How the settled value ...").
 import {getAssertEnforcement, setAssertEnforcement} from '../../src/Core/Configuration';
@@ -1115,13 +1117,19 @@ function checkSettled(
     return null;
 }
 
-/** The Phase A field-invariant re-check, factored out so both modes share it. */
+/**
+ * The Phase A field-invariant re-check, factored out so both modes share it. An `@Optional` field (DEC-116) is
+ * satisfied by `undefined`, as the field accessor's own check is: the same required-wins read, from the
+ * receiver's own prototype, so a subclass that constrains the field without the marker makes it required.
+ */
 function checkFieldInvariants(
     receiver: object,
     fieldContracts: ReadonlyArray<ClassFieldContract>,
 ): OracleOutcome | null {
+    const owner: object | null = Object.getPrototypeOf(receiver);
     for (const field of fieldContracts) {
         const value = readField(receiver, field.key);
+        if (value === undefined && owner !== null && getEffectiveFieldOptional(owner, field.key)) continue;
         for (const constraint of field.contract.constraints) {
             if (!constraint.predicate(value)) {
                 return {
@@ -1295,7 +1303,13 @@ export function buildCoverage(entry: ClassMethodContract, gapFill: Arbitrary<unk
     for (let index = 0; index <= highest; index++) {
         const match = params.filter(p => p.index === index)[0];
         const constraints: ReadonlyArray<ConstraintDescriptor> = match ? match.constraints : [];
-        const plan = planForPosition(constraints, index, gapFill, match ? match.name : undefined);
+        // The label (DEC-123): the declared @Name, else the name the source gives.
+        const plan = planForPosition(
+            constraints,
+            index,
+            gapFill,
+            parameterNameOf(entry.target, entry.key, index)?.name,
+        );
         // `@Optional` (DEC-051): an effective-optional position is satisfied by an ABSENT (`undefined`)
         // argument, so the generator must sometimes produce absence to exercise the optional path — and
         // the installed wrapper's guard (which this run's real method carries) simply skips an absent

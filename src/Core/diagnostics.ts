@@ -12,8 +12,32 @@
 
 import {globalSlot} from './singletons';
 
-/** Where warnings go. Swappable so tests can assert on them and hosts can route them. */
-export type DiagnosticSink = (message: string) => void;
+/**
+ * The stable code of a development diagnostic (DEC-131). Codes share the `ADN` catalogue the build-time lint
+ * (`adorn/eslint`) and the .NET analyzers use, so one id names one problem wherever it is found:
+ *
+ * - `ADN0001`: a parameter of a contracted method has no type (a defaulted or rest parameter past the signature).
+ * - `ADN0002`: an unsatisfiable constraint stack (a container stacked with a primitive enum/const).
+ * - `ADN0502`: a `contract()` required slot that a defaulted parameter's default can never reach.
+ * - `ADN0503`: parameter constraints on a class no `@Contract()`/`@Validate()` installs.
+ * - `ADN0507`: a `@Telemetry` opt-in overridden by `@Sensitive` (the value stays redacted).
+ * - `ADN0508`: a parameter decorator on a rest parameter, which types only the first argument it collects (DEC-119).
+ *
+ * The message text is unchanged by the code and stays free text; a host routes or counts by `code`.
+ */
+export type DiagnosticCode = 'ADN0001' | 'ADN0002' | 'ADN0502' | 'ADN0503' | 'ADN0507' | 'ADN0508';
+
+/** A development diagnostic as data: its stable {@link DiagnosticCode} and its human-readable message. */
+export interface AdornDiagnostic {
+    readonly code: DiagnosticCode;
+    readonly message: string;
+}
+
+/**
+ * Where warnings go. Swappable so tests can assert on them and hosts can route them. The second argument carries
+ * the structured form (DEC-131); a sink that reads only the message keeps working.
+ */
+export type DiagnosticSink = (message: string, diagnostic: AdornDiagnostic) => void;
 
 /**
  * Process-global diagnostics state (DEC-095): the swappable sink and the enabled flag, in one shared slot so a
@@ -33,10 +57,10 @@ export function diagnosticsActive(): boolean {
 }
 
 /** Emit through the sink (or `console.warn`), guarded so a diagnostic never becomes the failure it reports. */
-export function emitDiagnostic(message: string): void {
+export function emitDiagnostic(code: DiagnosticCode, message: string): void {
     try {
         if (DIAG.sink) {
-            DIAG.sink(message);
+            DIAG.sink(message, Object.freeze({code, message}));
         } else if (typeof console !== 'undefined' && typeof console.warn === 'function') {
             console.warn(message);
         }
@@ -50,9 +74,9 @@ export function emitDiagnostic(message: string): void {
  * diagnostics are disabled. Used by the missing-`@Contract()` `@Sensitive`-veto surfacing (DEC-036) and by
  * the unsatisfiable-stack diagnostic on both the installer and the `toolSchemaFrom` paths (round-4 §2.3).
  */
-export function reportDiagnostic(message: string): void {
+export function reportDiagnostic(code: DiagnosticCode, message: string): void {
     if (!diagnosticsActive()) return;
-    emitDiagnostic(message);
+    emitDiagnostic(code, message);
 }
 
 /** Route warnings somewhere other than `console.warn`. Pass `null` to restore the default. */

@@ -94,6 +94,7 @@ describe('the parse labels, and reads defaults and destructuring correctly (bug 
         class Search {
             find(
                 @NotEmpty() query: string,
+                // eslint-disable-next-line adorn/optional-matches-ts -- the default with a call is the parse case under test (bug a)
                 @Optional() @GreaterThan(0) limit = Math.max(10, 1),
                 @Optional() @NotEmpty() cursor?: string,
             ) {
@@ -188,6 +189,7 @@ describe('@Name records a declared name (DEC-123)', () => {
         expect(() => {
             @Contract()
             class Svc {
+                // eslint-disable-next-line adorn/typed-parameters -- @Name alone is the untyped case under test
                 run(@Name('id') id: string, @NotEmpty() b: string) {
                     return id + b;
                 }
@@ -217,6 +219,7 @@ describe('a declared name is refused at declaration when it is not a name (DEC-1
     it('refuses two names on one position, and one name on two positions', () => {
         expect(() => {
             class Svc {
+                // eslint-disable-next-line adorn/installer-present -- the refusal happens at declaration, before any installer
                 run(@Name('a') @Name('b') @NotEmpty() x: string) {
                     return x;
                 }
@@ -225,6 +228,7 @@ describe('a declared name is refused at declaration when it is not a name (DEC-1
         }).toThrow(/parameter 0 is named twice \('b' and 'a'\)/);
         expect(() => {
             class Svc {
+                // eslint-disable-next-line adorn/installer-present -- the refusal happens at declaration, before any installer
                 run(@Name('same') @NotEmpty() x: string, @Name('same') @NotEmpty() y: string) {
                     return x + y;
                 }
@@ -235,6 +239,7 @@ describe('a declared name is refused at declaration when it is not a name (DEC-1
 
     it('refuses an inherited duplicate at install', () => {
         class Base {
+            // eslint-disable-next-line adorn/installer-present -- a base class left uninstalled on purpose; the subclass installs
             run(@Name('id') @NotEmpty() a: string, @NotEmpty() b: string) {
                 return a + b;
             }
@@ -350,6 +355,7 @@ describe('toolSchemaFrom validates its keys (DEC-124, bug c)', () => {
             name: 'days',
             optional: true,
         } as const;
+        // eslint-disable-next-line adorn/contract-spec-shape -- days is optional: the rule does not read a slot through a const binding
         const weather = contract({params: [location, days]}, (where: string, n = 3) => `${where}:${n}`);
         expect(weather('Oslo')).toBe('Oslo:3');
         expect(
@@ -429,6 +435,7 @@ describe('toolSchemaForFunction projects a contract() function from its named sl
     const days = {descriptor: Contracts.number.between(1, 7), name: 'days', optional: true} as const;
 
     it('keys by slot name, required from optional, and equals toolSchemaFrom over the same slots', () => {
+        // eslint-disable-next-line adorn/contract-spec-shape -- days is optional: the rule does not read a slot through a const binding
         const weather = contract({params: [location, days]}, function weather(where: string, n = 3) {
             return `${where}:${n}`;
         });

@@ -620,6 +620,7 @@ export function toolSchemaFrom(input: ToolSchemaFromInput, options?: ProviderPro
         const unsat = detectUnsatisfiableStack(descriptors);
         if (unsat) {
             reportDiagnostic(
+                'ADN0002',
                 `[adorn] toolSchemaFrom: parameter '${paramName}' stacks \`${unsat[0]}\` (a container) with ` +
                     `\`${unsat[1]}\` (a primitive enum/const) — an always-false conjunction, so the emitted schema ` +
                     'is unsatisfiable (the parameter would reject every value, including []).\n' +

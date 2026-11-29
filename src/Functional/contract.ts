@@ -713,6 +713,7 @@ function declare(
         const first = slots.findIndex((s, i) => i >= fn.length && !s.optional);
         if (first >= 0) {
             reportDiagnostic(
+                'ADN0502',
                 `[adorn] ${where}: params[${first}] is required, but ${fn.name || 'the function'} has ` +
                     `${fn.length} parameter${fn.length === 1 ? '' : 's'} before its first default or rest parameter. ` +
                     'If that parameter has a default, its slot refuses undefined, so the default never applies: make ' +

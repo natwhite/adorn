@@ -21,7 +21,38 @@ All notable changes to this project are documented here. The format is based on
 - **`toolSchemaForFunction`** (`adorn/schema`, DEC-126): the tool schema of a `contract()` function or a
   `ContractSpec`, keyed by its slots' names, `required` from the slots that are not optional.
 - A parameter decorator on a rest parameter gets a development diagnostic: it types only the first argument the rest
-  parameter collects.
+  parameter collects (code `ADN0508`, DEC-131).
+- **Verdict vectors: an `exactness` group** (`test/vectors/verdict.json`, DEC-114/116). Five additive cases, run on
+  all three paths: an exact `Fields` (and so a `@Shape`, stored as the same descriptor) refusing an undeclared key at
+  that key, with the key's name `[REDACTED]` in the facts (DEC-121); a declared field's failure reported before an
+  undeclared key; an absent optional key not counted as extra; `extra: 'allow'` passing; and an open outer object
+  over an exact nested one. Existing case ids and the file's version are unchanged.
+- **A soundness harness for `contractDiff` and `fragmentImplies`** (`scripts/soundness/`, `npm run soundness`;
+  repo tooling, not shipped). The 0.4.0 release review's fuzzers, made deterministic and given one runner: seven
+  fuzzers generate contract pairs (every extraArgs mode, `contract()`, specs, decorated and inherited methods,
+  nesting, `Fields`/`@Shape`, `trust: 'assert'`) and descriptor stacks, and hold every `compatible` and `implies`
+  against the real enforcing wrappers and predicates. Seeds are arguments, a summary table is printed, repro lines go
+  to `scripts/soundness/findings/`, and the run exits 1 on any false `compatible` or false `implies`. A seeded
+  slice runs in jest (`test/soundness-smoke.test.ts`).
+- **`adorn/eslint`: build-time contract lint** (DEC-132). A typed typescript-eslint plugin shipped as a subpath, with
+  `configs.recommended`, `configs.strict` and `boundary(globs)` (recommended everywhere, strict on the given files).
+  Eleven rules, each with its `ADN` id in `meta.docs.adornId` and as the prefix of every message: `typed-parameters`
+  (ADN0001), `relation-in-signature` (ADN0005), `optional-matches-ts` and `no-optional-on-required` (ADN0008; the
+  second warns in recommended, errors in strict, and its fix adds `?`), `shape-fields-typed` (ADN0010),
+  `justify-opt-out` (ADN0099), `clause-below-validate` (ADN0501, fixable), `contract-spec-shape` (ADN0502),
+  `installer-present` (ADN0503), `no-sensitive-to-adorn-sink` (ADN0505, the sensitive-flow rule registered) and
+  `contract-coverage` (ADN0506, strict only). `@typescript-eslint/utils` and `eslint` are optional peers; the core
+  never imports them. Guide: [`docs/add-ons.md`](docs/add-ons.md#adorneslint--build-time-contract-lint).
+- **Opt-out reasons** (DEC-133). An opt-out of a strict default (`{extra: 'allow'}`, `extraArgs: 'allow'`,
+  `disableGuardEnforcement()`) says why in an `// adorn-allow: <reason>` comment, and an `eslint-disable` of an
+  `adorn/` rule carries ESLint's `-- <reason>`; `justify-opt-out` checks both. The reason is never stored in the
+  contract.
+- **Structured diagnostic codes** (DEC-131). Every development diagnostic reaches the sink with a stable code as data:
+  `setContractDiagnosticsSink((message, {code}) => ...)`. `ADN0001` (an untyped defaulted or rest parameter past the
+  signature), `ADN0002` (an unsatisfiable stack, on the installer and `toolSchemaFrom`), `ADN0502` (a `contract()`
+  required slot a default can never reach), `ADN0503` (constraints nothing installs) and `ADN0507` (a `@Telemetry`
+  opt-in vetoed by `@Sensitive`). The message text is unchanged, and a sink that reads only the message keeps working.
+  New root types: `AdornDiagnostic`, `DiagnosticCode`, `DiagnosticSink`.
 
 ### Changed (breaking)
 
@@ -60,6 +91,21 @@ All notable changes to this project are documented here. The format is based on
   the report no longer needs a call to have been made to see the names (DEC-123).
 - `@Validate()` drops the pending "not annotated with @Contract()" warning when building the wrapper throws, as it
   already did when planning the checks threw.
+- **`fuzzMethod`/`fuzzClass`/`fuzzSequence` honour `@Optional()` fields in the invariant re-check** (`adorn/test`).
+  An optional field left `undefined` after a call was reported as an `invariant-violation`, though the field
+  accessor admits `undefined` there (DEC-116). The re-check now reads the same required-wins rule the accessor does.
+- **Fuzz reports name a `@Defined()` position as typed** (`adorn/test`). `formatFuzzReport` and
+  `formatSequenceReport` described a position typed only `Defined()` as gap-filled and "undecorated"; it now reads
+  `typed Defined() (any value except undefined) — drawn from gapFill, undefined excluded`. Generation is unchanged.
+
+### Documentation
+
+- **0.4.0 note on forwarding wrappers** (DEC-115, DEC-119). The 0.4.0 entries say a trailing `undefined` is not
+  counted against the signature; precisely, the whole trailing run of explicit `undefined` arguments is left out.
+  So an `(...args)` wrapper that forwards `inner(a, undefined, undefined)` to a one-parameter method or `contract()`
+  passes the signature check, as `inner(a)` would. A body that reads `arguments.length` still sees the difference.
+- `docs/TESTING-EXTENSIONS.md` no longer says a validating subclass avoids the static-`#private` trap: neither a
+  subclass nor a Proxy does (`docs/research/ctor-design.md` §2.1).
 
 ### Changed
 

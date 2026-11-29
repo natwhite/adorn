@@ -6,6 +6,7 @@
  * until the field is declared (with a type, e.g. `@CreateFieldDecorator(Contracts.string.str())`).
  */
 
+/* eslint-disable adorn/justify-opt-out, adorn/shape-fields-typed -- this file pins DEC-116: the opt-out and the refusal of an undecorated field are its subject */
 import {
     ArrayContracts,
     Contract,

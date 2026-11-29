@@ -9,6 +9,7 @@
  * and checks every `does-not-imply` witness and spot-checks every `implies` on sample values.
  */
 
+/* eslint-disable adorn/justify-opt-out -- open objects ({extra: allow}) are one side of the implications under test */
 import * as fc from 'fast-check';
 import {
     ArrayContracts as A,

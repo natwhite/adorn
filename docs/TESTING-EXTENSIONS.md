@@ -82,8 +82,14 @@ Construction becomes an enforced boundary **whenever there is something to enfor
 constructor-param contracts *or* a class invariant to establish — consistent with how methods are
 always wrapped (a principled scope, not a minimal one). **Enforcement** gains the DbC "invariant holds
 after construction" guarantee; **testing** gets a valid, invariant-satisfying starting instance
-generated *from contracts*. Mechanism: a validating **subclass** over a Proxy (debuggable, avoids the
-static-`#private` trap).
+generated *from contracts*. Mechanism: a validating **subclass** over a Proxy (debuggable, keeps
+`instance.constructor` and `design:paramtypes`; see `docs/research/ctor-design.md` §2). Neither avoids the
+static-`#private` trap: a static method that reads `this.#x` throws a `TypeError` when called on a subclass or
+through a Proxy, since neither carries the class's private brand, and under legacy decorators TypeScript
+rewrites a `ClassName.#x` read to the decorated binding, so that form throws too (TypeScript may instead refuse
+the class decorator outright, TS18036; `docs/decorators.md`). Instance `#private` works under both, read on an
+instance built by `super()`; only a Proxy over an *instance* breaks it. The design has a class with
+`static #private` members opt out of construction wrapping.
 
 ## Two completions (finish the job, don't dodge it)
 

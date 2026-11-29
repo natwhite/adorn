@@ -1,0 +1,16 @@
+{
+  "//": "The typed RuleTester program for the adorn/eslint rule tests. Each case is linted as file.ts and imports adorn from the repository root, so the rules resolve the real declarations (the AdornParameterDecoratorFn alias, the adorn package).",
+  "compilerOptions": {
+    "target": "es2019",
+    "module": "node16",
+    "moduleResolution": "node16",
+    "strict": true,
+    "experimentalDecorators": true,
+    "emitDecoratorMetadata": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "lib": ["es2019", "dom"],
+    "types": ["node"]
+  },
+  "include": ["file.ts"]
+}

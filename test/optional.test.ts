@@ -15,6 +15,7 @@
  * accumulation order; no `resetRegistry` is needed (each class is a fresh constructor).
  */
 
+/* eslint-disable adorn/optional-matches-ts -- this file pins DEC-086: a TypeScript default is honoured without @Default() */
 import {Contract} from '../src/Adapters/legacy/ContractInstaller';
 import {Name} from '../src/Markers/Name';
 import {
@@ -39,7 +40,7 @@ describe('@Optional enforcement (DEC-051)', () => {
     it('lets an absent (undefined) argument pass, still throws on a present-but-invalid one', () => {
         @Contract()
         class Scheduler {
-            schedule(@Name('days') @Optional() @GreaterThanEqual(1) days: number): string {
+            schedule(@Name('days') @Optional() @GreaterThanEqual(1) days?: number): string {
                 return days === undefined ? 'default' : `in ${days} days`;
             }
         }
@@ -57,7 +58,7 @@ describe('@Optional enforcement (DEC-051)', () => {
     it('treats null as PRESENT, not absent — a present null runs the checks and is rejected', () => {
         @Contract()
         class Scheduler {
-            schedule(@Name('days') @Optional() @GreaterThanEqual(1) days: number): string {
+            schedule(@Name('days') @Optional() @GreaterThanEqual(1) days?: number): string {
                 return `in ${days} days`;
             }
         }
@@ -68,7 +69,7 @@ describe('@Optional enforcement (DEC-051)', () => {
     it('skips ALL stacked constraints when absent, checks ALL of them when present', () => {
         @Contract()
         class Ranged {
-            take(@Name('n') @Optional() @GreaterThanEqual(1) @LessThanEqual(10) n: number): string {
+            take(@Name('n') @Optional() @GreaterThanEqual(1) @LessThanEqual(10) n?: number): string {
                 return n === undefined ? 'absent' : `n=${n}`;
             }
         }
@@ -85,7 +86,7 @@ describe('@Optional enforcement (DEC-051)', () => {
         class Two {
             act(
                 @Name('label') @NotEmpty() label: string,
-                @Name('n') @Optional() @GreaterThanEqual(1) n: number,
+                @Name('n') @Optional() @GreaterThanEqual(1) n?: number,
             ): string {
                 return `${label}:${n}`;
             }
@@ -173,7 +174,7 @@ describe('@Optional inheritance is required-wins (S2 / DEC-016 / DEC-022)', () =
     it('INVARIANT 1: @Optional on a class, required by no class on the chain → OPTIONAL', () => {
         @Contract()
         class One {
-            m(@Name('x') @Optional() @GreaterThanEqual(1) x: number): string {
+            m(@Name('x') @Optional() @GreaterThanEqual(1) x?: number): string {
                 return x === undefined ? 'absent' : `x=${x}`;
             }
         }
@@ -213,7 +214,7 @@ describe('@Optional inheritance is required-wins (S2 / DEC-016 / DEC-022)', () =
     it('INVARIANT 3: @Optional BASE, constrained-without-@Optional subclass override → REQUIRED', () => {
         @Contract()
         class Base {
-            act(@Name('name') @Optional() @NotEmpty() name: string): string {
+            act(@Name('name') @Optional() @NotEmpty() name?: string): string {
                 return name === undefined ? 'base:absent' : `base:${name}`;
             }
         }
@@ -242,7 +243,7 @@ describe('@Optional inheritance is required-wins (S2 / DEC-016 / DEC-022)', () =
         class Api {
             call(
                 @Name('url') @NotEmpty() url: string,
-                @Name('retries') @Optional() @GreaterThanEqual(1) retries: number,
+                @Name('retries') @Optional() @GreaterThanEqual(1) retries?: number,
             ): string {
                 return `${url}#${retries}`;
             }
@@ -269,7 +270,7 @@ describe('toolSchemaForMethod reflects @Optional in required (DEC-051)', () => {
         class Api {
             fetch(
                 @Name('url') @NotEmpty() url: string,
-                @Name('retries') @Optional() @GreaterThanEqual(1) retries: number,
+                @Name('retries') @Optional() @GreaterThanEqual(1) retries?: number,
             ): string {
                 return `${url}#${retries}`;
             }
@@ -287,7 +288,7 @@ describe('toolSchemaForMethod reflects @Optional in required (DEC-051)', () => {
         @Contract()
         class Tagger {
             tag(
-                @Name('tags') @ArrayOf(StringContracts.NotEmpty(), {minItems: 1}) @Optional() tags: string[],
+                @Name('tags') @ArrayOf(StringContracts.NotEmpty(), {minItems: 1}) @Optional() tags?: string[],
             ): void {
                 void tags;
             }
@@ -307,7 +308,7 @@ describe('toolSchemaForMethod reflects @Optional in required (DEC-051)', () => {
         class Api {
             fetch(
                 @Name('url') @NotEmpty() url: string,
-                @Name('retries') @Optional() @GreaterThanEqual(1) retries: number,
+                @Name('retries') @Optional() @GreaterThanEqual(1) retries?: number,
             ): string {
                 return `${url}#${retries}`;
             }
@@ -333,7 +334,7 @@ describe('@Default (DEC-051)', () => {
         class Query {
             run(
                 @Name('sql') @NotEmpty() sql: string,
-                @Name('limit') @Default(10) @Defined() limit: number,
+                @Name('limit') @Default(10) @Defined() limit?: number,
             ): string {
                 return `${sql} limit ${limit}`;
             }
@@ -349,7 +350,7 @@ describe('@Default (DEC-051)', () => {
     it('emits {default} alongside a real constraint fragment (canonical order: default last)', () => {
         @Contract()
         class Paged {
-            list(@Name('limit') @Default(20) @GreaterThanEqual(1) limit: number): void {
+            list(@Name('limit') @Default(20) @GreaterThanEqual(1) limit?: number): void {
                 void limit;
             }
         }
@@ -365,7 +366,7 @@ describe('@Default (DEC-051)', () => {
         class Sink {
             take(
                 @Name('label') @NotEmpty() label: string,
-                @Name('n') @Default(42) @Defined() n: number,
+                @Name('n') @Default(42) @Defined() n?: number,
             ): void {
                 seen = n;
             }

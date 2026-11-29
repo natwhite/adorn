@@ -3,6 +3,7 @@
  * defaulted-parameter diagnostic, and how a slot reads in a snapshot and a diff.
  */
 
+/* eslint-disable adorn/contract-spec-shape -- this file pins the DEC-118 slot refusals and the defaulted-parameter diagnostic */
 import {
     contract,
     contractSpecOf,

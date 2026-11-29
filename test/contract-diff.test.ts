@@ -8,6 +8,7 @@
  * longer be run.
  */
 
+/* eslint-disable adorn/justify-opt-out, adorn/contract-spec-shape, adorn/installer-present, adorn/optional-matches-ts, adorn/relation-in-signature -- the diff cases build opted-out, mismatched and uninstalled versions on purpose, to diff them */
 import 'reflect-metadata';
 import {
     Contract,
