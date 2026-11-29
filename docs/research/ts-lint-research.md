@@ -5,6 +5,11 @@ DEC-118/119 in flight in the SLOTS and TYPED-PARAMS worktrees, treated as decide
 Throwaway prototype: `scratchpad/ts-lint-proto/` (`plugin.cjs`, `run.cjs`, `fixtures/`), run against adorn with an
 inline config through the ESLint Node API. Nothing was installed into adorn.
 
+> **Status (2026-11-29).** P1 is built as `adorn/eslint` (DEC-132), with the diagnostic codes of P0 item 3 (DEC-131),
+> opt-out reasons (DEC-133) and the CI dogfood (DEC-134). P0 item 1, the typed `contract()` overload (Mechanism 0), is
+> out of scope there by owner decision T2 and follows in its own lane after the parameter-names work merges; P0 item 2,
+> P2-P4 remain as planned below.
+
 Labels: **[verified]** = read or ran it; **[doc]** = from a cited public page; **[inferred]** = my reasoning.
 
 ---
