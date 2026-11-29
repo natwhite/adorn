@@ -115,6 +115,16 @@ export function noteContractInstalled(target: object, propertyKey: MethodKey): v
     if (entry.keys.size === 0) pending.delete(target);
 }
 
+/**
+ * Drop the pending entries an installer was handed but threw on (FINAL2-B F5): `@Contract()` or `@Validate()`
+ * WAS written, so "not annotated with @Contract()" would misdirect; the install `TypeError` already names the
+ * problem. Without `propertyKey`, every key of `target` is dropped (`@Contract()` covers the whole class).
+ */
+export function dismissPendingContracts(target: object, propertyKey?: MethodKey): void {
+    if (propertyKey === undefined) pending.delete(target);
+    else noteContractInstalled(target, propertyKey);
+}
+
 // ---------------------------------------------------------------------------
 // Reporting
 // ---------------------------------------------------------------------------

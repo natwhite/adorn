@@ -124,7 +124,7 @@ import {
     installMethodWrapper,
     MethodBehavior,
 } from './MethodDecoratorFactory';
-import {noteContractInstalled, reportDiagnostic} from './ContractDiagnostics';
+import {dismissPendingContracts, noteContractInstalled, reportDiagnostic} from './ContractDiagnostics';
 import {
     ErrorFacts,
     getObservationSink,
@@ -175,9 +175,17 @@ export function installContracts(constructor: Function, options?: ContractOption
 
     registerContractedClass(constructor);
 
-    // Statics are recorded against the constructor itself, instance methods against the prototype.
-    installOn(constructor, trust, extraArgs);
-    if (constructor.prototype) installOn(constructor.prototype, trust, extraArgs);
+    // Statics are recorded against the constructor itself, instance methods against the prototype. An install
+    // error leaves no pending "not annotated with @Contract()" warning behind: the class is annotated, and the
+    // error says what is wrong (FINAL2-B F5).
+    try {
+        installOn(constructor, trust, extraArgs);
+        if (constructor.prototype) installOn(constructor.prototype, trust, extraArgs);
+    } catch (error) {
+        dismissPendingContracts(constructor);
+        if (constructor.prototype) dismissPendingContracts(constructor.prototype);
+        throw error;
+    }
 }
 
 /**
@@ -248,7 +256,15 @@ export function Validate(options?: ContractOptions): MethodDecorator {
             return descriptor;
         }
         // The parameter checks and the signature (DEC-115), planned once, and what is installed recorded (DEC-120).
-        const {enforce, plan} = buildParameterEnforcement(target, propertyKey, original, extraArgs);
+        let built: ReturnType<typeof buildParameterEnforcement>;
+        try {
+            built = buildParameterEnforcement(target, propertyKey, original, extraArgs);
+        } catch (error) {
+            // `@Validate()` was written: the install error, not the missing-annotation warning, says what is wrong.
+            dismissPendingContracts(target, propertyKey);
+            throw error;
+        }
+        const {enforce, plan} = built;
         recordInstalled(target, propertyKey, plan, pres, guards, posts, returns, trust);
 
         // If an INNER `@Observe` already owns the `{kind:'completed'}` emit, enforcement must not emit a

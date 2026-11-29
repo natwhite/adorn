@@ -124,7 +124,7 @@ All notable changes to this project are documented here. The format is based on
   past its highest typed position, never `Function.length`, so a wrapping decorator (`@Validate()` over `@Time()`,
   or a third-party `(...args)` wrapper) no longer changes it. Installation throws a `TypeError` naming the parameter
   when a position below the signature is untyped, when a marker names an untyped position, or when the method's own
-  `Function.length` counts an untyped parameter; a defaulted untyped parameter gets the development diagnostic.
+  `Function.length` counts an untyped parameter; a defaulted or rest untyped parameter gets a development diagnostic.
   Installation also refuses, as `contract()` does (DEC-118), a required typed parameter after an optional one, and
   under `extraArgs: 'refuse'` a `@Requires`/`@Ensures` relation that reads an argument past the signature. A
   `@Requires`-, `@Ensures`-, `@Returns`- or `@EnabledWhen`-only method with parameters must now type them, which

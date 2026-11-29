@@ -170,7 +170,8 @@ describe('what was installed, not what the registry holds later (DEC-120, F2b)',
             }
             return Svc;
         }).toThrow(
-            /a return constraint \(@Returns\) was recorded for Svc\.m after its contract was installed/,
+            // Nothing was installed (a nullary method with no other clause): sealed, so the message says when.
+            /a return constraint \(@Returns\) was recorded for Svc\.m after @Validate\(\) ran,/,
         );
         // Below @Validate() it is enforced.
         class Below {

@@ -611,17 +611,37 @@ function planSignatureCheck(name: string, max: number): PlannedCheck {
  * the signature and never refuses, it only says where the signature and the source may disagree.
  */
 function warnUnmarkedParameters(objectName: string, funcName: string, paramNames: string[], counted: number) {
-    if (!isTrustworthySignature(paramNames) || paramNames.length <= counted) return;
-    const unmarked = paramNames
-        .slice(counted)
-        .map(name => `'${name}'`)
-        .join(', ');
-    reportDiagnostic(
-        `[adorn] ${objectName}.${funcName}: parameter ${unmarked} has no type, so it is past the method's ` +
-            'signature (its typed parameters) and a call that passes it is refused (DEC-115, DEC-119).\n' +
-            "  Fix — type it (a constraint, or @Defined() for any value; with @Optional() if it may be absent), or opt out with @Contract({extraArgs: 'allow'}).\n" +
-            '  (adorn development-mode diagnostic; silenced in production / setContractDiagnosticsEnabled(false).)',
-    );
+    // A trailing `...name` is a rest parameter: not a fixed position, so it is split off before the rest of the
+    // parse is judged (`isTrustworthySignature` refuses the whole list because of it).
+    const last = paramNames[paramNames.length - 1];
+    const rest = typeof last === 'string' && REST_PARAMETER.test(last) ? last : undefined;
+    const fixed = rest ? paramNames.slice(0, -1) : paramNames;
+    if (fixed.length > 0 && !isTrustworthySignature(fixed)) return;
+    const footer =
+        '  (adorn development-mode diagnostic; silenced in production / setContractDiagnosticsEnabled(false).)';
+    if (fixed.length > counted) {
+        const unmarked = fixed
+            .slice(counted)
+            .map(name => `'${name}'`)
+            .join(', ');
+        reportDiagnostic(
+            `[adorn] ${objectName}.${funcName}: parameter ${unmarked} has no type, so it is past the method's ` +
+                'signature (its typed parameters) and a call that passes it is refused (DEC-115, DEC-119).\n' +
+                "  Fix — type it (a constraint, or @Defined() for any value; with @Optional() if it may be absent), or opt out with @Contract({extraArgs: 'allow'}).\n" +
+                footer,
+        );
+    }
+    // A rest parameter past the signature: every argument it collects is refused. A decorator on it would type
+    // only its first argument's position, so the fix is to declare the positions, or to opt out.
+    if (rest && fixed.length >= counted) {
+        reportDiagnostic(
+            `[adorn] ${objectName}.${funcName}: rest parameter '${rest}' has no type, so the arguments it collects ` +
+                "are past the method's signature (its typed parameters) and a call that passes one is refused " +
+                '(DEC-115, DEC-119).\n' +
+                "  Fix — declare the arguments it takes as typed parameters, or opt out with @Contract({extraArgs: 'allow'}).\n" +
+                footer,
+        );
+    }
 }
 
 function descriptorCheck(
@@ -707,6 +727,8 @@ function isParameterSensitive(target: object, key: MethodKey, index: number): bo
 // ---------------------------------------------------------------------------
 
 const PLAIN_IDENTIFIER = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
+/** A rest parameter as the name parse reads it (`...rest`). */
+const REST_PARAMETER = /^\.\.\.[A-Za-z_$][A-Za-z0-9_$]*$/;
 
 /**
  * Whether the recovered name list can be trusted as *the method's signature*, as opposed to merely

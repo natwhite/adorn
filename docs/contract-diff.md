@@ -125,10 +125,11 @@ function's source:
 
 A parameter with a default, or a rest parameter, is past `Function.length`. In a `contract()` spec it is in the
 signature only if `params` gives it a slot; on a decorated method only if a parameter decorator types it (a
-constraint, or `@Defined()`, with `@Optional()` or `@Default(value)` beside it as needed). Otherwise a call that passes it is refused, and the old version's
-snapshot says so: its `arity` is the shorter signature, and the diff reads the default as never passed. Declaring
-`contract()` with a function whose `length` exceeds `params` throws at declaration, and installing a method whose
-parameter list (as its source names it) runs past the signature reports a development diagnostic.
+constraint, or `@Defined()`, with `@Optional()` or `@Default(value)` beside it as needed). Otherwise a call that
+passes it is refused, and the old version's snapshot says so: its `arity` is the shorter signature, and the diff
+reads the default as never passed. Declaring `contract()` with a function whose `length` exceeds `params` throws at
+declaration, and installing a method whose parameter list (as its source names it) runs past the signature, with an
+untyped defaulted parameter or an untyped rest parameter, reports a development diagnostic naming it.
 
 ## Trust, and what is outside the diff
 
