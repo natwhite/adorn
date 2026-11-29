@@ -51,8 +51,14 @@ import {
     SpanKind,
     ObservationDetail,
 } from '../../Core/Observation';
-import {MethodKey} from '../../Core/ContractRegistry';
-import {DecoratorFactory} from '../../Core/common';
+import {
+    getAnnotatedParameterIndices,
+    getTypedParameterIndices,
+    MethodKey,
+    recordParsedParameterNames,
+} from '../../Core/ContractRegistry';
+import {parseParameters} from '../../Core/common';
+import {parameterNameOf, ParameterNameSource} from '../../Core/parameterNames';
 import {REDACTED} from '../../Core/redaction';
 import {getObservationVerbosity} from '../../Core/Configuration';
 import {reportDiagnostic} from './ContractDiagnostics';
@@ -72,6 +78,7 @@ export interface ObserveConfig {
 interface ResolvedParameter {
     readonly index: number;
     readonly name?: string;
+    readonly nameSource?: ParameterNameSource;
     readonly type?: string;
     readonly disclosure: ParameterDisclosure;
     readonly vetoed: boolean;
@@ -141,16 +148,26 @@ function buildObservation(context: InvocationContext, config: ObserveConfig): Bu
     const owner = ownerNameOf(target);
     const member = memberName(key);
 
-    const names = DecoratorFactory.getParamNames(context.original);
+    // The positions: every one the source text lists, the method's `length` counts, or a parameter decorator
+    // marks. The parse supplies only a count here; names come from the one resolver (DEC-123).
+    const parsed = parseParameters(context.original);
+    recordParsedParameterNames(target, key, parsed.names);
+    const marked = [...getTypedParameterIndices(target, key), ...getAnnotatedParameterIndices(target, key)];
+    const count = Math.max(
+        parsed.count,
+        context.original.length,
+        marked.length ? Math.max(...marked) + 1 : 0,
+    );
     const types = reflectTypes(target, key);
 
-    const parameters: ResolvedParameter[] = names.map((recoveredName: string, index: number) => {
+    const parameters: ResolvedParameter[] = Array.from({length: count}, (_unused, index) => {
         const resolved = resolveParameterDisclosure(target, key, index);
+        // The declared name (`@Name`), else the source text's label, else nothing (index-only, never `arg0`). The
+        // privacy report resolves the same name (DEC-123), and `nameSource` says whether it may key an attribute.
+        const named = parameterNameOf(target, key, index);
         return {
             index,
-            // The explicit-name hatch (DEC-OBS-4) wins over the recovered name, which degrades under
-            // minification; fall back to the recovered name, then to nothing (index-only, never `arg0`).
-            name: resolved.name || recoveredName || undefined,
+            ...(named ? {name: named.name, nameSource: named.source} : {}),
             type: types[index],
             disclosure: resolved.disclosure,
             vetoed: resolved.vetoed,
@@ -172,18 +189,14 @@ function buildObservation(context: InvocationContext, config: ObserveConfig): Bu
         );
     }
 
-    const publicParameters: ObservedParameter[] = parameters.map(p => {
-        const op: ObservedParameter = {index: p.index, disclosure: p.disclosure};
-        return Object.freeze(
-            p.name !== undefined
-                ? p.type !== undefined
-                    ? {...op, name: p.name, type: p.type}
-                    : {...op, name: p.name}
-                : p.type !== undefined
-                  ? {...op, type: p.type}
-                  : op,
-        );
-    });
+    const publicParameters: ObservedParameter[] = parameters.map(p =>
+        Object.freeze({
+            index: p.index,
+            disclosure: p.disclosure,
+            ...(p.name !== undefined ? {name: p.name, nameSource: p.nameSource} : {}),
+            ...(p.type !== undefined ? {type: p.type} : {}),
+        }),
+    );
     Object.freeze(publicParameters);
 
     const observation: Observation = Object.freeze({
@@ -214,7 +227,12 @@ function renderValues(parameters: ReadonlyArray<ResolvedParameter>, args: any[])
 }
 
 function renderOne(p: ResolvedParameter, value: unknown): EmittedValue {
-    const base = {index: p.index, name: p.name, type: p.type};
+    const base = {
+        index: p.index,
+        name: p.name,
+        ...(p.nameSource !== undefined ? {nameSource: p.nameSource} : {}),
+        type: p.type,
+    };
     if (p.disclosure === 'value') {
         return {...base, disclosed: true, rendering: renderScalar(value)};
     }

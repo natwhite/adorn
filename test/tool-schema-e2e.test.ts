@@ -16,6 +16,7 @@
  */
 
 import {Contract} from '../src/Adapters/legacy/ContractInstaller';
+import {Name} from '../src/Markers/Name';
 import {ArrayOf, GreaterThanEqual, NotEmpty, Uuid} from '../src/ParameterDecorators/Constraints';
 import {Optional} from '../src/Markers/Optional';
 import {Describe} from '../src/Markers/Describe';
@@ -29,11 +30,11 @@ const VALID_UUID = '123e4567-e89b-12d3-a456-426614174000';
 class Weather {
     @Tool('Look up a forecast')
     lookup(
-        @ArrayOf(StringContracts.NotEmpty(), {minItems: 1}) tags: string[],
-        @Describe('The city to look up') @NotEmpty() city: string,
-        @Uuid() requestId: string,
+        @Name('tags') @ArrayOf(StringContracts.NotEmpty(), {minItems: 1}) tags: string[],
+        @Name('city') @Describe('The city to look up') @NotEmpty() city: string,
+        @Name('requestId') @Uuid() requestId: string,
         // Last: a caller can omit only trailing arguments (DEC-118, DEC-119).
-        @Optional() @GreaterThanEqual(1) days?: number,
+        @Name('days') @Optional() @GreaterThanEqual(1) days?: number,
     ): string {
         return `${tags.join(',')}#${days}@${city}:${requestId}`;
     }

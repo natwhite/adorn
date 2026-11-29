@@ -105,10 +105,15 @@
 import {ConstraintDescriptor, JsonObject, JsonValue} from '../Core/Descriptor';
 import {detectUnsatisfiableStack} from '../Core/unsatisfiable';
 import {reportDiagnostic} from '../Core/diagnostics';
+import {assertParameterName} from '../Core/parameterNames';
+import {parseParameters} from '../Core/common';
 import {
+    assertDistinctParameterNames,
     ClassMethodContract,
     ContractTarget,
     getContractedClasses,
+    getEffectiveParameterNames,
+    getParsedParameterName,
     getContractsForClass,
     getDescriptionMethodKeysForClass,
     getDescriptionParameterIndices,
@@ -342,14 +347,15 @@ export function schemaForContracts(): ClassSchema[] {
  * }
  * ```
  *
- * - **Property names are the registry's `param.name`.** A param with no recovered name degrades to
- *   `arg{index}` but still appears — names rely on `Function.toString()` (SMELL-1), which is solid
- *   server-side and degrades to single letters only under minification.
+ * - **Property names are the declared names (`@Name`, DEC-124).** A projected parameter with no declared
+ *   name is refused with a `TypeError` naming each position and the fix: a name read from the method's
+ *   source is renamed by a minifier, so it never keys a property (no `arg{index}` fallback either). The
+ *   same class projects the same keys minified or not.
  * - **`required` = "carries ≥1 constraint"** (DEC-048). This is not a guess about TS optionality —
  *   `?`/defaults are unrecoverable at runtime (Q-10/Q-28) — it is backed by enforcement: the built-in
  *   predicates are total (BUG-4) and reject a missing argument (Q-7), so a constrained param already
- *   throws when absent. An unconstrained-but-known position is present in `properties` (as `{}`,
- *   accept-anything) and **not** required, a faithful subset.
+ *   throws when absent. A described or named but unconstrained position is present in `properties` (as
+ *   `{}`, accept-anything) and **not** required, a faithful subset.
  * - **`additionalProperties: false` always.** A method's parameter set is closed; this is the one
  *   keyword the tool schema asserts that runtime enforcement does not check — a producer-steering
  *   assertion, emitted honestly as prescriptive rather than as a claim about adorn's runtime.
@@ -406,12 +412,26 @@ export function toolSchemaForMethod(
         const paramByIndex = new Map<number, ParameterContract>();
         (site.params || []).forEach(parameter => paramByIndex.set(parameter.index, parameter));
 
-        // Union the contract-band parameter positions with the @Describe-marked indices (S1 Failure B),
-        // so a described-but-unconstrained parameter is not dropped. Sorted so `required` stays in
-        // parameter-index order.
+        // The projected positions: every constrained one, unioned with the @Describe- and @Name-marked indices (S1
+        // Failure B), so a described-but-unconstrained parameter is not dropped. A position the registry knows only
+        // from the source text (a name parse, no declaration) is not part of the contract and is not projected.
+        // Sorted so `required` stays in parameter-index order.
+        const declaredNames = getEffectiveParameterNames(target, method);
         const indices = new Set<number>();
-        (site.params || []).forEach(parameter => indices.add(parameter.index));
+        (site.params || []).forEach(parameter => {
+            if (parameter.constraints.length > 0) indices.add(parameter.index);
+        });
         getDescriptionParameterIndices(target, method).forEach(index => indices.add(index));
+        declaredNames.forEach((_name, index) => indices.add(index));
+
+        // DEC-124: a tool schema keys each parameter by its DECLARED name. A name read from the method's source is
+        // renamed by a minifier (differently in two builds), so a projected position without `@Name` is refused,
+        // never keyed `arg{i}` or by a parsed letter. Distinct names are checked across the hierarchy too.
+        const unnamed = Array.from(indices)
+            .sort((a, b) => a - b)
+            .filter(index => !declaredNames.has(index));
+        if (unnamed.length > 0) refuseUnnamedToolParameters(className, method, target, unnamed);
+        assertDistinctParameterNames(target, method);
 
         // The positions the installed wrapper skips when `undefined` (DEC-120): `@Optional`/`@Default` AND a typed
         // position at or past the wrapped method's `Function.length` (a default parameter, DEC-086). Read when the
@@ -424,10 +444,7 @@ export function toolSchemaForMethod(
             .forEach(index => {
                 const parameter = paramByIndex.get(index);
                 const constraints = parameter ? parameter.constraints : [];
-                const name =
-                    parameter && typeof parameter.name === 'string' && parameter.name.length > 0
-                        ? parameter.name
-                        : `arg${index}`;
+                const name = declaredNames.get(index) as string;
                 const fragment = mergeFragments(schemaFragmentsOf(constraints));
 
                 // `@Describe` (S1): the property's `description`, the SOLE source of one — the tool schema
@@ -488,12 +505,58 @@ export function toolSchemaForMethod(
 }
 
 /**
+ * The DEC-124 refusal: a tool schema keys each parameter by name, so every projected position needs a declared
+ * one. Names each position (with the label its source gives, when there is one) and the fix.
+ */
+function refuseUnnamedToolParameters(
+    className: string,
+    method: string | symbol,
+    target: ContractTarget,
+    unnamed: ReadonlyArray<number>,
+): never {
+    // Labels for the message only: the recorded parse, else a parse of the method itself (a method no adorn wrapper
+    // was built over, such as a `@Tool`/`@Describe`-only one, has none recorded).
+    let source: ReadonlyArray<string> | undefined;
+    const labelOf = (index: number): string | undefined => {
+        const recorded = getParsedParameterName(target, method, index);
+        if (recorded !== undefined) return recorded;
+        if (!source) {
+            let found: unknown;
+            for (
+                let cursor: object | null = target;
+                cursor && found === undefined;
+                cursor = Object.getPrototypeOf(cursor)
+            )
+                found = Object.getOwnPropertyDescriptor(cursor, method)?.value;
+            source = typeof found === 'function' ? parseParameters(found).names : [];
+        }
+        return source[index];
+    };
+    const labels = unnamed.map(index => {
+        const parsed = labelOf(index);
+        return parsed !== undefined ? `${index} ('${parsed}')` : String(index);
+    });
+    const example = unnamed.map(labelOf).find(Boolean) ?? 'location';
+    throw new TypeError(
+        `toolSchemaForMethod: ${className}.${String(method)} has ${unnamed.length === 1 ? 'a parameter' : 'parameters'} ` +
+            `with no declared name: ${labels.join(', ')}. A tool schema keys each parameter by name, and a name read ` +
+            "from the method's source is renamed by a minifier (DEC-124). Fix: add @Name('...') to each, e.g. " +
+            `@Name('${example}') @NotEmpty() ${example}: string.`,
+    );
+}
+
+/**
  * One parameter of a descriptor-first tool schema (DEC-061) — the inline equivalents of the `@Optional`
  * `/@Describe`/`@Default` markers the method version reads from the registry.
  */
 export interface ToolParamSpec {
     /** One descriptor, or a stack conjoined exactly as stacked param decorators are (`mergeFragments`). */
     readonly descriptor: ConstraintDescriptor | ReadonlyArray<ConstraintDescriptor>;
+    /**
+     * The parameter's name, the slot key `contract()` reads (DEC-123). When present it must equal the key the spec
+     * is listed under (DEC-124), so one named slot literal can be shared between `contract()` and `toolSchemaFrom`.
+     */
+    readonly name?: string;
     /** `@Optional` equivalent — drops the param from `required`; it stays in `properties`. */
     readonly optional?: boolean;
     /** `@Describe` equivalent — the property's `description`. */
@@ -536,8 +599,18 @@ export function toolSchemaFrom(input: ToolSchemaFromInput, options?: ProviderPro
     const required: string[] = [];
 
     for (const paramName of Object.keys(input.params)) {
+        // DEC-124: a key is a declared parameter name, so it takes the same rule `@Name` does. An own `__proto__` key
+        // (from `JSON.parse`, or `defineProperty`) would otherwise land in `required` and set the prototype of
+        // `properties` instead of adding a property: a schema no argument object can satisfy.
+        assertParameterName(paramName, `toolSchemaFrom: params key '${paramName}'`);
         const raw = input.params[paramName];
         const spec: ToolParamSpec = isToolParamSpec(raw) ? raw : {descriptor: raw};
+        if (spec.name !== undefined && spec.name !== paramName) {
+            throw new TypeError(
+                `toolSchemaFrom: params['${paramName}'] carries name '${String(spec.name)}'. A spec's name is the key ` +
+                    'it is listed under (DEC-124): list it as that key, or drop the name.',
+            );
+        }
         const descriptors = Array.isArray(spec.descriptor) ? spec.descriptor : [spec.descriptor];
 
         // GAP-20 (round-4 §2.3): the same unsatisfiable-stack diagnostic the installer runs at `@Contract()`

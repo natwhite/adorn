@@ -28,7 +28,7 @@ thing you wrote on the signature.
 
 ```ts
 import {
-    Contract, Describe, NotEmpty, OneOf,
+    Contract, Describe, Name, NotEmpty, OneOf,
     GreaterThanEqual, LessThanEqual,
 } from 'adorn';
 import { toolSchemaForMethod } from 'adorn/schema';
@@ -36,9 +36,9 @@ import { toolSchemaForMethod } from 'adorn/schema';
 @Contract()
 class WeatherService {
     getWeather(
-        @Describe('the city to look up') @NotEmpty() location: string,
-        @OneOf(['celsius', 'fahrenheit']) unit: string,
-        @GreaterThanEqual(1) @LessThanEqual(7) days: number,
+        @Name('location') @Describe('the city to look up') @NotEmpty() location: string,
+        @Name('unit') @OneOf(['celsius', 'fahrenheit']) unit: string,
+        @Name('days') @GreaterThanEqual(1) @LessThanEqual(7) days: number,
     ): string {
         // @Contract() has already rejected any call whose arguments violate the
         // constraints. If a caller sends {days: 99} or omits `location`, this body
@@ -71,7 +71,8 @@ const parameters = toolSchemaForMethod(WeatherService, 'getWeather', {
 That one line — `@GreaterThanEqual(1) @LessThanEqual(7) days: number` — is *both* the `{minimum: 1, maximum: 7}`
 a consumer is steered by **and** the predicate that throws when a caller sends `{days: 99}`. Change
 `@LessThanEqual(7)` to `@LessThanEqual(14)` and *both* the schema a consumer reads and the check its input faces
-move together, because there is only one of them, and it lives on the signature.
+move together, because there is only one of them, and it lives on the signature. `@Name('days')` keys the property:
+a name read from the source would be renamed by a minifier, so a tool schema takes declared names only.
 
 ### Why this matters even more for machine consumers
 
@@ -215,8 +216,8 @@ public surface is pinned by a test, and the suite is green.
   named-format string descriptors.
 
 **On the roadmap** — a TC39 standard-decorators adapter (`adorn/standard`) beside the legacy one, consumer-facing
-JSDoc carried into `dist`, and string-format fuzzing arbitraries. A few known limitations (minification degrades
-recovered parameter names; closures are enforced but unprojectable; constructor-parameter decorators are not yet
+JSDoc carried into `dist`, and string-format fuzzing arbitraries. A few known limitations (minification degrades the
+parameter names read from source, so a name that keys anything is declared with `@Name`; closures are enforced but unprojectable; constructor-parameter decorators are not yet
 supported) are documented in [Decorators & contracts](docs/decorators.md#known-limitations).
 
 ## Contributing / build from source

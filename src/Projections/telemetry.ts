@@ -39,7 +39,6 @@ import {
     ContractTarget,
     getContractedClasses,
     getContractsForClass,
-    getEffectiveParameterTelemetry,
     getTelemetryMethodKeysForClass,
     getTelemetryParameterIndices,
     MethodKey,
@@ -51,6 +50,7 @@ import {
     ResolvedDisclosure,
 } from '../Core/telemetryDisclosure';
 import {RETURN_INDEX} from '../Core/Observation';
+import {parameterNameOf} from '../Core/parameterNames';
 
 // ---------------------------------------------------------------------------
 // The model — step 1's output. Plain data, no markdown.
@@ -71,8 +71,14 @@ export type DisclosureState = 'redacted' | 'disclosed' | 'surrogate' | 'vetoed';
 export interface PositionTelemetry {
     /** Parameter index `>= 0`, or {@link RETURN_INDEX} for the return. */
     readonly index: number;
-    /** Recovered/explicit name, or `arg{index}` / `return`. */
+    /** The label (DEC-123): the declared `@Name`, else the source text's name, else `arg{index}`; `return` for the return. */
     readonly name: string;
+    /**
+     * Where {@link name} came from: `'declared'` (`@Name`; the return's fixed `return`), `'parsed'` (the source
+     * text, renamed by a minifier) or `'none'`. The OTel attribute key `adorn.param.<name>` uses a declared name only,
+     * else the index.
+     */
+    readonly nameSource: 'declared' | 'parsed' | 'none';
     readonly kind: 'parameter' | 'return';
     readonly state: DisclosureState;
     /** The surrogate strategy, present only when `state === 'surrogate'`. */
@@ -168,28 +174,31 @@ function collectSites(constructor: Function): MethodSite[] {
 }
 
 function methodTelemetryOf(site: MethodSite): MethodTelemetry {
-    const nameByIndex = new Map<number, string>();
     const indices = new Set<number>();
-    (site.params || []).forEach(p => {
-        indices.add(p.index);
-        if (typeof p.name === 'string' && p.name.length > 0) nameByIndex.set(p.index, p.name);
-    });
+    (site.params || []).forEach(p => indices.add(p.index));
     getTelemetryParameterIndices(site.target, site.key).forEach(index => indices.add(index));
 
     const positions: PositionTelemetry[] = Array.from(indices)
         .sort((a, b) => a - b)
         .map(index => {
             const resolved = resolveParameterDisclosure(site.target, site.key, index);
-            const explicit = getEffectiveParameterTelemetry(site.target, site.key, index)?.name;
-            const name = nameByIndex.get(index) || explicit || `arg${index}`;
-            return position(index, name, 'parameter', resolved);
+            // The one resolver the observation reads too (DEC-123), so the report and the emitted event name a
+            // position alike: the declared `@Name`, else the source text's label, else `arg{index}`.
+            const named = parameterNameOf(site.target, site.key, index);
+            return position(
+                index,
+                named?.name ?? `arg${index}`,
+                named?.source ?? 'none',
+                'parameter',
+                resolved,
+            );
         });
 
     // The return: reported only when it carries a `@Telemetry.result()` opt-in or is `@Sensitive` — an
     // un-marked return discloses nothing and would be a redundant redacted row on every method.
     const returnResolved = resolveReturnDisclosure(site.target, site.key);
     if (returnResolved.declared || returnResolved.sensitive) {
-        positions.push(position(RETURN_INDEX, 'return', 'return', returnResolved));
+        positions.push(position(RETURN_INDEX, 'return', 'declared', 'return', returnResolved));
     }
 
     return {name: String(site.key), isStatic: site.isStatic, positions};
@@ -198,10 +207,11 @@ function methodTelemetryOf(site: MethodSite): MethodTelemetry {
 function position(
     index: number,
     name: string,
+    nameSource: PositionTelemetry['nameSource'],
     kind: 'parameter' | 'return',
     resolved: ResolvedDisclosure,
 ): PositionTelemetry {
-    const base = {index, name, kind, sensitive: resolved.sensitive};
+    const base = {index, name, nameSource, kind, sensitive: resolved.sensitive};
     if (resolved.vetoed) return {...base, state: 'vetoed'};
     if (resolved.disclosure === 'value') return {...base, state: 'disclosed'};
     if (typeof resolved.disclosure === 'object') {

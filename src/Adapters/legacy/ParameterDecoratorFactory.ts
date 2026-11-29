@@ -71,21 +71,25 @@
 
 import {ConstraintDescriptor, localizeRejection, redactInputKeys} from '../../Core/Descriptor';
 import {
+    assertDistinctParameterNames,
     assertNotInstalled,
     getAnnotatedParameterIndices,
     getContract,
     getEffectiveContract,
+    getEffectiveParameterName,
     getEffectiveParameterOptional,
     getParameterSensitivity,
     getTypedParameterIndices,
     MethodContract,
     MethodKey,
     recordParameterConstraint,
+    recordParsedParameterNames,
     setParameterMetadata,
 } from '../../Core/ContractRegistry';
 import {notePendingContract, reportDiagnostic} from './ContractDiagnostics';
 import {ExtraArgs, passedCount, signatureFacts, signatureMessage} from '../../Core/signature';
-import {DecoratorFactory} from '../../Core/common';
+import {DecoratorFactory, parseParameters, ParsedParameters} from '../../Core/common';
+import {parameterNameOf} from '../../Core/parameterNames';
 import {InvocationContext} from './MethodDecoratorFactory';
 import {shouldDiscloseValue} from '../../Core/redaction';
 import {ViolationError, ViolationFactsSource} from '../../Core/ViolationError';
@@ -364,11 +368,15 @@ function planChecks(
     const stagedChecks = getEffectiveStagedChecks(target, propertyKey);
     const closureIndices = Array.from(new Set(stagedChecks.map(check => check.index)));
 
-    const paramNames: string[] = DecoratorFactory.getParamNames(original);
+    // The source text's parameter list (DEC-123): recorded as labels before any message is built, so the messages,
+    // the registry and every projection read one resolution (`parameterNameOf`): the declared name, else this.
+    const parsed = parseParameters(original);
+    recordParsedParameterNames(target, propertyKey, parsed.names);
+    assertDistinctParameterNames(target, propertyKey);
     const objectName: string = DecoratorFactory.getObjectName(target);
     // A wrapper another library installed may be anonymous; the key still names the method.
     const funcName: string = original.name || String(propertyKey);
-    const joinedNames = paramNames.join(', ');
+    const labelOf = (index: number): string | undefined => parameterNameOf(target, propertyKey, index)?.name;
 
     // The signature (DEC-115, DEC-119): the typed positions. A position is typed when a parameter decorator
     // states what it holds: a descriptor constraint (`@Defined()` for any value) or a hand-written check,
@@ -377,16 +385,15 @@ function planChecks(
     // `Function.length` nor the parsed names ever set it (a wrapping decorator reports a `length` of its own).
     const typed = new Set<number>([...getTypedParameterIndices(target, propertyKey), ...closureIndices]);
     const signature = typed.size > 0 ? Math.max(...typed) + 1 : 0;
-    assertEveryParameterTyped(
-        target,
-        propertyKey,
-        objectName,
-        funcName,
-        paramNames,
-        typed,
-        signature,
-        original,
-    );
+    assertEveryParameterTyped(target, propertyKey, objectName, funcName, labelOf, typed, signature, original);
+
+    // The method's parameter list as messages render it: every position the source or the signature counts,
+    // each by its label, or `arg{i}` (an untrustworthy parse labels nothing, DEC-123).
+    const listed = Math.max(signature, parsed.count, original.length);
+    const joinedNames = [
+        ...Array.from({length: listed}, (_unused, i) => labelOf(i) ?? `arg${i}`),
+        ...(parsed.rest !== undefined && parsed.names.length > 0 ? [`...${parsed.rest}`] : []),
+    ].join(', ');
 
     // DEC-086: a typed position the method's own `length` does not count is a default parameter (or trails
     // one), so it is skip-if-undefined like an `@Optional` one.
@@ -401,10 +408,10 @@ function planChecks(
     if (firstOptional >= 0) {
         for (let index = firstOptional + 1; index < signature; index++) {
             if (optionalIndices.indexOf(index) !== -1) continue;
-            const named = (i: number) =>
-                typeof paramNames[i] === 'string' && PLAIN_IDENTIFIER.test(paramNames[i])
-                    ? `'${paramNames[i]}' (index ${i})`
-                    : `#${i}`;
+            const named = (i: number) => {
+                const label = labelOf(i);
+                return label !== undefined ? `'${label}' (index ${i})` : `#${i}`;
+            };
             throw new TypeError(
                 `adorn: ${objectName}.${funcName} parameter ${named(index)} is required but follows the optional ` +
                     `parameter ${named(firstOptional)}. A caller can omit only trailing arguments: move it before ` +
@@ -423,7 +430,8 @@ function planChecks(
     const signatureCheck =
         extraArgs === 'refuse' ? planSignatureCheck(`${objectName}.${funcName}`, signature) : undefined;
     if (extraArgs === 'refuse')
-        warnUnmarkedParameters(objectName, funcName, paramNames, Math.max(signature, original.length));
+        warnUnmarkedParameters(objectName, funcName, parsed, Math.max(signature, original.length));
+    warnDecoratedRestParameter(target, propertyKey, objectName, funcName, parsed, typed, extraArgs);
 
     const hasDescriptors = !!contract && contract.params.length > 0;
     const hasStaged = stagedChecks.length > 0;
@@ -443,7 +451,7 @@ function planChecks(
     // `getEffectiveContract` answers "what is in force here?". This mirrors the rule GAP-9 set for
     // the field band: installation must not conjure an empty contract into a document.
     const ownContract = getContract(target, propertyKey);
-    if (ownContract) captureSignature(target, propertyKey, ownContract, paramNames);
+    if (ownContract) captureSignature(target, propertyKey, ownContract, parsed.names);
 
     // Reflected parameter types, resolved once here so `descriptorCheck` can carry `parameterType` on
     // the structured `ViolationError.facts` (O1b) without a per-call reflect read. Absent under
@@ -454,12 +462,12 @@ function planChecks(
     // Built lazily and identically to the previous implementation, so every existing violation
     // message is byte-for-byte unchanged.
     const signatureFor = (index: number) =>
-        `${objectName}.${funcName}(${joinedNames}) parameter '${paramNames[index]}'`;
+        `${objectName}.${funcName}(${joinedNames}) parameter '${labelOf(index) ?? `arg${index}`}'`;
 
     const paramObjectFor = (index: number, args: any[]): ParamObject<any> => ({
         objectName,
         funcName,
-        paramName: paramNames[index],
+        paramName: labelOf(index) ?? `arg${index}`,
         value: args[index],
         signature: signatureFor(index),
     });
@@ -526,7 +534,9 @@ function planChecks(
             const typeName = typeof reflected === 'function' ? reflected.name : undefined;
             for (const constraint of parameter.constraints) {
                 checks.push(
-                    guard(descriptorCheck(constraint, index, signatureFor, paramNames, sensitive, typeName)),
+                    guard(
+                        descriptorCheck(constraint, index, signatureFor, labelOf(index), sensitive, typeName),
+                    ),
                 );
             }
         }
@@ -562,7 +572,7 @@ function assertEveryParameterTyped(
     propertyKey: MethodKey,
     objectName: string,
     funcName: string,
-    paramNames: string[],
+    labelOf: (index: number) => string | undefined,
     typed: ReadonlySet<number>,
     signature: number,
     original: Function,
@@ -574,10 +584,10 @@ function assertEveryParameterTyped(
     for (const index of annotated) if (!typed.has(index)) untyped.add(index);
     if (untyped.size === 0) return;
 
-    const name = (index: number) =>
-        typeof paramNames[index] === 'string' && PLAIN_IDENTIFIER.test(paramNames[index])
-            ? `'${paramNames[index]}' (index ${index})`
-            : `#${index}`;
+    const name = (index: number) => {
+        const label = labelOf(index);
+        return label !== undefined ? `'${label}' (index ${index})` : `#${index}`;
+    };
     const list = Array.from(untyped)
         .sort((a, b) => a - b)
         .map(index => `${name(index)}${annotated.indexOf(index) !== -1 ? ' (marked, but not typed)' : ''}`)
@@ -587,7 +597,7 @@ function assertEveryParameterTyped(
             'is typed (DEC-119): give it a constraint that states its type (such as @NotEmpty(), @Between(0, 10), ' +
             '@Shape(Dto) or @ArrayOf(...)), or @Defined() for a value adorn cannot type (any value except ' +
             'undefined). Add @Optional() as well if it may be absent. @Optional(), @Default(), @Sensitive(), ' +
-            '@Describe() and @Telemetry mark a parameter without typing it.',
+            '@Describe(), @Name() and @Telemetry mark a parameter without typing it.',
     );
 }
 
@@ -603,6 +613,9 @@ function planSignatureCheck(name: string, max: number): PlannedCheck {
     };
 }
 
+const DIAGNOSTIC_FOOTER =
+    '  (adorn development-mode diagnostic; silenced in production / setContractDiagnosticsEnabled(false).)';
+
 /**
  * A development diagnostic (DEC-115, DEC-119): the method's parameter list, as the name parse reads it, has more
  * parameters than the signature, so a call that passes the extra ones is refused. That is a parameter with a
@@ -610,15 +623,17 @@ function planSignatureCheck(name: string, max: number): PlannedCheck {
  * the install-time refusal of an untyped parameter cannot see it. The parse is advisory here only: it never sets
  * the signature and never refuses, it only says where the signature and the source may disagree.
  */
-function warnUnmarkedParameters(objectName: string, funcName: string, paramNames: string[], counted: number) {
-    // A trailing `...name` is a rest parameter: not a fixed position, so it is split off before the rest of the
-    // parse is judged (`isTrustworthySignature` refuses the whole list because of it).
-    const last = paramNames[paramNames.length - 1];
-    const rest = typeof last === 'string' && REST_PARAMETER.test(last) ? last : undefined;
-    const fixed = rest ? paramNames.slice(0, -1) : paramNames;
-    if (fixed.length > 0 && !isTrustworthySignature(fixed)) return;
-    const footer =
-        '  (adorn development-mode diagnostic; silenced in production / setContractDiagnosticsEnabled(false).)';
+function warnUnmarkedParameters(
+    objectName: string,
+    funcName: string,
+    parsed: ParsedParameters,
+    counted: number,
+) {
+    // The parse splits a trailing `...name` off as the rest parameter; the fixed names are empty when the parse
+    // cannot vouch for them, and then none is quoted.
+    const fixed = parsed.names;
+    const rest = parsed.rest !== undefined ? `...${parsed.rest}` : undefined;
+    const footer = DIAGNOSTIC_FOOTER;
     if (fixed.length > counted) {
         const unmarked = fixed
             .slice(counted)
@@ -634,7 +649,7 @@ function warnUnmarkedParameters(objectName: string, funcName: string, paramNames
     }
     // A rest parameter past the signature: every argument it collects is refused. A decorator on it would type
     // only its first argument's position, so the fix is to declare the positions, or to opt out.
-    if (rest && fixed.length >= counted) {
+    if (rest && parsed.count >= counted) {
         reportDiagnostic(
             'ADN0001',
             `[adorn] ${objectName}.${funcName}: rest parameter '${rest}' has no type, so the arguments it collects ` +
@@ -646,25 +661,58 @@ function warnUnmarkedParameters(objectName: string, funcName: string, paramNames
     }
 }
 
+/**
+ * A development diagnostic (DEC-119): a parameter decorator on a rest parameter types only the first argument the
+ * rest parameter collects, its position in the signature. Under `extraArgs: 'refuse'` a call passing a second one is
+ * refused at the signature; under `'allow'` the later ones pass unchecked. Either way the decorator reads as a type
+ * for every collected argument and is one for the first only. Advisory, from the name parse: it never refuses.
+ */
+function warnDecoratedRestParameter(
+    target: object,
+    propertyKey: MethodKey,
+    objectName: string,
+    funcName: string,
+    parsed: ParsedParameters,
+    typed: ReadonlySet<number>,
+    extraArgs: ExtraArgs,
+) {
+    if (parsed.rest === undefined) return;
+    const at = parsed.count;
+    const decorated = typed.has(at) || getAnnotatedParameterIndices(target, propertyKey).indexOf(at) !== -1;
+    if (!decorated) return;
+    const later =
+        extraArgs === 'refuse'
+            ? 'a call that passes a second one is refused at the signature (DEC-115)'
+            : "the later ones pass unchecked (extraArgs: 'allow')";
+    reportDiagnostic(
+        'ADN0508',
+        `[adorn] ${objectName}.${funcName}: rest parameter '...${parsed.rest}' carries a parameter decorator, which ` +
+            `applies to one position (${at}), the first argument it collects; ${later}.\n` +
+            '  Fix — declare each argument it takes as a typed parameter, or check the collected array in the method ' +
+            'body (or with @Requires).\n' +
+            DIAGNOSTIC_FOOTER,
+    );
+}
+
 function descriptorCheck(
     constraint: ConstraintDescriptor,
     index: number,
     signatureFor: (index: number) => string,
-    paramNames: string[],
+    label: string | undefined,
     sensitive: boolean,
     typeName: string | undefined,
 ): PlannedCheck {
     // The value-free, reified facts of this constraint, fixed for the life of the wrapper. `params`
     // and `describe()` are already deep-frozen and JSON-serialisable (DEC-010); no value, no rendered
     // string — deny-by-default holds at the source (O1b, plan §6). `trust`/`blame` belong to the
-    // enforcement site and are added there when it emits.
-    const name = paramNames[index];
+    // enforcement site and are added there when it emits. `parameterName` is the label (DEC-123): the declared
+    // name, else the parsed one, else absent.
     const facts: ViolationFactsSource = {
         constraint: constraint.constraint,
         kind: constraint.kind,
         params: constraint.params,
         expectation: constraint.describe(),
-        parameterName: typeof name === 'string' ? name : undefined,
+        parameterName: label,
         parameterIndex: index,
         parameterType: typeName,
     };
@@ -677,7 +725,7 @@ function descriptorCheck(
             constraint.message({
                 value,
                 signature: signatureFor(index),
-                paramName: paramNames[index],
+                paramName: label ?? `arg${index}`,
                 // Redaction is the default (BUG-19); `disclose` is `true` only when a developer
                 // opted in via setValueDisclosure('all') AND this parameter is not `@Sensitive`.
                 // Read live so a later disclosure change takes effect without reinstalling.
@@ -728,42 +776,15 @@ function isParameterSensitive(target: object, key: MethodKey, index: number): bo
 // Signature capture — BUG-14, and as much of Q-10 as honestly falls out
 // ---------------------------------------------------------------------------
 
-const PLAIN_IDENTIFIER = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
-/** A rest parameter as the name parse reads it (`...rest`). */
-const REST_PARAMETER = /^\.\.\.[A-Za-z_$][A-Za-z0-9_$]*$/;
-
 /**
- * Whether the recovered name list can be trusted as *the method's signature*, as opposed to merely
- * as the strings enforcement will quote.
+ * Record the resolved names and reflected types against `target[propertyKey]`.
  *
- * `getParamNames` regex-parses `Function.prototype.toString`, and that parse does not survive
- * destructuring or rest syntax: `test({a, b})` yields `['{a', 'b}']` — two "names" for one parameter,
- * and `test(a, ...rest)` yields a position that is not a fixed slot at all. Under either, the *count*
- * is wrong even though the individual strings may look fine.
+ * ## Names (BUG-14, DEC-123)
  *
- * So the two uses are separated. Recording a name onto an **already-decorated** position is always
- * right: enforcement is quoting that identical string, so the registry and the violation message
- * continue to agree — which is the property BUG-14 is about, and it holds whether or not the string
- * is a good name. **Inventing a new position** is only right when the whole parse is coherent;
- * otherwise the registry would gain a parameter that exists nowhere and that no enforcement path
- * would ever contradict. One bad entry disqualifies the list, not just itself.
- */
-function isTrustworthySignature(paramNames: string[]): boolean {
-    if (paramNames.length === 0) return false;
-    return paramNames.every(name => PLAIN_IDENTIFIER.test(name));
-}
-
-/**
- * Record real parameter names and reflected types against `target[propertyKey]`.
- *
- * ## Names (BUG-14)
- *
- * `paramNames` is the array the violation messages are built from, a few lines up. Writing it here
- * is what makes "one declaration, four artifacts" true for names: the error saying `parameter 'sku'`
- * and the document saying `sku` are now the same string, not two independent recoveries that agree
- * by luck. It carries SMELL-1's minification caveat along with it — but *consistently*, which is the
- * property that matters. A document that says `arg0` about a check that says `sku` is worse than one
- * that says `s` about a check that says `s`.
+ * Each position gets the two install-time copies of the name bands: `name`, the declared name in force (`@Name`),
+ * and `parsedName`, the trustworthy label the source text gives. They are what the violation messages above
+ * quote, through the same resolver (`parameterNameOf`), so the error saying `parameter 'sku'` and the document
+ * saying `sku` are one resolution. A parsed name stays a label: it is never written as `name`.
  *
  * ## Types
  *
@@ -775,40 +796,34 @@ function isTrustworthySignature(paramNames: string[]): boolean {
  *
  * ## Arity (Q-10)
  *
- * `getParamNames` returns *every* declared parameter, not only the decorated ones, so positions with
- * no constraints get an entry too. That is what lets a signature render as `Task.send(sku, count)`
- * rather than `Task.send(arg0, ...)` with the trailing parameter missing entirely. It is deliberately
- * limited to what the name parse can vouch for — see {@link PLAIN_IDENTIFIER} — so the registry never
- * gains a position that does not exist.
+ * A trustworthy parse names *every* declared parameter, not only the decorated ones, so positions with no
+ * constraints get an entry too. That is what lets a signature render as `Task.send(sku, count)` rather than
+ * `Task.send(arg0, ...)` with the trailing parameter missing entirely. An untrustworthy parse names nothing
+ * (`parseParameters`), so the registry never gains a position that does not exist.
  */
 function captureSignature(
     target: object,
     propertyKey: MethodKey,
     contract: MethodContract,
-    paramNames: string[],
+    parsedNames: ReadonlyArray<string>,
 ): void {
     const types = designParamTypes(target, propertyKey);
-    const trustworthy = isTrustworthySignature(paramNames);
 
-    const decorated = new Set<number>();
     let highestDecorated = -1;
     contract.params.forEach(parameter => {
-        decorated.add(parameter.index);
         if (parameter.index > highestDecorated) highestDecorated = parameter.index;
     });
 
-    // Cover every position either source knows about: the parsed signature, and any decorated index
-    // beyond it (which happens when the name parse fails but the decorator did not).
-    const limit = Math.max(paramNames.length, highestDecorated + 1);
+    // Cover every position either source knows about: the parsed signature, and any decorated index beyond it.
+    const limit = Math.max(parsedNames.length, highestDecorated + 1);
 
     for (let index = 0; index < limit; index++) {
-        // Never create a position the parse cannot vouch for; always keep an existing one in sync.
-        if (!decorated.has(index) && !trustworthy) continue;
-
-        const name = paramNames[index];
+        const name = getEffectiveParameterName(target, propertyKey, index);
+        const parsedName = parsedNames[index];
         const type = types && types[index];
         setParameterMetadata(target, propertyKey, index, {
-            name: typeof name === 'string' ? name : undefined,
+            name,
+            parsedName,
             type: typeof type === 'function' ? type : undefined,
         });
     }

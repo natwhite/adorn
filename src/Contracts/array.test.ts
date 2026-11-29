@@ -15,6 +15,7 @@ import * as Enums from './enum';
 import {schemaForClass, toolSchemaForMethod} from '../Projections/schema';
 import {documentClass, renderMarkdown} from '../Projections/docs';
 import {Contract} from '../Adapters/legacy/ContractInstaller';
+import {Name} from '../Markers/Name';
 import {ArrayOf} from '../ParameterDecorators/Constraints';
 import {CreateFieldDecorator} from '../Adapters/legacy/FieldDecoratorFactory';
 import {Verify} from '../Validation/Verify';
@@ -269,7 +270,7 @@ describe('the projections surface the array', () => {
     it('toolSchemaForMethod emits the array schema in properties and the param in required', () => {
         @Contract()
         class TagTool {
-            label(@ArrayOf(Strings.NotEmpty(), {minItems: 1}) tags: string[]) {
+            label(@Name('tags') @ArrayOf(Strings.NotEmpty(), {minItems: 1}) tags: string[]) {
                 return tags.join(',');
             }
         }
@@ -290,7 +291,7 @@ describe('@ArrayOf enforces end-to-end', () => {
     it('as a parameter constraint, rejects a bad array with a proper contract violation', () => {
         @Contract()
         class Basket {
-            add(@ArrayOf(Strings.NotEmpty(), {minItems: 1}) tags: string[]) {
+            add(@Name('tags') @ArrayOf(Strings.NotEmpty(), {minItems: 1}) tags: string[]) {
                 return tags;
             }
         }

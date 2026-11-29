@@ -74,6 +74,9 @@ const INTERNAL_REGISTRY_WRITERS = [
     // @Describe / @Tool description band (Q-30)
     'recordParameterDescription',
     'recordMethodDescription',
+    // @Name band (DEC-123)
+    'recordParameterName',
+    'recordParsedParameterNames',
     // Enumerable-registry + configuration/test-support mutators
     'registerContractedClass',
     'setClassEnumerationEnabled',
@@ -241,7 +244,10 @@ describe('Q-6: the whole value-export surface is pinned', () => {
     // `Contracts.defined` / `Contracts.func` facade members ride the existing `Contracts` object.
     // 72 → 73: the `@Defined()` parameter decorator (DEC-119), the decorator form of `ValueContracts.Defined()`, since
     // every parameter of a contracted method is typed.
-    const PINNED_VALUE_EXPORT_COUNT = 73;
+    // 73 → 74: the `@Name('x')` parameter marker (DEC-123), the declared name that keys a tool schema, a snapshot
+    // and a telemetry attribute. Its band's writer (`recordParameterName`) stays internal; the resolver
+    // `parameterNameOf` is on `adorn/introspection`, not the root.
+    const PINNED_VALUE_EXPORT_COUNT = 74;
 
     it('the root index exposes exactly the frozen number of value exports', () => {
         expect(Object.keys(adorn)).toHaveLength(PINNED_VALUE_EXPORT_COUNT);

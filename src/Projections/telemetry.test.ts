@@ -13,6 +13,7 @@ import {Contract} from '../Adapters/legacy/ContractInstaller';
 import {Defined, GreaterThan, StringMinLength} from '../ParameterDecorators/Constraints';
 import {Telemetry} from '../Telemetry/Telemetry';
 import {Sensitive} from '../Sensitive/Sensitive';
+import {Name} from '../Markers/Name';
 import {resetRegistry} from '../Core/ContractRegistry';
 import {resetValueDisclosure} from '../Core/redaction';
 import {RETURN_INDEX} from '../Core/Observation';
@@ -68,7 +69,10 @@ describe('the model reports the disclosure each position carries', () => {
         class Accounts {
             // `token` has a @Telemetry opt-in and only the any-value type — it must still appear, or a value
             // could leave the process without showing up in the "what leaves" table.
-            issue(@Telemetry.value('token') @Defined() token: string, @GreaterThan(0) ttl: number): string {
+            issue(
+                @Name('token') @Telemetry.value() @Defined() token: string,
+                @GreaterThan(0) ttl: number,
+            ): string {
                 return token;
             }
         }

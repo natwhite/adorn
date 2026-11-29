@@ -91,6 +91,32 @@ the params and ran it through the real checks of both versions before reporting 
 Moving a rule between a parameter and a clause is not a change: `params: [N.Between(0, 10)]` and
 `params: [N.Finite()], requires: [R.Satisfies(R.Arg(0), N.Between(0, 10))]` diff as compatible both ways.
 
+## Names: what a named caller passes
+
+A snapshot records each position's DECLARED name, `params[i].name` (DEC-125): a `contract()` slot's `name`, or a
+decorated parameter's `@Name` as installed. A name read from source text is never recorded (a minifier renames it),
+so the band compares only names the contract states. A rename does not change which positional call is accepted,
+but a named caller (a model sending tool arguments keyed by name) breaks:
+
+- **`name[i]`** is present wherever either version declares a name. The old name kept, or a name added where there
+  was none, is `compatible`. The old name renamed or dropped is `breaking`, `direction: 'renamed-input'`, with the
+  witness `{name: {before: 'location', after: 'city'}}` (`after: null` when the new version declares none).
+- A reorder that keeps the names reads as two renames: a conservative `breaking`, never a false `compatible`.
+- **`{calls: 'positional'}`** says every caller passes arguments by position: a changed name is then `compatible`, with
+  the reason `'positional callers'`. The default is `{calls: 'named'}`.
+
+```ts
+import {Contracts as C} from 'adorn';
+import {contractDiff} from 'adorn/introspection';
+
+const v1 = {params: [{descriptor: C.string.notEmpty(), name: 'location'}]};
+const v2 = {params: [{descriptor: C.string.notEmpty(), name: 'city'}]};
+contractDiff(v1, v2).verdict; // 'breaking' (name[0]: location -> city)
+contractDiff(v1, v2, {calls: 'positional'}).verdict; // 'compatible'
+```
+
+A stored snapshot's `name` is checked like a declared one: a name that is not one, or one used twice, is refused.
+
 ## The signature: what an old caller passes
 
 A contract's signature is its typed parameter list (DEC-115): `params` for `contract()` and a `ContractSpec`, and

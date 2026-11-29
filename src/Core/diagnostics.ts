@@ -21,10 +21,11 @@ import {globalSlot} from './singletons';
  * - `ADN0502`: a `contract()` required slot that a defaulted parameter's default can never reach.
  * - `ADN0503`: parameter constraints on a class no `@Contract()`/`@Validate()` installs.
  * - `ADN0507`: a `@Telemetry` opt-in overridden by `@Sensitive` (the value stays redacted).
+ * - `ADN0508`: a parameter decorator on a rest parameter, which types only the first argument it collects (DEC-119).
  *
  * The message text is unchanged by the code and stays free text; a host routes or counts by `code`.
  */
-export type DiagnosticCode = 'ADN0001' | 'ADN0002' | 'ADN0502' | 'ADN0503' | 'ADN0507';
+export type DiagnosticCode = 'ADN0001' | 'ADN0002' | 'ADN0502' | 'ADN0503' | 'ADN0507' | 'ADN0508';
 
 /** A development diagnostic as data: its stable {@link DiagnosticCode} and its human-readable message. */
 export interface AdornDiagnostic {

@@ -131,6 +131,15 @@ silenced). The safe default holds with zero `@Sensitive` anywhere — the annota
 `Telemetry.value()` / `.redact(strategy)` / `.result()` opt a value *into* disclosure on the observation path.
 See [`docs/sensitive.md`](sensitive.md).
 
+**Names** (DEC-123). A disclosed parameter's name is its `@Name('...')`; the `@Telemetry.value(name)` /
+`.redact(strategy, name)` argument and `@Telemetry.result(name)` are gone (passing one throws, naming the
+replacement), so `@Name('accountId') @Telemetry.value() accountId: string` is the spelling. An observation's
+`ObservedParameter` and `EmittedValue` carry `name` (the declared name, else the one the source gives) and
+`nameSource` (`'declared'` or `'parsed'`); the privacy report resolves the same name, so the two always agree. The
+OpenTelemetry sink keys `adorn.param.<name>` on a declared name only, else the parameter index (`adorn.param.0`),
+since a name read from source is renamed by a minifier and an attribute key is a dashboard's key: declare `@Name`
+on every disclosed parameter whose attribute a dashboard reads.
+
 The **privacy review** projection (`telemetryForClass` / `generateTelemetryReport`, on `adorn/privacy`) is the
 static companion: a pure registry read reporting the disclosure each parameter and return carries, with no code
 executed. The build-time [sensitive-flow detector](schemas.md#the-sensitive-flow-detector) catches `@Sensitive`

@@ -8,7 +8,7 @@
  * empty tool schema, exactly as `@Ensures` emits nothing.
  */
 
-import {Requires, GreaterThanEqual, Contract, Defined} from '../index';
+import {Requires, GreaterThanEqual, Contract, Defined, Name} from '../index';
 import {toolSchemaForMethod} from '../schema';
 import {evaluatePreconditions, getEffectivePreconditions} from '../introspection';
 
@@ -16,7 +16,10 @@ describe('@Requires — cross-parameter enforcement (DEC-057)', () => {
     @Contract()
     class Booking {
         @Requires((start: number, end: number) => start < end, 'start is before end')
-        reserve(@Defined() start: number, @Defined() end: number): [number, number] {
+        reserve(
+            @Name('start') @Defined() start: number,
+            @Name('end') @Defined() end: number,
+        ): [number, number] {
             return [start, end];
         }
     }
@@ -33,7 +36,7 @@ describe('@Requires — cross-parameter enforcement (DEC-057)', () => {
         @Contract()
         class Range {
             @Requires((lo: number, hi: number) => lo <= hi, 'lo <= hi')
-            make(@Defined() lo: number, @Defined() hi: number) {
+            make(@Name('lo') @Defined() lo: number, @Name('hi') @Defined() hi: number) {
                 return {lo, hi};
             }
         }
@@ -45,7 +48,7 @@ describe('@Requires — cross-parameter enforcement (DEC-057)', () => {
         @Contract()
         class Span {
             @Requires((lo: number, hi: number) => lo < hi, 'lo < hi')
-            of(@GreaterThanEqual(0) lo: number, @Defined() hi: number) {
+            of(@Name('lo') @GreaterThanEqual(0) lo: number, @Name('hi') @Defined() hi: number) {
                 return [lo, hi];
             }
         }
@@ -60,7 +63,7 @@ describe('@Requires — cross-parameter enforcement (DEC-057)', () => {
         @Contract()
         class Deref {
             @Requires((x: {nested?: {deep?: boolean}}) => !!x.nested!.deep, 'x.nested.deep is set')
-            run(@Defined() x: unknown) {
+            run(@Name('x') @Defined() x: unknown) {
                 return x;
             }
         }
@@ -73,7 +76,7 @@ describe('@Requires — the shared oracle and no-drift (DEC-057)', () => {
     @Contract()
     class Booking {
         @Requires((start: number, end: number) => start < end, 'start is before end')
-        reserve(@Defined() start: number, @Defined() end: number) {
+        reserve(@Name('start') @Defined() start: number, @Name('end') @Defined() end: number) {
             return [start, end];
         }
     }
@@ -104,7 +107,7 @@ describe('@Requires — inheritance and unprojectability (DEC-057)', () => {
         @Contract()
         class Base {
             @Requires((n: number) => n > 0, 'n positive')
-            m(@Defined() n: number) {
+            m(@Name('n') @Defined() n: number) {
                 return n;
             }
         }
@@ -122,13 +125,13 @@ describe('@Requires — inheritance and unprojectability (DEC-057)', () => {
         @Contract()
         class Range {
             @Requires((lo: number, hi: number) => lo <= hi, 'lo <= hi')
-            make(@Defined() lo: number, @Defined() hi: number) {
+            make(@Name('lo') @Defined() lo: number, @Name('hi') @Defined() hi: number) {
                 return {lo, hi};
             }
         }
         @Contract()
         class Plain {
-            make(@Defined() lo: number, @Defined() hi: number) {
+            make(@Name('lo') @Defined() lo: number, @Name('hi') @Defined() hi: number) {
                 return {lo, hi};
             }
         }

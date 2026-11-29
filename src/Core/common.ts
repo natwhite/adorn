@@ -5,15 +5,193 @@ export type AdornPropertyDecorator = PropertyDecorator;
 export type AdornMethodDecorator = MethodDecorator;
 export type AdornParameterDecorator = ParameterDecorator;
 
-const STRIP_COMMENTS =
-    /(\/\/.*$)|(\/\*[\s\S]*?\*\/)|(\s*=[^,)]*(('(?:\\'|[^'\r\n])*')|("(?:\\"|[^"\r\n])*"))|(\s*=[^,)]*))/gm;
-const ARGUMENT_NAMES = /([^\s,]+)/g;
+/** A plain JavaScript identifier, as a parameter's name in source. */
+const PLAIN_IDENTIFIER = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
+
+/**
+ * A function's parameter list as its source text reads (DEC-123): a source-text heuristic, used only to LABEL a
+ * position (messages, docs, telemetry), never to key one (a tool schema, a snapshot, an attribute key).
+ */
+export interface ParsedParameters {
+    /**
+     * The fixed parameters' names, in order, when every one of them is a plain identifier; otherwise empty. A
+     * destructured parameter (`{a, b}`) has no name, and one entry the parse cannot vouch for disqualifies the
+     * list (`isTrustworthySignature`), so a label is never a fragment such as `{a` or `1`.
+     */
+    readonly names: ReadonlyArray<string>;
+    /** How many fixed parameters the source declares (before a rest parameter), named or not. */
+    readonly count: number;
+    /** The rest parameter's name (`...rest` reads `'rest'`), when the list ends in one. */
+    readonly rest?: string;
+}
+
+const NO_PARAMETERS: ParsedParameters = Object.freeze({names: Object.freeze([]), count: 0});
+
+/** Whether `names` can be trusted as the names of a signature: every entry is a plain identifier. */
+export function isTrustworthySignature(names: ReadonlyArray<unknown>): boolean {
+    return names.length > 0 && names.every(name => typeof name === 'string' && PLAIN_IDENTIFIER.test(name));
+}
+
+/**
+ * Read a function's parameter list from its source (`Function.prototype.toString`). A small scanner rather than
+ * a regular expression: it splits at top-level commas only, skipping strings, template literals, comments and
+ * bracketed default expressions, so `(a, b = Math.max(1, 2), c)` reads `a, b, c` (a regular expression read
+ * `a, b, 2`, and a tool schema then keyed the third parameter `"1"`). Anything it cannot read gives no names.
+ */
+export function parseParameters(func: Function): ParsedParameters {
+    let source: string;
+    try {
+        // `func.toString()`, not `Function.prototype.toString`: adorn's wrappers forward it to the method they wrap.
+        source = String(func.toString());
+    } catch {
+        return NO_PARAMETERS;
+    }
+    const segments = parameterSegments(source);
+    if (!segments) return NO_PARAMETERS;
+    const fixed = segments.slice();
+    let rest: string | undefined;
+    const last = fixed[fixed.length - 1];
+    if (last !== undefined && last.startsWith('...')) {
+        fixed.pop();
+        const name = last.slice(3).trim();
+        if (PLAIN_IDENTIFIER.test(name)) rest = name;
+    }
+    const names = fixed.map(segment => {
+        const eq = topLevelEquals(segment);
+        return (eq < 0 ? segment : segment.slice(0, eq)).trim();
+    });
+    const trustworthy = isTrustworthySignature(names) && names.length >= func.length;
+    return Object.freeze({
+        names: Object.freeze(trustworthy ? names : []),
+        count: fixed.length,
+        ...(rest !== undefined ? {rest} : {}),
+    });
+}
+
+/** The index of the first `=` that starts a default value (not `==`, `=>`, `>=`, `<=`, `!=`), or -1. */
+function topLevelEquals(segment: string): number {
+    for (let i = 0; i < segment.length; i++) {
+        if (segment[i] !== '=') continue;
+        const before = segment[i - 1];
+        const after = segment[i + 1];
+        if (
+            after === '=' ||
+            after === '>' ||
+            before === '=' ||
+            before === '!' ||
+            before === '<' ||
+            before === '>'
+        )
+            continue;
+        return i;
+    }
+    return -1;
+}
+
+/**
+ * The top-level comma-separated segments of a function's parameter list, or `undefined` when the text is not one
+ * the scanner can read. Comments are dropped; strings, template literals and brackets are skipped whole.
+ */
+function parameterSegments(source: string): string[] | undefined {
+    const open = source.indexOf('(');
+    const arrow = source.indexOf('=>');
+    // `x => x`: a single bare parameter before the arrow.
+    if (arrow >= 0 && (open < 0 || arrow < open)) {
+        const head = source
+            .slice(0, arrow)
+            .trim()
+            .replace(/^async\s+/, '');
+        return PLAIN_IDENTIFIER.test(head) ? [head] : undefined;
+    }
+    if (open < 0) return undefined;
+    const segments: string[] = [];
+    let current = '';
+    let depth = 0;
+    for (let i = open + 1; i < source.length; i++) {
+        const c = source[i];
+        const next = source[i + 1];
+        if (c === '/' && next === '/') {
+            const end = source.indexOf('\n', i);
+            if (end < 0) return undefined;
+            i = end;
+            current += ' ';
+            continue;
+        }
+        if (c === '/' && next === '*') {
+            const end = source.indexOf('*/', i + 2);
+            if (end < 0) return undefined;
+            i = end + 1;
+            current += ' ';
+            continue;
+        }
+        if (c === "'" || c === '"' || c === '`') {
+            const end = skipQuoted(source, i, c);
+            if (end < 0) return undefined;
+            current += source.slice(i, end + 1);
+            i = end;
+            continue;
+        }
+        if (c === '(' || c === '[' || c === '{') depth++;
+        if (c === ')' || c === ']' || c === '}') {
+            if (depth === 0) {
+                if (c !== ')') return undefined;
+                if (current.trim().length > 0) segments.push(current.trim());
+                else if (segments.length > 0) return segments; // a trailing comma
+                return segments;
+            }
+            depth--;
+        }
+        if (c === ',' && depth === 0) {
+            if (current.trim().length === 0) return undefined;
+            segments.push(current.trim());
+            current = '';
+            continue;
+        }
+        current += c;
+    }
+    return undefined;
+}
+
+/** The index of the quote closing the string or template literal opened at `start`, or -1. */
+function skipQuoted(source: string, start: number, quote: string): number {
+    for (let i = start + 1; i < source.length; i++) {
+        const c = source[i];
+        if (c === '\\') {
+            i++;
+            continue;
+        }
+        if (quote === '`' && c === '$' && source[i + 1] === '{') {
+            // A substitution: skip to its matching brace, strings inside included.
+            let depth = 0;
+            for (i = i + 1; i < source.length; i++) {
+                const d = source[i];
+                if (d === "'" || d === '"' || d === '`') {
+                    const end = skipQuoted(source, i, d);
+                    if (end < 0) return -1;
+                    i = end;
+                    continue;
+                }
+                if (d === '{') depth++;
+                if (d === '}') {
+                    depth--;
+                    if (depth === 0) break;
+                }
+            }
+            continue;
+        }
+        if (c === quote) return i;
+    }
+    return -1;
+}
 
 export abstract class DecoratorFactory {
+    /**
+     * The trustworthy fixed parameter names of `func`, read from its source ({@link parseParameters}), or `[]`
+     * when the parse cannot vouch for them. A LABEL only (DEC-123): a minifier renames parameters, so a name read
+     * here never keys a tool schema, a snapshot or a telemetry attribute.
+     */
     static getParamNames(func: Function): string[] {
-        const fnStr = func.toString().replace(STRIP_COMMENTS, '');
-        const result = fnStr.slice(fnStr.indexOf('(') + 1, fnStr.indexOf(')')).match(ARGUMENT_NAMES);
-        return result === null ? [] : result;
+        return [...parseParameters(func).names];
     }
 
     /**

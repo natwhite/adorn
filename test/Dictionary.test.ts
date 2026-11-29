@@ -8,7 +8,15 @@
  * schema and runtime enforcement (DEC-006).
  */
 
-import {Dictionary, ObjectContracts, StringContracts, NumberContracts, Contract, Verify} from '../index';
+import {
+    Dictionary,
+    ObjectContracts,
+    StringContracts,
+    NumberContracts,
+    Contract,
+    Verify,
+    Name,
+} from '../index';
 import {toolSchemaForMethod} from '../schema';
 
 describe('ObjectContracts.Dictionary — the descriptor (DEC-054)', () => {
@@ -71,7 +79,9 @@ describe('ObjectContracts.Dictionary — the descriptor (DEC-054)', () => {
 describe('@Dictionary — the parameter decorator, enforced + projected (DEC-054)', () => {
     @Contract()
     class Slots {
-        fill(@Dictionary(StringContracts.NotEmpty()) input: Record<string, string>): Record<string, string> {
+        fill(
+            @Name('input') @Dictionary(StringContracts.NotEmpty()) input: Record<string, string>,
+        ): Record<string, string> {
             return input;
         }
     }

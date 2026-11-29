@@ -72,8 +72,8 @@ A build-time linter that cross-checks the two is a plausible future, but is not 
 - **Every parameter of a contracted method is typed** (DEC-119). A parameter is typed by a decorator that states
   what it holds: a constraint (`@NotEmpty()`, `@Between(0, 10)`, `@Shape(Dto)`, ...), a `CreateSimpleDecorator`
   check, or `@Defined()` (any value except `undefined`) for one adorn cannot type more precisely, such as a
-  callback or a class instance. `@Optional()`, `@Default()`, `@Sensitive()`, `@Describe()` and `@Telemetry` mark a
-  parameter without typing it, so `@Optional() @Defined() tag?: string` is the spelling of "any value, or absent".
+  callback or a class instance. `@Optional()`, `@Default()`, `@Sensitive()`, `@Describe()`, `@Name()` and `@Telemetry`
+  mark a parameter without typing it, so `@Optional() @Defined() tag?: string` is the spelling of "any value, or absent".
   This holds for a method that carries only `@Requires`, `@Ensures`, `@Returns` or `@EnabledWhen` too. Installing a
   method throws, naming the parameter, when a position between typed ones is untyped, when a marker names an
   untyped position, or when the method's own `Function.length` counts an untyped parameter. As for `contract()`
@@ -217,6 +217,14 @@ every declaration on its prototype chain, and may only *strengthen*, never weake
   still needs a field constraint that states its type.
 - **`@Describe('…')` / `@Tool('…')`** — pure annotation. `@Describe` is the sole source of a property's
   `description`; `@Tool` is the method/tool description. Both flow into docs.
+- **`@Name('location')`** — the parameter's declared name (DEC-123): the name callers and projections use. It
+  keys the tool schema (`toolSchemaForMethod` refuses a projected parameter without one, DEC-124), the contract
+  snapshot (renaming one is a breaking change in `contractDiff`, DEC-125) and the OpenTelemetry attribute
+  `adorn.param.<name>`, and labels violation messages, facts and documents. Without it a parameter is labelled by the
+  name its source gives, which a minifier renames, and keys nothing. A name matches `/^[A-Za-z_][A-Za-z0-9_]*$/`, is at
+  most 64 characters, is not `__proto__`, and is used once per signature; on an override the nearest declaration
+  wins. `@Name` does not type a parameter. Read a position's name with `parameterNameOf` (`adorn/introspection`),
+  which says whether it is `'declared'` or `'parsed'`.
 
 ## Contracts, pre- and postconditions
 
@@ -478,11 +486,12 @@ possible); `setObservationVerbosity`, `setValueDisclosure` / `getValueDisclosure
 
 ## Known limitations
 
-- **Parameter names come from `Function.prototype.toString()`.** Minification degrades them (`message` → `s`),
-  and that propagates into generated documents and schemas. Enforcement and every projection degrade *together* —
-  a schema saying `s` about a check saying `s` beats one saying `arg0` about a check saying `sku`.
-- **Arity is lost.** A wrapped method reports `length === 0` (its `.name` is correct); destructured/rest
-  signatures can misalign recovered names — which is why a faithful OpenAPI path emitter is still blocked.
+- **A name read from source is a label, never a key** (DEC-123). Without `@Name`, a parameter is labelled by the name
+  `Function.prototype.toString()` gives, which a minifier renames (`message` to `s`, differently per build), so
+  messages and documents say `s`. Nothing that a reader depends on keys on such a name: `toolSchemaForMethod`
+  refuses a parameter without `@Name`, the snapshot records only declared names, and the OTel attribute falls back
+  to the parameter index. A parameter list the parse cannot vouch for (a destructured parameter) labels nothing,
+  so messages read `arg{i}`. Declare `@Name` on every parameter of a tool method and every disclosed parameter.
 - **Closures can't be projected.** `@Ensures` / `@Requires` are enforced but invisible to docs, schema, and
   fuzzing (a `@Requires`-only method emits an empty tool schema). `@Ensures` types its `result` as `unknown`, so
   under `strict` the author must annotate.

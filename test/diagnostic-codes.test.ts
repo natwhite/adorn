@@ -118,6 +118,20 @@ describe('every development diagnostic carries its ADN code (DEC-131)', () => {
         expect(codes(seen)).toEqual(['ADN0507']);
     });
 
+    it('ADN0508: a parameter decorator on a rest parameter types only its first argument', () => {
+        const seen = capture(() => {
+            @Contract()
+            class Sum {
+                add(@GreaterThanEqual(0) first: number, @GreaterThanEqual(0) ...rest: number[]) {
+                    return first + rest.length;
+                }
+            }
+            void Sum;
+        });
+        expect(codes(seen)).toEqual(['ADN0508']);
+        expect(seen[0].message).toMatch(/rest parameter '\.\.\.rest' carries a parameter decorator/);
+    });
+
     it('a sink that reads only the message keeps working', () => {
         const messages: string[] = [];
         setContractDiagnosticsSink(m => messages.push(m));

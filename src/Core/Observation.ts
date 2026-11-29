@@ -139,10 +139,14 @@ export function nextCallId(): number {
 /** The resolved emit decision for one parameter, computed once at install time from the bands (O1c). */
 export type ParameterDisclosure = 'deny' | 'value' | {readonly redact: string};
 
-/** A parameter's structural facts. `name` may be absent (minification, DEC-035) — then only `index`. */
+/**
+ * A parameter's structural facts. `name` is the label (DEC-123): the declared `@Name`, else the name the source
+ * text gives, else absent (then only `index`). `nameSource` says which; only a `'declared'` name keys anything.
+ */
 export interface ObservedParameter {
     readonly index: number;
     readonly name?: string;
+    readonly nameSource?: 'declared' | 'parsed';
     readonly type?: string;
     readonly disclosure: ParameterDisclosure;
 }
@@ -176,7 +180,12 @@ export interface Observation {
  */
 export interface EmittedValue {
     readonly index: number; // parameter index, or RETURN_INDEX for the return
-    readonly name?: string; // parameter/return name when recoverable (DEC-035)
+    readonly name?: string; // parameter label (DEC-123), or a return's name
+    /**
+     * For a parameter: whether `name` was declared (`@Name`) or read from the source text (DEC-123). A sink keys on
+     * `name` only when it is `'declared'`, so a minified build never mints keys such as `adorn.param.s`.
+     */
+    readonly nameSource?: 'declared' | 'parsed';
     readonly type?: string; // design:paramtypes name when the toolchain emitted it
     /** `true` → `rendering` is the disclosed value or a surrogate; `false` → it is REDACTED. */
     readonly disclosed: boolean;

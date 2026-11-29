@@ -244,7 +244,9 @@ describe('install diagnostics (FINAL2-B F4, F5)', () => {
         expect(messages.join('\n')).toMatch(/Svc\.run: rest parameter '\.\.\.rest' has no type/);
     });
 
-    it('a typed rest position is not reported', () => {
+    it('a decorated rest parameter is reported: the decorator types only its first argument', () => {
+        // The NIT: a parameter decorator on `...rest` reads as a type for every collected argument, and is one for
+        // the first only (its position in the signature). Under the default a second one is refused.
         const messages = withDiagnostics(() => {
             @Contract()
             class Svc {
@@ -253,8 +255,44 @@ describe('install diagnostics (FINAL2-B F4, F5)', () => {
                 }
             }
             expect(new Svc().run('x', 1)).toBe('x1');
+            expect(() => call(new Svc(), 'run', 'x', 1, 2)).toThrow(/Svc\.run takes at most 2 arguments/);
         });
-        expect(messages.join('\n')).not.toMatch(/rest parameter/);
+        const text = messages.join('\n');
+        expect(text).toMatch(
+            /Svc\.run: rest parameter '\.\.\.rest' carries a parameter decorator, which applies to one position \(1\), the first argument it collects; a call that passes a second one is refused/,
+        );
+        expect(text).not.toMatch(/rest parameter '\.\.\.rest' has no type/);
+    });
+
+    it("a decorated rest parameter under extraArgs: 'allow' is reported: the later arguments pass unchecked", () => {
+        const messages = withDiagnostics(() => {
+            // adorn-allow: the later rest arguments passing unchecked is the case under test
+            @Contract({extraArgs: 'allow'})
+            class Svc {
+                run(@NotEmpty() a: string, @GreaterThanEqual(0) ...rest: number[]) {
+                    return a + rest.length;
+                }
+            }
+            // The second collected argument is past the signature: allowed, and unchecked.
+            expect(call(new Svc(), 'run', 'x', 1, -5)).toBe('x2');
+        });
+        expect(messages.join('\n')).toMatch(
+            /rest parameter '\.\.\.rest' carries a parameter decorator, .*the later ones pass unchecked \(extraArgs: 'allow'\)/,
+        );
+    });
+
+    it('an undecorated method with a rest parameter inside the signature is not reported', () => {
+        const messages = withDiagnostics(() => {
+            // adorn-allow: an untyped rest parameter past an allowing signature is the case under test
+            @Contract({extraArgs: 'allow'})
+            class Svc {
+                run(@NotEmpty() a: string, ...rest: unknown[]) {
+                    return a + rest.length;
+                }
+            }
+            void Svc;
+        });
+        expect(messages.join('\n')).not.toMatch(/carries a parameter decorator/);
     });
 
     it('an install error leaves no "not annotated with @Contract()" warning behind', () => {

@@ -10,7 +10,7 @@
  * UNPROJECTABLE — an `@EnabledWhen`-only method emits an empty tool schema.
  */
 
-import {EnabledWhen, Requires, GreaterThanEqual, Contract, Defined, setViolationPolicy} from '../index';
+import {EnabledWhen, Requires, GreaterThanEqual, Contract, Defined, setViolationPolicy, Name} from '../index';
 import {toolSchemaForMethod} from '../schema';
 import {
     evaluateEnabledness,
@@ -26,7 +26,7 @@ describe('@EnabledWhen — state-reading enforcement (DEC-089)', () => {
         constructor(public balance: number) {}
 
         @EnabledWhen((self: Wallet, amount: number) => amount <= self.balance, 'balance covers the amount')
-        withdraw(@Defined() amount: number): number {
+        withdraw(@Name('amount') @Defined() amount: number): number {
             this.balance -= amount;
             return this.balance;
         }
@@ -51,7 +51,7 @@ describe('@EnabledWhen — state-reading enforcement (DEC-089)', () => {
         class Connection {
             open = true;
             @EnabledWhen((self: Connection) => self.open, 'connection is open')
-            send(@Defined() msg: string) {
+            send(@Name('msg') @Defined() msg: string) {
                 return `sent:${msg}`;
             }
         }
@@ -82,7 +82,7 @@ describe('@EnabledWhen — state-reading enforcement (DEC-089)', () => {
         class Counter {
             constructor(public value: number) {}
             @EnabledWhen((self: Counter, step: number) => self.value + step <= 10, 'stays under the cap')
-            inc(@GreaterThanEqual(1) step: number) {
+            inc(@Name('step') @GreaterThanEqual(1) step: number) {
                 this.value += step;
                 return this.value;
             }
@@ -129,7 +129,7 @@ describe('@EnabledWhen — the shared oracle and no-drift (DEC-089)', () => {
     class Wallet {
         constructor(public balance: number) {}
         @EnabledWhen((self: Wallet, amount: number) => amount <= self.balance, 'balance covers the amount')
-        withdraw(@Defined() amount: number) {
+        withdraw(@Name('amount') @Defined() amount: number) {
             this.balance -= amount;
             return this.balance;
         }
@@ -183,7 +183,7 @@ describe('@EnabledWhen — band separation, inheritance, unprojectability (DEC-0
             cap = 10;
             @Requires((amount: number) => amount > 0, 'amount positive')
             @EnabledWhen((self: Both, amount: number) => amount <= self.cap, 'within cap')
-            take(@Defined() amount: number) {
+            take(@Name('amount') @Defined() amount: number) {
                 return amount;
             }
         }
@@ -229,13 +229,13 @@ describe('@EnabledWhen — band separation, inheritance, unprojectability (DEC-0
         class OnlyGuard {
             limit = 5;
             @EnabledWhen((self: OnlyGuard, n: number) => n <= self.limit, 'n under limit')
-            use(@Defined() n: number) {
+            use(@Name('n') @Defined() n: number) {
                 return n;
             }
         }
         @Contract()
         class Plain {
-            use(@Defined() n: number) {
+            use(@Name('n') @Defined() n: number) {
                 return n;
             }
         }

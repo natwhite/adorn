@@ -14,6 +14,7 @@
  */
 
 import {Contract} from '../Adapters/legacy/ContractInstaller';
+import {Name} from '../Markers/Name';
 import {Defined, GreaterThanEqual, LessThanEqual, NotEmpty, OneOf} from '../ParameterDecorators/Constraints';
 import {Optional} from '../Markers/Optional';
 import {JsonObject} from '../Core/Descriptor';
@@ -25,9 +26,9 @@ import {schemaForClass, toolSchemaForMethod} from './schema';
 @Contract()
 class WeatherTool {
     getWeather(
-        @NotEmpty() location: string,
-        @OneOf(['celsius', 'fahrenheit']) unit: string,
-        @GreaterThanEqual(1) @LessThanEqual(7) days: number,
+        @Name('location') @NotEmpty() location: string,
+        @Name('unit') @OneOf(['celsius', 'fahrenheit']) unit: string,
+        @Name('days') @GreaterThanEqual(1) @LessThanEqual(7) days: number,
     ): string {
         return `weather for ${location} in ${unit} over ${days} day(s)`;
     }
@@ -78,7 +79,10 @@ describe('required is "carries ≥1 constraint", not TS optionality (DEC-048)', 
         // the registry knows the position. It appears as `{}` (accept-anything) and is not required.
         @Contract()
         class Search {
-            find(@NotEmpty() query: string, @Optional() @Defined() limit?: number) {
+            find(
+                @Name('query') @NotEmpty() query: string,
+                @Name('limit') @Optional() @Defined() limit?: number,
+            ) {
                 return `${query}:${limit}`;
             }
         }
@@ -184,7 +188,7 @@ describe('edge cases', () => {
     it('projects an inherited contracted method for the subclass (DEC-022 union, free)', () => {
         @Contract()
         class Base {
-            act(@NotEmpty() name: string) {
+            act(@Name('name') @NotEmpty() name: string) {
                 return name;
             }
         }
@@ -200,7 +204,7 @@ describe('edge cases', () => {
     it('projects a static contracted method (the other key band)', () => {
         @Contract()
         class Parser {
-            static parse(@NotEmpty() input: string) {
+            static parse(@Name('input') @NotEmpty() input: string) {
                 return input;
             }
         }

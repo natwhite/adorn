@@ -37,6 +37,12 @@ import {Default} from './src/Markers/Default';
 import {Describe} from './src/Markers/Describe';
 import {Tool} from './src/Markers/Tool';
 
+// --- Parameter names (DEC-123) ---------------------------------------------
+// Record-only. @Name('x') declares the name callers and projections use for a parameter: it keys the tool
+// schema, the contract snapshot and the OTel attribute, and survives minification (a name read from source
+// text only labels).
+import {Name} from './src/Markers/Name';
+
 // --- Imperative assertion (for call sites with no decoration point) --------
 // `Verify.that` throws; `Verify.check` (DEC-053) returns a discriminated `CheckResult` instead — the
 // non-throwing path an untrusted I/O boundary needs (a bad body → a `400` as a value, not an exception).
@@ -265,6 +271,10 @@ export {
     // schema's top-level `description`, overridden by the toolSchemaForMethod({description}) option). Both
     // also flow into docs. A @Tool-only method with no constrained params still projects (the S1 union).
     Describe, Tool,
+
+    // @Name (DEC-123), record-only: the declared parameter name that keys a tool schema, a snapshot and a
+    // telemetry attribute.
+    Name,
 
     // Imperative assertion
     Verify,

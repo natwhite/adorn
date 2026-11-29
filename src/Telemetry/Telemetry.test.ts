@@ -10,6 +10,8 @@
 
 import {Telemetry} from './Telemetry';
 import {Sensitive} from '../Sensitive/Sensitive';
+import {Name} from '../Markers/Name';
+import {parameterNameOf} from '../Core/parameterNames';
 import {
     getParameterTelemetry,
     getReturnTelemetry,
@@ -40,14 +42,27 @@ describe('the decorators record into the telemetry band, and install nothing', (
         expect(getTelemetryParameterIndices(C.prototype, 'm')).toEqual([0]);
     });
 
-    it('@Telemetry.value(name) carries the explicit-name hatch (DEC-OBS-4)', () => {
+    it('the name argument is gone (DEC-123): a name is declared with @Name, once', () => {
+        // The hatch was a second spelling of a parameter's name, read in opposite orders by the privacy report and
+        // the emitted event. Passing one now throws, naming the replacement.
+        const loose = Telemetry as unknown as Record<string, (...args: unknown[]) => unknown>;
+        expect(() => loose.value('accountId')).toThrow(
+            /@Telemetry\.value\(\) takes no name \(DEC-123\)\. .*@Name\('accountId'\) @Telemetry\.value\(\)/,
+        );
+        expect(() => loose.redact('type', 'accountId')).toThrow(
+            /@Telemetry\.redact\(strategy\) takes no name/,
+        );
+        // `result(name)` named nothing: the return is always emitted as `return` (it was a claim nothing honoured).
+        expect(() => loose.result('balance')).toThrow(/@Telemetry\.result\(\) takes no name/);
+
         class C {
-            m(@Telemetry.value('accountId') a: string) {
+            m(@Name('accountId') @Telemetry.value() a: string) {
                 return a;
             }
         }
         void C;
-        expect(getParameterTelemetry(C.prototype, 'm', 0)).toEqual({disclose: 'value', name: 'accountId'});
+        expect(getParameterTelemetry(C.prototype, 'm', 0)).toEqual({disclose: 'value'});
+        expect(parameterNameOf(C.prototype, 'm', 0)).toEqual({name: 'accountId', source: 'declared'});
     });
 
     it('@Telemetry.redact(strategy) records a surrogate opt-in', () => {

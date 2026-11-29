@@ -131,6 +131,27 @@ weather('Oslo', 'k'); // refused: params band, index 1
 weather('Oslo', null); // refused: null is a present value
 ```
 
+**A slot's `name`** (DEC-123) declares the parameter's name: `{descriptor: C.string.notEmpty(), name: 'city'}`. It
+labels the violation message (`city expected ...`, where an unnamed slot reads `arg0`) and fills
+`facts.parameterName`, is recorded in `contractSnapshot` (so `contractDiff` reports renaming it, DEC-125), and keys
+the slot in `toolSchemaForFunction` (`adorn/schema`, DEC-126). A name matches `/^[A-Za-z_][A-Za-z0-9_]*$/`, is at
+most 64 characters, is not `__proto__`, and is used once per spec. `toolSchemaFrom` accepts the same named slot,
+listed under its name, so one literal serves both:
+
+```ts
+import {contract, Contracts as C} from 'adorn';
+import {toolSchemaForFunction, toolSchemaFrom} from 'adorn/schema';
+
+const city = {descriptor: C.string.notEmpty(), name: 'city'} as const;
+const days = {descriptor: C.number.between(1, 7), name: 'days', optional: true} as const;
+const forecast = contract({params: [city, days]}, (where: string, n = 3) => `${where}:${n}`);
+
+toolSchemaForFunction(forecast, {name: 'forecast'}); // keyed city, days; required: ['city']
+toolSchemaFrom({name: 'forecast', params: {city, days}}); // the same schema
+```
+
+Wrapping a `contract()` function keeps the outer slot's name, and the inner one where the outer slot has none.
+
 A `null`, `undefined`, a hole, a closure or any other non-descriptor slot is refused at declaration, in
 `contract()`, `contract.checked` and `contractSnapshot(spec)`. A `null` slot used to accept any value, absence
 included; `{descriptor: C.defined(), optional: true}` is exactly that meaning, and `C.defined()` alone refuses an

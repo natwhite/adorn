@@ -25,7 +25,7 @@ import {
     type ReadableSpan,
 } from '@opentelemetry/sdk-trace-base';
 
-import {Contract, Observe, Telemetry, GreaterThan, setObservationSink} from '../../index';
+import {Contract, Observe, Telemetry, GreaterThan, Name, setObservationSink} from '../../index';
 import {
     RETURN_INDEX,
     type ObservationEvent,
@@ -250,7 +250,7 @@ describe('disclosure is honoured on span attributes ("seeing ≠ emitting")', ()
 
         class Accounts {
             @Observe()
-            transfer(@Telemetry.value() amount: number, memo: string): number {
+            transfer(@Name('amount') @Telemetry.value() amount: number, @Name('memo') memo: string): number {
                 return amount;
             }
         }
@@ -270,7 +270,7 @@ describe('disclosure is honoured on span attributes ("seeing ≠ emitting")', ()
 
         class Accounts {
             @Observe()
-            open(@Telemetry.redact('type') account: object): void {}
+            open(@Name('account') @Telemetry.redact('type') account: object): void {}
         }
 
         new Accounts().open({iban: 'SECRET'});
@@ -278,6 +278,28 @@ describe('disclosure is honoured on span attributes ("seeing ≠ emitting")', ()
         const span = finishedSpans()[0];
         expect(span.attributes['adorn.param.account']).toBe('Object'); // the type name, not the value
         expect(JSON.stringify(span.attributes)).not.toContain('SECRET');
+    });
+
+    it('keys an attribute by the DECLARED name only: a name read from source keys by index (DEC-123)', () => {
+        install();
+
+        class Accounts {
+            @Observe()
+            transfer(
+                @Telemetry.value() amount: number,
+                @Name('memo') @Telemetry.value() memo: string,
+            ): void {}
+        }
+
+        new Accounts().transfer(42, 'lunch');
+
+        // `amount` has only the name its source gives (a minifier renames it, to different letters per build), so
+        // it keys by position; `memo` is declared, so it keys by name. A dashboard key never depends on the build.
+        const span = finishedSpans()[0];
+        expect(span.attributes['adorn.param.0']).toBe(42);
+        expect(span.attributes['adorn.param.amount']).toBeUndefined();
+        expect(span.attributes['adorn.param.memo']).toBe('lunch');
+        expect(span.attributes['adorn.param.1']).toBeUndefined();
     });
 });
 
