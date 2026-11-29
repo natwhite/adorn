@@ -481,7 +481,8 @@ function normalizeFieldSpec(name: string, spec: FieldSpec): SerializedField {
  * (DEC-007 ordering: decorate `FieldClass` first, earlier in module order) and builds the same data a
  * `Fields({...})` literal over those fields would, so the two are one stored form, one schema and one
  * implication reading. The key set is the class's *declared* fields: every instance field that carries a
- * field constraint (`@Enforce.*`, `@CreateFieldDecorator(...)`), base classes' first (DEC-021). A field with
+ * field constraint (`@Enforce.*`, `@CreateFieldDecorator(...)`), inherited ones included (DEC-021), in
+ * `getFieldContractsForClass` order: the class's own fields first, then each base class's. A field with
  * no decorator leaves no data and is not part of the shape; declare it with a type, e.g.
  * `@CreateFieldDecorator(Contracts.string.str())`. A field also marked `@Optional()` may be absent.
  *
