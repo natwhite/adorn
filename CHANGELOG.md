@@ -168,7 +168,8 @@ All notable changes to this project are documented here. The format is based on
   the outer spec, and `fuzzFunction` called the inner wrapper as if it were the raw function. The wrapper's
   metadata is now the conjunction (both stacks per position, both clause bands, both return checks, the stricter
   signature), so a snapshot, a diff and a fuzz run describe what the nested wrappers enforce. `contractSpecOf` still
-  returns the outer spec as written.
+  returns the outer spec as written. A nesting that accepts no call (one side requires an argument the other's
+  exact signature refuses) throws at declaration.
 - **Violation facts from `contract()` and `contract.checked` could carry the value.** For a `params` or
   `returns` failure, `violationFromCheck` filled `expectation` with the rendered message when there was no
   localized phrase, so under `setValueDisclosure('all')` the facts held the refused value. `expectation` is now

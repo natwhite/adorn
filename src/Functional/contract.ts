@@ -319,7 +319,25 @@ function composeMeta(outer: ContractMeta, inner: ContractMeta): ContractMeta {
     const signature = refusing.length
         ? {max: Math.min(...refusing.map(s => s.max)), extraArgs: 'refuse' as const}
         : {max: Math.max(o.max, i.max), extraArgs: 'allow' as const};
-    const width = refusing.length ? signature.max : Math.max(outer.slots.length, inner.slots.length);
+    const longest = Math.max(outer.slots.length, inner.slots.length);
+    const width = refusing.length ? signature.max : longest;
+    // A slot past the composed exact signature is dropped, which is sound only when absence satisfies it: in every
+    // call the signature accepts, that argument is `undefined`. A required slot whose stack refuses `undefined`
+    // there refuses every call, so the composed contract would claim calls the nested wrappers refuse (FINAL2-A F1).
+    for (let k = width; k < longest; k++) {
+        for (const [side, slot] of [
+            ['outer', outer.slots[k]],
+            ['inner', inner.slots[k]],
+        ] as const) {
+            if (!slot || slot.optional || acceptsUndefined(slot.stack)) continue;
+            throw new TypeError(
+                `adorn: contract() around a contract() function accepts no call: the ${side} contract requires ` +
+                    `argument ${k}, but the composed signature takes at most ${width} argument${width === 1 ? '' : 's'}, ` +
+                    `so argument ${k} must be absent. Give the other contract a slot for it, make the ${side} slot ` +
+                    "optional, or pass extraArgs: 'allow' on the contract with the shorter signature (DEC-118).",
+            );
+        }
+    }
     const slots: Slot[] = [];
     for (let k = 0; k < width; k++) {
         const slot = composeSlot(outer.slots[k], inner.slots[k]);
