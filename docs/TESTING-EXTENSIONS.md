@@ -73,9 +73,12 @@ transition contracts; **testing** gains a *true transition oracle* — testing w
 expression** (deep-cloning arbitrary graphs is often impossible); "capture what the postcondition
 names."
 
-### 3. Constructor contracts + invariant-at-construction
-**Missing:** constructor parameters can't be decorated, and no invariant is established at construction
-(IDEA-5's absent hook).
+### 3. Constructor contracts + invariant-at-construction — SHIPPED (DEC-127..130, 0.5.0)
+**Was missing:** constructor parameters couldn't be decorated, and no invariant was established at construction
+(IDEA-5's absent hook). **Built:** `@Contract()` returns a validating subclass (DEC-127); constructor parameter
+decorators, class-level `@Requires`/`@Ensures` and the `@Contract({construction: spec})` data form (DEC-128); the
+field invariant checked at the end of construction, with define-semantics fields re-armed (DEC-129); the
+constructor in the snapshot, the diff, the schemas, the documents, and the fuzzers' start state (DEC-130).
 
 **Ideal:** the constructor-decorator feature, promoted from "additive Phase 4" to foundational.
 Construction becomes an enforced boundary **whenever there is something to enforce there** —
@@ -88,8 +91,9 @@ static-`#private` trap: a static method that reads `this.#x` throws a `TypeError
 through a Proxy, since neither carries the class's private brand, and under legacy decorators TypeScript
 rewrites a `ClassName.#x` read to the decorated binding, so that form throws too (TypeScript may instead refuse
 the class decorator outright, TS18036; `docs/decorators.md`). Instance `#private` works under both, read on an
-instance built by `super()`; only a Proxy over an *instance* breaks it. The design has a class with
-`static #private` members opt out of construction wrapping.
+instance built by `super()`; only a Proxy over an *instance* breaks it. A class with `static #private` members
+opts out of construction wrapping with `@Contract({construction: 'none'})` (DEC-127), which is refused when the
+constructor is contracted.
 
 ## Two completions (finish the job, don't dodge it)
 
@@ -142,7 +146,7 @@ test of `@EnabledWhen`).
 - **`@EnabledWhen` vs widen `@Requires`:** `@EnabledWhen` (argument above) — pending final confirmation.
 - **`old()` snapshot depth:** shallow + opt-in capture expression, not deep-clone-everything.
 - **Constructor wrapping:** validating subclass over Proxy; scope = "wrap when there's a construction
-  contract or a class invariant", not minimal.
+  contract or a class invariant", not minimal. Built that way (DEC-127).
 
 ## The honest limit (unchanged)
 
@@ -202,12 +206,13 @@ structured-output) — demand-backed and on the README north star; revisit after
   so an in-place mutation makes `old.x === self.x` and a transition postcondition silently passes on the
   commonest case). Primitive fields by value; non-primitive pre-state via a *mandatory* explicit capture
   evaluated pre-`proceed()`; an undeclared nested read fails loudly, never silently-wrong.
-- **Constructor: band before wrapper.** Ship the *registry band* (widen the param-decorator to accept a
-  constructor param's `undefined` key; record ctor params) — additive/semver-minor — which is all the
-  fuzzer needs to generate a valid start instance and check the invariant itself. **Defer the
-  construction-wrapping** (validating subclass, `new`-interception, invariant-at-construction) that makes
-  it a semver-major identity change, until a consumer needs *enforced* construction. The sole class
-  consumer prefers the documented static-factory idiom and isn't pushing.
+- **Constructor: band before wrapper — superseded, BUILT together (DEC-127..130, 0.5.0).** The plan was to ship
+  the registry band first and defer the construction wrapper (a semver-major identity change) until a consumer
+  needed enforced construction. The owner approved the full design (`docs/research/ctor-design.md`) for 0.5.0
+  instead: pre-1.0 breaking changes are allowed, the consumers use no `static #` and no `installContracts`, and the
+  wrapper is also the fix for field contracts silently bypassed under `useDefineForClassFields` (DEC-129). The
+  static-factory idiom stays the documented opt-out (`construction: 'none'`). Receiver pre-state (object `old`)
+  stays out: construction has none to read.
 - **Evidence-gated, not built ahead of demand:** `old()`, the constructor wrapper, and `fragmentImplies`
-  are each gated on a concrete need. The "no partial fixes" principle governs the *design* of each piece,
+  were each gated on a concrete need (all three now built: DEC-092, DEC-127..130, DEC-112). The "no partial fixes" principle governs the *design* of each piece,
   not a mandate to ship all pieces at once.

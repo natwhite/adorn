@@ -53,8 +53,55 @@ All notable changes to this project are documented here. The format is based on
   required slot a default can never reach), `ADN0503` (constraints nothing installs) and `ADN0507` (a `@Telemetry`
   opt-in vetoed by `@Sensitive`). The message text is unchanged, and a sink that reads only the message keeps working.
   New root types: `AdornDiagnostic`, `DiagnosticCode`, `DiagnosticSink`.
+- **Constructor contracts** (DEC-127, DEC-128). Constructor parameters take the same type-bearing decorators and
+  markers as method parameters (`constructor(@GreaterThanEqual(0) opening: number, @Optional() @NotEmpty() note?:
+  string)`), `@Requires` and `@Ensures` go on the class (written below `@Contract()`; in `@Ensures`, `Result(...)` is
+  the new instance), and `@Contract({construction: {params, requires, ensures}})` states the same contract as data.
+  A contracted constructor follows the method rules: every parameter typed, no required parameter after an optional
+  one, extra arguments refused unless `extraArgs: 'allow'`, no relation read past the signature. A refusal names
+  `Class.constructor`; the observation is `Class.constructor`, `isStatic: true`. A constructor with no contract
+  imposes no signature. `AdornParameterDecoratorFn` types `propertyKey` as `string | symbol | undefined`.
+- **The field invariant at construction** (DEC-129). At the end of the most-derived contracted constructor, every
+  effective instance field contract is checked: a required field must be established, an `@Optional()` one may stay
+  `undefined`. A failure is band `'invariant'` (`'assert'`, blaming the callee), with `ViolationFacts.field` naming the
+  field. `VerdictBand` gains `'invariant'`. A class with field contracts and no construction wrapper whose source
+  defines a field with [[Define]] semantics gets development diagnostic `ADN0509`.
+- **The constructor in the projections** (DEC-130). `contractSnapshot(Class, 'constructor')` (so `contractDiff` reports
+  a new required constructor parameter as breaking, a new optional one as compatible); a `constructor` annotation in
+  `schemaForClass`; `toolSchemaForMethod(Class, 'constructor')` (a "create" tool, keyed by `@Name`); and a
+  `new Class(...)` entry (`ClassDoc.construction`) in `documentClass`/`generateMarkdown`.
+- **The fuzzers' start state from the constructor** (`adorn/test`, DEC-130). With no `subject`, `fuzzMethod`,
+  `fuzzClass` and `fuzzSequence` build each receiver of a `@Contract()`-wrapped class from generated constructor
+  arguments (filtered by its `@Requires`); they shrink with the counterexample and are reported as
+  `finding.constructorArgs` (`FuzzResult.constructorCoverage` reports their generation). New findings
+  `construction-crash` and `construction-invariant-violation`; a construction that refuses generated arguments
+  declines the run. `SequenceOptions.subject` is optional.
+- **Verdict vectors: a `construction` key** (`test/vectors/verdict.json`, DEC-127..129). Thirteen cases (every band,
+  the order params, signature, requires, body, invariant, ensures, the trailing `undefined`, `extraArgs: 'allow'`, an
+  optional field, a field-only wrapper), run on constructor decorators, the `construction` spec and a plain
+  subclass. Existing groups, ids and the file's version are unchanged.
+- **The lint covers constructors** (`adorn/eslint`). `typed-parameters` checks a contracted constructor's parameters
+  and `installer-present` reports a constructor contract on a class without `@Contract()` (`missingConstructor`).
 
 ### Changed (breaking)
+
+- **`@Contract()` returns a validating subclass when there is something to check at construction** (DEC-127): a
+  constructor contract or an instance field contract on the chain. TypeScript binds the class name to it;
+  `instanceof`, `name`, `length`, `a.constructor === Class` and `design:paramtypes` are kept, and
+  `getContractedClasses()` lists the subclass. With nothing to check it returns the class unchanged.
+  **Migration:** none for most code. Code that compares `Object.getPrototypeOf(Class.prototype)`, assigns statics
+  through another binding than the class name, or needs the class as written uses
+  `@Contract({construction: 'none'})` (refused when the constructor is contracted).
+- **`installContracts(Class, options)` returns the class to use** (DEC-127). **Migration:** `const Checked =
+  installContracts(Class)`, and construct `Checked`; `new Class()` on the class passed in checks nothing at
+  construction.
+- **A construction that leaves a required field contract unestablished throws** (DEC-129), an `Invariant Error`
+  naming the field. **Migration:** assign the field in the constructor (or initialise it), or mark it `@Optional()`.
+- **A static member named `constructor` on a `@Contract()` class is refused** (DEC-128): `'constructor'` spells the
+  constructor in the projections. **Migration:** rename it.
+- **`VerdictBand` gains `'invariant'` and `FindingType` gains `'construction-crash'` and
+  `'construction-invariant-violation'`** (DEC-129, DEC-130). **Migration:** an exhaustive `switch` over either adds
+  the new cases.
 
 - **`toolSchemaForMethod` keys each property by the declared `@Name`, and throws for a projected parameter without
   one** (DEC-124), naming each position and the fix. A name read from the source was renamed by a minifier (to
@@ -84,6 +131,14 @@ All notable changes to this project are documented here. The format is based on
 
 ### Fixed
 
+- **Field contracts are enforced under `useDefineForClassFields`** (DEC-129), the TypeScript default from
+  `target: ES2022`. A class field definition defined an own data property on each instance that shadowed adorn's
+  accessor, so every assignment skipped the field contract, silently. On a `@Contract()` class the construction
+  wrapper now puts the accessor back at the end of construction, checking the value the field holds; a class with no
+  wrapper is reported (`ADN0509`).
+- `@Optional()`, `@Default()`, `@Describe()`, `@Sensitive()`, `@Telemetry` and `@Name()` on a constructor parameter
+  each recorded under a private key of their own, which nothing read; they now record on the constructor band with
+  the constraints (DEC-128).
 - Parameter names are read with a scanner instead of a regular expression, so a default value containing a comma or
   a call (`limit = Math.max(10, 1)`) no longer shifts the names: the parameter after it was labelled `"1"`, and was
   the tool-schema key `"1"` (DEC-123).
