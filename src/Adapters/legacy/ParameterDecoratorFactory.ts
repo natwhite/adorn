@@ -625,6 +625,7 @@ function warnUnmarkedParameters(objectName: string, funcName: string, paramNames
             .map(name => `'${name}'`)
             .join(', ');
         reportDiagnostic(
+            'ADN0001',
             `[adorn] ${objectName}.${funcName}: parameter ${unmarked} has no type, so it is past the method's ` +
                 'signature (its typed parameters) and a call that passes it is refused (DEC-115, DEC-119).\n' +
                 "  Fix — type it (a constraint, or @Defined() for any value; with @Optional() if it may be absent), or opt out with @Contract({extraArgs: 'allow'}).\n" +
@@ -635,6 +636,7 @@ function warnUnmarkedParameters(objectName: string, funcName: string, paramNames
     // only its first argument's position, so the fix is to declare the positions, or to opt out.
     if (rest && fixed.length >= counted) {
         reportDiagnostic(
+            'ADN0001',
             `[adorn] ${objectName}.${funcName}: rest parameter '${rest}' has no type, so the arguments it collects ` +
                 "are past the method's signature (its typed parameters) and a call that passes one is refused " +
                 '(DEC-115, DEC-119).\n' +

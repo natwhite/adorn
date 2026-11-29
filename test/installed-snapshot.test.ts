@@ -130,6 +130,7 @@ describe('an override that was never installed enforces nothing (DEC-120, F2a)',
 
         // Against a new version that lets extra arguments through, only the parameter says it: the uninstalled
         // old version accepted `-1`, which the new one refuses. Read as its declared contract, it diffed compatible.
+        // adorn-allow: a new version that lets extra arguments through is the case under test
         @Contract({extraArgs: 'allow'})
         class Base3 {
             m(@Optional() @GreaterThan(0) a?: number) {
@@ -152,6 +153,7 @@ describe('what was installed, not what the registry holds later (DEC-120, F2b)',
         const rel = R.GreaterThan(R.Arg(0), 5);
         expect(() => {
             class Svc {
+                // eslint-disable-next-line adorn/clause-below-validate -- pins the refusal of a clause recorded after the install
                 @Requires(rel)
                 @Validate()
                 m(@GreaterThan(0) a: number) {
@@ -162,6 +164,7 @@ describe('what was installed, not what the registry holds later (DEC-120, F2b)',
         }).toThrow(/a precondition \(@Requires\) was recorded for Svc\.m after its contract was installed/);
         expect(() => {
             class Svc {
+                // eslint-disable-next-line adorn/clause-below-validate -- pins the refusal of a clause recorded after the install
                 @Returns(N.Finite())
                 @Validate()
                 m() {
@@ -186,6 +189,7 @@ describe('what was installed, not what the registry holds later (DEC-120, F2b)',
 
     it('an install that throws records no install facts (FINAL2-A F2)', () => {
         class Locked {
+            // eslint-disable-next-line adorn/installer-present -- pins that an uninstalled method records no install facts
             m(@GreaterThan(0) a: number) {
                 return a;
             }

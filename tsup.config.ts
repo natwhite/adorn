@@ -6,7 +6,7 @@ import {defineConfig} from 'tsup';
  * The CJS build stays the untouched `tsc` dist-mirror (`dist/index.js` + `dist/src/**` + `dist/addons/**` +
  * the CLI + the sensitive-flow detector), preserving every runtime-`require` path, the `bin`, and the
  * `tslib`-only isolation of the core graph. This pass adds one ESM bundle per entry point — the root, the four curated
- * subpaths, and the two add-ons — into `dist/esm/`, so a modern consumer's `import` resolves to real ESM a bundler can tree-shake, while
+ * subpaths, and the three add-ons — into `dist/esm/`, so a modern consumer's `import` resolves to real ESM a bundler can tree-shake, while
  * `require('adorn')` still resolves to the identical CJS. Types are shared: the `.d.ts` the CJS `tsc` already
  * emits are referenced by both `exports` conditions, so tsup emits no declarations here.
  *
@@ -35,6 +35,7 @@ export default defineConfig({
         privacy: 'privacy.ts',
         'otel/index': 'addons/otel/index.ts',
         'test/index': 'addons/test/index.ts',
+        'eslint/index': 'addons/eslint/index.ts',
     },
     outDir: 'dist/esm',
     format: ['esm'],
@@ -48,5 +49,12 @@ export default defineConfig({
     treeshake: true,
     // Never inline a dependency (tslib) or the add-ons' optional peers — the same externalisation the CJS
     // isolation guarantee relies on.
-    external: ['tslib', '@opentelemetry/api', 'fast-check'],
+    external: [
+        'tslib',
+        '@opentelemetry/api',
+        'fast-check',
+        '@typescript-eslint/utils',
+        'eslint',
+        'typescript',
+    ],
 });

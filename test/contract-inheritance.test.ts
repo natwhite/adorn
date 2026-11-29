@@ -353,6 +353,7 @@ describe('the subclass that lacks @Contract() (DEC-022, stated limit)', () => {
         // the class and the existing diagnostic fires. Its claim that the constraints "will never
         // run" remains true: nothing installed a wrapper on Sub.
         class Sub extends Base {
+            // eslint-disable-next-line adorn/installer-present -- pins the missing-@Contract() diagnostic on an uninstalled subclass
             send(@StringMinLength(10) message: string) {
                 return message;
             }

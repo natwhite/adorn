@@ -34,6 +34,31 @@
 import js from '@eslint/js';
 import tseslint from 'typescript-eslint';
 
+/**
+ * The `adorn/eslint` rule names (DEC-132), registered here as no-op rules so a `// eslint-disable ... adorn/<rule>
+ * -- <reason>` comment in `test/` or `examples/` resolves under this non-typed config. The rules themselves run in
+ * `eslint.contracts.config.mjs` (`npm run lint:contracts`, after the build). `addons/eslint/plugin.test.ts` pins this
+ * list to the plugin's rules.
+ */
+const ADORN_RULE_NAMES = [
+    'typed-parameters',
+    'relation-in-signature',
+    'optional-matches-ts',
+    'no-optional-on-required',
+    'shape-fields-typed',
+    'justify-opt-out',
+    'clause-below-validate',
+    'contract-spec-shape',
+    'installer-present',
+    'no-sensitive-to-adorn-sink',
+    'contract-coverage',
+];
+const adornRuleNames = {
+    rules: Object.fromEntries(
+        ADORN_RULE_NAMES.map(name => [name, {meta: {schema: false}, create: () => ({})}]),
+    ),
+};
+
 export default tseslint.config(
     {
         // Build output, dependencies, and coverage are never linted.
@@ -139,9 +164,23 @@ export default tseslint.config(
     },
 
     {
+        // The folders the typed contract lint covers (`eslint.contracts.config.mjs`): its rule names resolve here as
+        // no-ops, and since every `adorn/` directive would then read as unused, unused directives are reported by
+        // neither config in these two folders.
+        files: ['test/**/*.ts', 'examples/**/*.ts'],
+        plugins: {adorn: adornRuleNames},
+        linterOptions: {reportUnusedDisableDirectives: 'off'},
+    },
+
+    {
         // Jest config, this config, and the scripts/ utilities are Node scripts (CommonJS or ESM), not
         // library sources: `require()`/`process`/`console`/`module`/`__dirname` are correct there, not lapses.
-        files: ['jest.config.js', 'eslint.config.mjs', 'scripts/**/*.{js,cjs,mjs}'],
+        files: [
+            'jest.config.js',
+            'eslint.config.mjs',
+            'eslint.contracts.config.mjs',
+            'scripts/**/*.{js,cjs,mjs}',
+        ],
         languageOptions: {
             globals: {
                 module: 'writable',

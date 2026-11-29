@@ -106,6 +106,7 @@ describe('Fields — the default is exact', () => {
 
     it('Contracts.object is exact by default and passes the options through', () => {
         expect(Contracts.object({id: StringContracts.NotEmpty()}).predicate({id: 'a', debug: 1})).toBe(false);
+        // adorn-allow: the opt-out is what this case passes through
         const open = Contracts.object({id: StringContracts.NotEmpty()}, {extra: 'allow'});
         expect(open.predicate({id: 'a', debug: 1})).toBe(true);
     });

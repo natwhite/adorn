@@ -59,7 +59,7 @@
 import {MethodKey} from '../../Core/ContractRegistry';
 import {diagnosticsActive, emitDiagnostic, resetDiagnosticsState} from '../../Core/diagnostics';
 
-export type {DiagnosticSink} from '../../Core/diagnostics';
+export type {DiagnosticSink, DiagnosticCode, AdornDiagnostic} from '../../Core/diagnostics';
 export {
     reportDiagnostic,
     setContractDiagnosticsSink,
@@ -150,7 +150,7 @@ export function flushContractDiagnostics(): void {
     for (const entry of uninstalled) {
         if (alreadyWarned.has(entry.target)) continue;
         alreadyWarned.add(entry.target);
-        emitDiagnostic(buildWarning(entry));
+        emitDiagnostic('ADN0503', buildWarning(entry));
     }
 }
 

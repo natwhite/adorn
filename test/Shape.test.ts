@@ -110,6 +110,7 @@ describe('@Shape — tool-schema tightening and schema/enforcement parity (DEC-0
     it('an open @Shape(Point, {extra: "allow"}) emits no additionalProperties descriptively', () => {
         @Contract()
         class OpenGeo {
+            // adorn-allow: the open shape is the case under test
             move(@Shape(Point, {extra: 'allow'}) to: {x: number; y: number}) {
                 return to;
             }

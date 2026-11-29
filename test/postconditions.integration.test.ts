@@ -247,6 +247,7 @@ describe('the @Validate() + @Ensures() ordering caveat (plan B §5, characteriza
         // enforced: it is refused when it is recorded, whether or not @Validate found anything to install.
         expect(() => {
             class Reversed {
+                // eslint-disable-next-line adorn/clause-below-validate -- pins the refusal of a clause recorded after the install
                 @Ensures(r => (r as number) > 0, 'positive')
                 @Validate()
                 reversed(@Defined() n: number): number {
@@ -257,6 +258,7 @@ describe('the @Validate() + @Ensures() ordering caveat (plan B §5, characteriza
         }).toThrow(/after its contract was installed/);
         expect(() => {
             class ReversedBare {
+                // eslint-disable-next-line adorn/clause-below-validate -- pins the refusal of a clause recorded after the install
                 @Ensures(r => (r as number) > 0, 'positive')
                 @Validate()
                 reversed(): number {

@@ -364,11 +364,13 @@ describe('contract() and contract.checked', () => {
         // Through every connective and Satisfies, too.
         expect(() =>
             contract(
+                // eslint-disable-next-line adorn/relation-in-signature -- a malformed spec: the result-in-requires refusal is under test
                 {requires: [R.Not(R.Any(R.Equal(R.Arg(0), 1), R.Satisfies(R.Result(), positiveNumber)))]},
                 () => 1,
             ),
         ).toThrow(/can read args, not result/);
         expect(() =>
+            // eslint-disable-next-line adorn/relation-in-signature -- a malformed spec: the missing-capture refusal is under test
             contract({ensures: [R.Implies(R.Equal(R.Arg(0), 1), R.All(R.Equal(R.Old(), 1)))]}, () => 1),
         ).toThrow(/needs a `capture`/);
     });
@@ -560,6 +562,7 @@ describe('the docs projection', () => {
     it('lists a relation-only method that was never installed, and says it is not enforced', () => {
         class Forgot {
             @Requires(R.LessThan(R.Arg(0), R.Arg(1)))
+            // eslint-disable-next-line adorn/installer-present -- the uninstalled relation-only method is the case under test
             span(@DefinedParam() start: number, @DefinedParam() end: number): number {
                 return end - start;
             }

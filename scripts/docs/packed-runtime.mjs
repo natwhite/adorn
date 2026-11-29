@@ -247,7 +247,7 @@ function esmIsolation(fs, path) {
         visit(path.join(esm, entry));
         return bare;
     };
-    const peers = ['fast-check', '@opentelemetry/api'];
+    const peers = ['fast-check', '@opentelemetry/api', '@typescript-eslint/utils', 'eslint', 'typescript'];
     for (const entry of ['index.mjs', 'schema.mjs', 'introspection.mjs', 'observe.mjs', 'privacy.mjs']) {
         expect(`${entry} reaches no add-on peer`, () => peers.filter(p => reach(entry).has(p)), []);
     }
@@ -255,6 +255,11 @@ function esmIsolation(fs, path) {
     expect(
         'otel/index.mjs reaches @opentelemetry/api',
         () => reach('otel/index.mjs').has('@opentelemetry/api'),
+        true,
+    );
+    expect(
+        'eslint/index.mjs reaches @typescript-eslint/utils',
+        () => reach('eslint/index.mjs').has('@typescript-eslint/utils'),
         true,
     );
 }
