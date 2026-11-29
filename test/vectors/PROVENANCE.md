@@ -6,7 +6,7 @@ Two kinds of file live here: files adorn owns, and files copied byte for byte fr
 
 | File             | What it pins                                                                                              |
 | ---------------- | --------------------------------------------------------------------------------------------------------- |
-| `verdict.json`   | The verdict a call gets from a contract: band order, the body arm, blame, facts, `capture`/`old` (DEC-111), the signature (DEC-115), optional slots (DEC-118), object exactness (DEC-114/116) |
+| `verdict.json`   | The verdict a call gets from a contract: band order, the body arm, blame, facts, `capture`/`old` (DEC-111), the signature (DEC-115), optional slots (DEC-118), object exactness (DEC-114/116); under its `construction` key, the verdict `new` gets from a constructor contract and the field invariant (DEC-127..129) |
 | `relations.json` | Relation semantics: structural `Equal`, `NaN`, ordering, missing paths, connectives (DEC-098, DEC-111)    |
 
 adorn owns these files and changes them with its own DECs; each carries a `format` and a `version`. Another
@@ -14,7 +14,8 @@ project may copy them byte for byte, recording the adorn commit it copied from, 
 Axiform's below. A copy is a snapshot: adorn does not promise to keep a copied version's cases unchanged.
 Their `messages` group is current words, not a contract (DEC-039 freezes the registry reads, not message
 templates). `test/verdict-vectors.test.ts` runs every case through `contract.checked`, `contract()` and the
-decorator weave.
+decorator weave, and every `construction` case through constructor parameter decorators, the `construction` spec and a
+plain subclass of the decorated class.
 
 ## Copied from another project
 

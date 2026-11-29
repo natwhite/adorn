@@ -64,6 +64,9 @@ import {
     getParameterInstallFacts,
     Postcondition,
     Precondition,
+    CONSTRUCTOR_KEY,
+    findConstructorHost,
+    isConstructionWrapper,
 } from '../../src/Core/ContractRegistry';
 // The postcondition oracle — consumed from adorn's PUBLIC surface (the package root), so the add-on
 // checks postconditions through the SAME functions the runtime wrapper runs (DEC-032/DEC-034 no drift):
@@ -87,7 +90,7 @@ import {REDACTED, shouldDiscloseValue} from '../../src/Core/redaction';
 import {captureOldState} from '../../src/Core/prestate';
 import {parameterNameOf} from '../../src/Core/parameterNames';
 // The class invariant (DEC-129): the one checker the construction wrapper and both fuzz drivers run.
-import {checkInstanceInvariant} from '../../src/Core/invariants';
+import {checkInstanceInvariant, constructionBandOf} from '../../src/Core/invariants';
 // The assert-trust gate — read/restored around a postcondition-mode run so the driver can obtain the
 // settled return value to check it independently. See the header note ("How the settled value ...").
 import {getAssertEnforcement, setAssertEnforcement} from '../../src/Core/Configuration';
@@ -155,7 +158,11 @@ export type FindingType =
     // The opt-in determinism oracle (DEC-109): a second run on a deep clone of the same arguments (a fresh
     // subject for a method) returned a structurally different result, or threw. Not a contract finding: it
     // appears only with `determinism: true`, and only after the contract oracle passed the case.
-    | 'nondeterministic-result';
+    | 'nondeterministic-result'
+    // Building the receiver from generated constructor arguments (DEC-130): the constructor body threw, or the
+    // construction left a field breaking the class invariant (DEC-129).
+    | 'construction-crash'
+    | 'construction-invariant-violation';
 
 /** A reproducible counterexample. The seed is the whole point — a finding you cannot replay is noise. */
 export interface FuzzFinding {
@@ -176,6 +183,11 @@ export interface FuzzFinding {
     /** For a `postcondition-violation`: the broken guarantee, named — a reified descriptor's
      *  `describe()` or a closure's `description` (or a placeholder for an anonymous closure). */
     readonly postconditionDescription?: string;
+    /**
+     * The (shrunk) constructor arguments the receiver was built from, when the run constructed receivers from the
+     * constructor contract (DEC-130). Raw for replay; the report redacts it by default (DEC-030).
+     */
+    readonly constructorArgs?: ReadonlyArray<unknown>;
 }
 
 export interface FuzzResult {
@@ -226,6 +238,11 @@ export interface FuzzResult {
      * candidate still passes the position's descriptors and the precondition filter. Absent on a declined result.
      */
     readonly boundaryCandidates?: ReadonlyArray<BoundaryCandidates>;
+    /**
+     * Per-parameter coverage of the constructor, when no `subject` was given and each receiver was built from
+     * generated constructor arguments (DEC-130). Absent otherwise.
+     */
+    readonly constructorCoverage?: ReadonlyArray<ParameterArbitrary>;
     /** True when the oracle ran and found nothing. Distinct from `declined` (never ran). */
     readonly passed: boolean;
     readonly finding?: FuzzFinding;
@@ -240,8 +257,10 @@ export interface FuzzOptions {
     readonly method: string | symbol;
     /**
      * A factory for a fresh receiver instance, called once per generated case so state never leaks
-     * between runs. **Required for an instance method** — adorn cannot invent a constructor for an
-     * arbitrary class, and says so rather than guessing (a declined result, not a silent skip).
+     * between runs. For an instance method it may be omitted when `@Contract()` wraps the class and its
+     * constructor is contracted (or takes no parameters): each receiver is then built from generated constructor
+     * arguments, which join the counterexample (DEC-130). Otherwise an instance method without one is declined.
+     * Given, it overrides the constructor.
      */
     readonly subject?: () => object;
     /** Cases to run. Defaults to 100. Not a nanny cap — raise it freely (foundation §7.3). */
@@ -444,6 +463,8 @@ interface RunPlan {
     readonly determinism?: DeterminismTally;
     /** The boundary candidates mixed into the argument arbitraries (DEC-110). */
     readonly boundaries: ReadonlyArray<BoundaryPlan>;
+    /** The constructor's coverage when the run builds receivers from the constructor contract (DEC-130). */
+    readonly constructorCoverage?: ReadonlyArray<ParameterArbitrary>;
 }
 
 function prepareRun(options: FuzzOptions): PreparedRun {
@@ -482,18 +503,26 @@ function prepareRun(options: FuzzOptions): PreparedRun {
     }
 
     const isStatic = entry.isStatic;
+    // Without a `subject`, an instance method's receiver is built from the constructor contract (DEC-130).
+    let construction: ConstructionPlan | undefined;
     if (!isStatic && !subject) {
-        return {
-            declined: declinedResult(
-                className,
-                methodName,
-                isStatic,
-                buildCoverage(entry, gapFill),
-                `${className}.${methodName} is an instance method — pass \`subject: () => new ${className}(...)\``,
-                [],
-                'weak-invariant',
-            ),
-        };
+        const planned = planConstruction(target, gapFill);
+        if (!planned || !planned.plan) {
+            return {
+                declined: declinedResult(
+                    className,
+                    methodName,
+                    isStatic,
+                    buildCoverage(entry, gapFill),
+                    planned?.reason ??
+                        `${className}.${methodName} is an instance method — pass \`subject: () => new ${className}(...)\`, ` +
+                            'or contract its constructor under @Contract() so adorn can construct one (DEC-130)',
+                    [],
+                    'weak-invariant',
+                ),
+            };
+        }
+        construction = planned.plan;
     }
 
     const coverage = buildCoverage(entry, gapFill);
@@ -551,7 +580,10 @@ function prepareRun(options: FuzzOptions): PreparedRun {
             ),
         };
     }
-    const argsArbitrary = gate.arbitrary!;
+    // Constructor arguments ride on the tuple, so they join the counterexample and shrink with it (DEC-130).
+    const argsArbitrary = construction
+        ? fc.tuple(construction.arbitrary, gate.arbitrary!).map(([c, m]) => withConstructorArgs(m, c))
+        : gate.arbitrary!;
 
     const fieldContracts = isStatic ? [] : instanceFieldContracts(target);
     const invariantsChecked = fieldContracts.map(f => String(f.key));
@@ -562,7 +594,11 @@ function prepareRun(options: FuzzOptions): PreparedRun {
         // installed weave is what runs — precondition guards stay live, post-checks are suppressed for
         // the run (see the module header) so the driver reads the settled value and checks both bands.
         makeCall: (args: unknown[]): CallResult => {
-            const receiver: object = isStatic ? target : subject!();
+            const receiver: object = isStatic
+                ? target
+                : subject
+                  ? subject()
+                  : construction!.construct(constructorArgsOf(args) ?? []);
             return {receiver, result: invoke(receiver, method, args)};
         },
         fieldContracts,
@@ -586,10 +622,11 @@ function prepareRun(options: FuzzOptions): PreparedRun {
         invariantsChecked,
         seed,
         numRuns,
-        preconditionWarnings: gate.warnings,
+        preconditionWarnings: [...(gate.warnings ?? []), ...(construction ? construction.warnings : [])],
         premises,
         determinism,
         boundaries,
+        ...(construction ? {constructorCoverage: construction.coverage} : {}),
     };
 }
 
@@ -761,6 +798,7 @@ function runSyncCheck(p: RunPlan, probe: boolean): FuzzResult {
     }
 
     if (p.ctx.sawThenable) return asyncDeclineResult(p);
+    if (p.ctx.constructionRefused !== undefined) return constructionRefusedResult(p);
     if (!details.failed) return assemblePassed(p, details);
 
     // Re-run the oracle once on the shrunk counterexample to classify the finding deterministically,
@@ -788,6 +826,7 @@ async function runAsyncCheck(p: RunPlan, probe: boolean): Promise<FuzzResult> {
         return generationStarvedResult(p, error);
     }
 
+    if (p.ctx.constructionRefused !== undefined) return constructionRefusedResult(p);
     if (!details.failed) return assemblePassed(p, details);
 
     const counterexampleArgs = (details.counterexample ? details.counterexample[0] : []) as unknown[];
@@ -847,6 +886,20 @@ function generationStarvedResult(p: RunPlan, error: unknown): FuzzResult {
     );
 }
 
+/** A construction refused generated arguments (DEC-130): decline loudly, it is a generator defect. */
+function constructionRefusedResult(p: RunPlan): FuzzResult {
+    return declinedResult(
+        p.className,
+        p.methodName,
+        p.isStatic,
+        p.coverage,
+        p.ctx.constructionRefused as string,
+        p.oraclesChecked,
+        p.mode,
+        p.free,
+    );
+}
+
 /** A sync run saw a thenable return — decline, pointing at the matching async twin. */
 function asyncDeclineResult(p: RunPlan): FuzzResult {
     const noun = p.free ? 'function' : 'method';
@@ -877,6 +930,7 @@ function assemblePassed(p: RunPlan, details: fc.RunDetails<[unknown[]]>): FuzzRe
         invariantsChecked: p.invariantsChecked,
         oraclesChecked: p.oraclesChecked,
         ...evidenceFields(p),
+        ...(p.constructorCoverage ? {constructorCoverage: p.constructorCoverage} : {}),
         passed: true,
         warnings: runWarnings(p),
     };
@@ -901,6 +955,7 @@ function assembleFinding(
         invariantsChecked: p.invariantsChecked,
         oraclesChecked: p.oraclesChecked,
         ...evidenceFields(p),
+        ...(p.constructorCoverage ? {constructorCoverage: p.constructorCoverage} : {}),
         passed: false,
         finding: describeFinding(outcome, counterexampleArgs, details),
         warnings: runWarnings(p),
@@ -955,6 +1010,11 @@ export interface OracleContext {
     readonly returns: ReadonlyArray<ConstraintDescriptor>;
     /** Set by the sync oracle when it observes a thenable return — the run then declines as async. */
     sawThenable: boolean;
+    /**
+     * Set when a construction refused generated constructor arguments (DEC-130): a generator defect, so the run
+     * declines with this message rather than reporting a finding about the class.
+     */
+    constructionRefused?: string;
     /** The implication premise tally this context's calls update (DEC-108). Absent: nothing is counted. */
     readonly premises?: PremiseTally;
     /** Present when the opt-in determinism oracle is on (DEC-109): each clean case is run a second time. */
@@ -980,12 +1040,12 @@ export function oracleOutcomeSync(args: unknown[], ctx: OracleContext): OracleOu
     const olds = captureOldState(ctx.posts, args);
     countRequires(ctx.premises, args);
     // The determinism twin's arguments, cloned before the first run can mutate them (DEC-109).
-    const twin = ctx.determinism ? cloneArgs(args) : NOT_CLONEABLE;
+    const twin = ctx.determinism ? cloneTuple(args) : NOT_CLONEABLE;
     let call: CallResult;
     try {
         call = ctx.makeCall(args);
     } catch (error) {
-        return classifyThrow(error);
+        return failureOutcome(error, ctx);
     }
 
     if (isThenable(call.result)) {
@@ -1066,12 +1126,12 @@ export async function oracleOutcomeAsync(args: unknown[], ctx: OracleContext): P
     // Snapshot postcondition pre-state BEFORE the call (see the sync twin).
     const olds = captureOldState(ctx.posts, args);
     countRequires(ctx.premises, args);
-    const twin = ctx.determinism ? cloneArgs(args) : NOT_CLONEABLE;
+    const twin = ctx.determinism ? cloneTuple(args) : NOT_CLONEABLE;
     let call: CallResult;
     try {
         call = ctx.makeCall(args);
     } catch (error) {
-        return classifyThrow(error);
+        return failureOutcome(error, ctx);
     }
 
     let settled: unknown = call.result;
@@ -1202,6 +1262,29 @@ function checkPostconditionBands(
     };
 }
 
+/**
+ * The outcome of a throw from `makeCall`: a construction failure (DEC-130) is its own finding, or, when the
+ * construction refused generated arguments, a generator defect noted on the context (the run then declines); any
+ * other throw is classified as before.
+ */
+function failureOutcome(error: unknown, ctx: OracleContext): OracleOutcome | null {
+    if (error instanceof ConstructionFailure) {
+        if (!error.refused) return error.outcome;
+        if (ctx.constructionRefused === undefined) ctx.constructionRefused = error.outcome.message;
+        return null;
+    }
+    return classifyThrow(error);
+}
+
+/** A deep clone of a generated tuple for the determinism twin, its constructor arguments included (DEC-130). */
+function cloneTuple(args: unknown[]): unknown[] | typeof NOT_CLONEABLE {
+    const copy = cloneArgs(args);
+    const constructorArgs = constructorArgsOf(args);
+    if (copy === NOT_CLONEABLE || constructorArgs === undefined) return copy;
+    const ctorCopy = cloneArgs(constructorArgs);
+    return ctorCopy === NOT_CLONEABLE ? NOT_CLONEABLE : withConstructorArgs(copy, ctorCopy);
+}
+
 /** Classify a thrown value: an adorn contract violation vs an error from the method body. */
 function classifyThrow(error: unknown): OracleOutcome {
     return {
@@ -1221,6 +1304,10 @@ function describeFinding(
     details: fc.RunDetails<[unknown[]]>,
 ): FuzzFinding {
     const path = counterexamplePathOf(details);
+    // The constructor arguments the receiver was built from (DEC-130) ride on the tuple: reported apart.
+    const constructorArgs = constructorArgsOf(counterexample);
+    const constructed = constructorArgs !== undefined ? {constructorArgs} : {};
+    counterexample = [...counterexample];
 
     // `outcome` can be null only if the method is nondeterministic and the failure did not reproduce.
     if (!outcome) {
@@ -1230,6 +1317,7 @@ function describeFinding(
                 'a failure was found but did not reproduce on re-run — the method is likely ' +
                 'nondeterministic (state, time, randomness). Fix the method to be deterministic to shrink it.',
             counterexample,
+            ...constructed,
             seed: details.seed,
             numShrinks: details.numShrinks,
             path,
@@ -1239,6 +1327,7 @@ function describeFinding(
         type: outcome.type,
         message: outcome.message,
         counterexample,
+        ...constructed,
         seed: details.seed,
         numShrinks: details.numShrinks,
         path,
@@ -1477,6 +1566,168 @@ export function describeOracles(
     for (const post of posts)
         out.push(`@Ensures: ${post.description || '(anonymous closure postcondition)'}`);
     return out;
+}
+
+// ---------------------------------------------------------------------------
+// The start state from the constructor contract (DEC-130)
+// ---------------------------------------------------------------------------
+
+/** How a run builds its receiver when no `subject` is given: generated constructor arguments, through `new`. */
+export interface ConstructionPlan {
+    /** The constructor argument tuples, generated per position and filtered by the construction `@Requires`. */
+    readonly arbitrary: Arbitrary<unknown[]>;
+    /** Per-position coverage of the constructor's parameters. */
+    readonly coverage: ParameterArbitrary[];
+    /** Construct an instance through the class adorn installed, or throw a {@link ConstructionFailure}. */
+    readonly construct: (args: unknown[]) => object;
+    /** Starvation warnings of the constructor's arguments. */
+    readonly warnings: string[];
+}
+
+/**
+ * A construction that failed during a run (DEC-130): `refused` when the construction refused generated arguments
+ * (a generator defect: the run declines), otherwise the finding.
+ */
+export class ConstructionFailure {
+    constructor(
+        readonly refused: boolean,
+        readonly outcome: OracleOutcome,
+    ) {}
+}
+
+/**
+ * The construction plan for `target`'s instance methods when no `subject` is given (DEC-130), or `undefined` when
+ * its constructor cannot be driven: the class is not a construction wrapper (`@Contract()` kept it, so `new` checks
+ * nothing and adorn cannot tell what it takes), or it is one with an uncontracted constructor that takes parameters.
+ * A wrapper whose constructor takes none is constructed as `new Class()`. A position that cannot be generated
+ * gives a `reason`.
+ */
+export function planConstruction(
+    target: Function,
+    gapFill: Arbitrary<unknown>,
+): {readonly plan?: ConstructionPlan; readonly reason?: string} | undefined {
+    if (!isConstructionWrapper(target)) return undefined;
+    const host = findConstructorHost(target);
+    const facts = host ? getParameterInstallFacts(host, CONSTRUCTOR_KEY) : undefined;
+    const contract = host ? getEffectiveContract(host, CONSTRUCTOR_KEY) : undefined;
+    const className = target.name || '(anonymous class)';
+    let coverage: ParameterArbitrary[] = [];
+    let pres: ReadonlyArray<Precondition> = [];
+    let posts: ReadonlyArray<Postcondition> = [];
+    if (facts && host) {
+        const entry: ClassMethodContract = {
+            key: CONSTRUCTOR_KEY,
+            contract: contract ?? {params: [], pre: [], post: [], installed: true},
+            isStatic: true,
+            target: host,
+        };
+        coverage = buildCoverage(entry, gapFill).slice(0, facts.signature);
+        while (coverage.length < facts.signature)
+            coverage.push(planForPosition([], coverage.length, gapFill));
+        pres = getEffectivePreconditions(host, CONSTRUCTOR_KEY);
+        posts = getEffectivePostconditions(host, CONSTRUCTOR_KEY);
+    } else if (target.length > 0) {
+        return undefined;
+    }
+    const declined = coverage.find(plan => plan.declined);
+    if (declined) {
+        return {
+            reason:
+                `${className}.constructor parameter ${declined.index}` +
+                `${declined.name ? ` ('${declined.name}')` : ''} could not be generated: ` +
+                (declined.note || 'no sound generator'),
+        };
+    }
+    const gate = preconditionGate(buildArgsArbitrary(coverage, gapFill), pres);
+    if (gate.declined) return {reason: `${className}.constructor: ${gate.reason}`};
+    const ctor = target as new (...args: unknown[]) => object;
+    const owner: object = target.prototype;
+    const construct = (args: unknown[]): object => {
+        const olds = captureOldState(posts, args);
+        let instance: object;
+        try {
+            instance = new ctor(...args);
+        } catch (error) {
+            throw constructionFailureOf(className, error);
+        }
+        // The oracle's own check (DEC-034): a postcondition-mode run suppresses the wrapper's assert checks.
+        const failure = checkInstanceInvariant(instance, owner);
+        if (failure) {
+            const field = String(failure.field);
+            throw new ConstructionFailure(false, {
+                type: 'construction-invariant-violation',
+                message:
+                    `${className}.constructor left field '${field}' violating ${failure.constraint.constraint} ` +
+                    `(${failure.constraint.describe()})`,
+                field,
+                constraint: failure.constraint.constraint,
+            });
+        }
+        const outcome = evaluatePostconditions(posts, instance, args, olds);
+        if (!outcome.ok && outcome.failed) {
+            const description = outcome.failed.description || '(anonymous closure postcondition)';
+            throw new ConstructionFailure(false, {
+                type: 'postcondition-violation',
+                message: `construction postcondition "${description}" of ${className} did not hold`,
+                postconditionDescription: description,
+            });
+        }
+        return instance;
+    };
+    return {
+        plan: {
+            arbitrary: gate.arbitrary!,
+            coverage,
+            construct,
+            warnings: collectWarnings(coverage, gate.warnings).slice(STANDING_WARNINGS.length),
+        },
+    };
+}
+
+/** Classify a throw from `new` (DEC-130) by the band the construction wrapper raised it in. */
+function constructionFailureOf(className: string, error: unknown): ConstructionFailure {
+    const band = constructionBandOf(error);
+    const message = error instanceof Error ? error.message : String(error);
+    if (band === 'params' || band === 'requires') {
+        return new ConstructionFailure(true, {
+            type: 'construction-crash',
+            message:
+                `${className}.constructor refused generated arguments (${band}): ${message}. The generator ` +
+                'produced arguments its own contract refuses, a defect in adorn/test, not in the class.',
+        });
+    }
+    if (band === 'invariant') {
+        // The wrapper's own invariant refusal carries the field and the constraint as facts (DEC-129).
+        const facts = (error as {facts?: {field?: string; constraint?: string}}).facts;
+        return new ConstructionFailure(false, {
+            type: 'construction-invariant-violation',
+            message,
+            ...(facts?.field !== undefined ? {field: facts.field} : {}),
+            ...(facts?.constraint !== undefined ? {constraint: facts.constraint} : {}),
+        });
+    }
+    if (band === 'ensures') {
+        return new ConstructionFailure(false, {type: 'postcondition-violation', message});
+    }
+    return new ConstructionFailure(false, {
+        type: 'construction-crash',
+        message: `${className}.constructor threw: ${message}`,
+    });
+}
+
+/** Where generated constructor arguments ride on a generated argument tuple (DEC-130), out of its elements. */
+const CONSTRUCTOR_ARGS = Symbol('adorn.test.constructorArgs');
+
+/** A copy of `values` carrying `constructorArgs`, so they shrink with the tuple and reach the receiver factory. */
+export function withConstructorArgs<T extends unknown[]>(values: T, constructorArgs: unknown[]): T {
+    const copy = [...values] as T;
+    Object.defineProperty(copy, CONSTRUCTOR_ARGS, {value: constructorArgs, enumerable: false});
+    return copy;
+}
+
+/** The constructor arguments a generated tuple carries, or `undefined`. */
+export function constructorArgsOf(values: ReadonlyArray<unknown>): unknown[] | undefined {
+    return (values as unknown as Record<symbol, unknown[] | undefined>)[CONSTRUCTOR_ARGS];
 }
 
 // ---------------------------------------------------------------------------

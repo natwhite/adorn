@@ -137,10 +137,12 @@ describe('determinism — a fixed seed reproduces the finding exactly', () => {
 });
 
 describe('declines — honest, never a silent skip', () => {
-    it('declines an instance class with no subject factory', () => {
+    it('declines an instance class with no subject factory and a constructor adorn cannot drive', () => {
         @Contract()
         class Wallet {
             @Enforce.greaterThanEqual(0) balance = 0;
+            // An uncontracted parameter: adorn cannot tell what the constructor takes (DEC-130).
+            constructor(readonly label: unknown) {}
             deposit(@Between(1, 5) n: number): void {
                 this.balance += n;
             }
@@ -148,6 +150,19 @@ describe('declines — honest, never a silent skip', () => {
         const result = fuzzSequence(Wallet, {subject: undefined as unknown as () => object});
         expect(result.declined).toBe(true);
         expect(result.reason).toMatch(/subject/);
+    });
+
+    it('without a subject, starts from the constructor of a wrapped class that takes no parameters (DEC-130)', () => {
+        @Contract()
+        class Wallet {
+            @Enforce.greaterThanEqual(0) balance = 0;
+            deposit(@Between(1, 5) n: number): void {
+                this.balance += n;
+            }
+        }
+        const result = fuzzSequence(Wallet, {numRuns: 20, seed: 1});
+        expect(result.declined).toBe(false);
+        expect(result.passed).toBe(true);
     });
 
     it('declines a class with no contracted instance commands to sequence', () => {
@@ -289,8 +304,16 @@ describe('report — the boundary is always stated', () => {
         expect(clean).toMatch(/clean/);
         expect(clean).toMatch(/invariants re-checked each step: balance/);
 
+        @Contract()
+        class Labelled {
+            @Enforce.greaterThanEqual(0) balance = 0;
+            constructor(readonly label: unknown) {}
+            deposit(@Between(1, 5) n: number): void {
+                this.balance += n;
+            }
+        }
         const declined = formatSequenceReport(
-            fuzzSequence(Safe, {subject: undefined as unknown as () => object}),
+            fuzzSequence(Labelled, {subject: undefined as unknown as () => object}),
         );
         expect(declined).toMatch(/DECLINED/);
     });
