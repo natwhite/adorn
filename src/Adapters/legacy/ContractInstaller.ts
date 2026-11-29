@@ -259,13 +259,13 @@ export function Validate(options?: ContractOptions): MethodDecorator {
         let built: ReturnType<typeof buildParameterEnforcement>;
         try {
             built = buildParameterEnforcement(target, propertyKey, original, extraArgs);
+            refuseReadsPastSignature(target, propertyKey, built.plan, pres, posts);
         } catch (error) {
             // `@Validate()` was written: the install error, not the missing-annotation warning, says what is wrong.
             dismissPendingContracts(target, propertyKey);
             throw error;
         }
         const {enforce, plan} = built;
-        recordInstalled(target, propertyKey, plan, pres, guards, posts, returns, trust);
 
         // If an INNER `@Observe` already owns the `{kind:'completed'}` emit, enforcement must not emit a
         // second one (plan §5). Detected here off the method being wrapped — zero per-call cost.
@@ -275,6 +275,8 @@ export function Validate(options?: ContractOptions): MethodDecorator {
         );
         const result = decorate(target, propertyKey, descriptor as any) || descriptor;
 
+        // What is installed, recorded once the wrapper is built (DEC-120, FINAL2-A F2).
+        recordInstalled(target, propertyKey, plan, pres, guards, posts, returns, trust);
         noteInstalled(target, propertyKey);
         return result as any;
     } as MethodDecorator;
@@ -390,9 +392,10 @@ function installMethod(host: object, key: MethodKey, trust: ContractTrust, extra
         returns.length === 0
     )
         return;
-    // The parameter checks and the signature (DEC-115), planned once, and what is installed recorded (DEC-120).
+    // The parameter checks and the signature (DEC-115), planned once; what is installed is recorded (DEC-120) only
+    // once the wrapper is in place, so a failed install leaves no facts claiming enforcement (FINAL2-A F2).
     const {enforce, plan} = buildParameterEnforcement(host, key, original, extraArgs);
-    recordInstalled(host, key, plan, pres, guards, posts, returns, trust);
+    refuseReadsPastSignature(host, key, plan, pres, posts);
 
     // GAP-20 (round-3 §3): warn at install if a parameter stacks a container constraint with an
     // `@OneOf`/`@Const` — an always-false, unsatisfiable conjunction that projects a plausible schema.
@@ -406,14 +409,15 @@ function installMethod(host: object, key: MethodKey, trust: ContractTrust, extra
         key,
         enforcementBehavior(enforce, pres, guards, posts, returns, host, key, trust, observed),
     );
+    recordInstalled(host, key, plan, pres, guards, posts, returns, trust);
     noteInstalled(host, key);
 }
 
 /**
- * Record what the wrapper about to be installed enforces (DEC-113, DEC-115, DEC-120): the parameter plan, and the
- * stacks, clauses, guards and trust it was built from. A contract snapshot reads this record, not the registry's
- * later state, so it states what was installed; and recording it marks the method installed, so a clause recorded
- * afterwards (a method decorator written above `@Validate()`) is refused rather than stated and never enforced.
+ * Record what the wrapper just installed enforces (DEC-113, DEC-115, DEC-120): the parameter plan, and the stacks,
+ * clauses, guards and trust it was built from. A contract snapshot reads this record, not the registry's later
+ * state, so it states what was installed. Called only after the wrapper is in place (FINAL2-A F2): an install that
+ * throws leaves no record, so nothing claims enforcement that is not there.
  */
 function recordInstalled(
     host: object,
@@ -425,7 +429,6 @@ function recordInstalled(
     returns: ReadonlyArray<ConstraintDescriptor>,
     trust: ContractTrust,
 ): void {
-    refuseReadsPastSignature(host, key, plan, pres, posts);
     const contract = getEffectiveContract(host, key);
     recordParameterInstallFacts(host, key, {
         arity: plan.arity,
