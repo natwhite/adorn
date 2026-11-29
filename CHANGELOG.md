@@ -4,7 +4,11 @@ All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and adorn follows
 [Semantic Versioning](https://semver.org/). Pre-1.0, minor releases may include breaking changes.
 
-## [Unreleased]
+## [0.4.0] — 2026-11-28
+
+Strict by default, and contracts you can test and diff. Breaking: objects (`Fields`, `@Shape`) refuse
+undeclared keys, calls refuse arguments past the typed signature, every parameter must be typed, and `null`
+slots are refused; each entry under "Changed (breaking)" carries its migration line.
 
 ### Added
 
@@ -368,6 +372,7 @@ drift by construction.
   `strict: true`.
 - Published from GitHub Actions via npm Trusted Publishing, with provenance.
 
+[0.4.0]: https://github.com/natwhite/adorn/releases/tag/v0.4.0
 [0.3.0]: https://github.com/natwhite/adorn/releases/tag/v0.3.0
 [0.2.0]: https://github.com/natwhite/adorn/releases/tag/v0.2.0
 [0.1.1]: https://github.com/natwhite/adorn/releases/tag/v0.1.1
