@@ -141,9 +141,8 @@ export function wrapMethod(
     // prototype method still sees its instance. (Detaching the method loses `this`, but that is
     // equally true undecorated — not adorn's bug.)
     const wrapper = function (this: unknown) {
-        // Copied out of `arguments` rather than declared as `...args` so that `wrapper.length` is
-        // ours to choose rather than being forced to 0 by a rest parameter. Arity is still not
-        // restored here — that is P1.6, deliberately left alone.
+        // Copied out of `arguments` rather than declared as `...args`; `wrapper.length` is set to the
+        // original's by `adoptIdentity` below (DEC-119).
         const count = arguments.length;
         const args: any[] = new Array(count);
         for (let i = 0; i < count; i++) args[i] = arguments[i];
@@ -258,9 +257,9 @@ const RESERVED_FUNCTION_PROPERTIES = ['length', 'name', 'prototype', 'arguments'
  * expression on an existing object. The wrapper's `.name` was therefore `''`. Setting it explicitly
  * is the only thing that works.
  *
- * **`length` is deliberately not restored.** The wrapper reports arity `0`. That is a real defect,
- * it belongs to P1.6, and fixing it here would silently change behaviour that P1.6's
- * characterization tests still pin.
+ * **`length` is restored (DEC-119).** The wrapper reports the original's `length`, so a wrapper stacked under
+ * another (`@Validate()` over `@Time()`) or read by a caller looks like the method it replaces. It used to
+ * report `0`, which hid the method's parameters from everything that read `length`.
  *
  * SMELL-10: own properties are copied by descriptor rather than by `for...in` + assignment, so
  * non-enumerable and symbol-keyed properties survive instead of being quietly dropped.
@@ -278,6 +277,13 @@ function adoptIdentity(wrapper: Function, original: Function): void {
 
     Object.defineProperty(wrapper, 'name', {
         value: original.name,
+        writable: false,
+        enumerable: false,
+        configurable: true,
+    });
+
+    Object.defineProperty(wrapper, 'length', {
+        value: original.length,
         writable: false,
         enumerable: false,
         configurable: true,

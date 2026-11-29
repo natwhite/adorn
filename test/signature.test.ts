@@ -11,6 +11,7 @@ import {
     Contract,
     contract,
     Default,
+    Defined,
     GreaterThanEqual,
     NumberContracts as N,
     Optional,
@@ -191,21 +192,20 @@ describe('the decorator weave', () => {
         });
     });
 
-    it('the signature is the parameters Function.length counts plus every position a parameter decorator marks', () => {
+    it('the signature is the typed positions (DEC-119), @Optional and @Default ones included', () => {
         @Contract()
         class Api {
-            // `b` is untyped but required: Function.length counts it, so it is inside the signature.
             @Requires((a: number, b: number) => a < b)
-            range(a: number, b: number) {
+            range(@Defined() a: number, @Defined() b: number) {
                 return b - a;
             }
-            // `retries` has a default (past Function.length) and @Default marks it.
-            fetch(@GreaterThanEqual(0) id: number, @Default(3) retries = 3) {
+            // `retries` has a default (past Function.length); @Default marks it optional, @Defined types it.
+            fetch(@GreaterThanEqual(0) id: number, @Default(3) @Defined() retries = 3) {
                 return [id, retries];
             }
             // `tag` is @Optional.
             @Returns(N.Finite())
-            count(n: number, @Optional() tag?: string) {
+            count(@Defined() n: number, @Optional() @Defined() tag?: string) {
                 return n + (tag ? 1 : 0);
             }
         }
@@ -222,7 +222,7 @@ describe('the decorator weave', () => {
         expect(throws(() => call(api, 'fetch', 1, 5, 6))).toBeInstanceOf(Error);
     });
 
-    it('an unmarked default parameter is past the signature: refused, with an install diagnostic naming it', () => {
+    it('an untyped default parameter is past the signature: refused, with an install diagnostic naming it', () => {
         const messages: string[] = [];
         setContractDiagnosticsEnabled(true);
         setContractDiagnosticsSink(m => messages.push(m));
@@ -236,7 +236,7 @@ describe('the decorator weave', () => {
             expect(new Detector().detect(1)).toEqual([1, 30_000]);
             expect(throws(() => new Detector().detect(1, 5_000))).toBeInstanceOf(Error);
             expect(messages.join('\n')).toMatch(
-                /Detector\.detect: parameter 'timeoutMs' is past the method's signature/,
+                /Detector\.detect: parameter 'timeoutMs' has no type, so it is past the method's signature/,
             );
         } finally {
             setContractDiagnosticsSink(null);

@@ -8,7 +8,7 @@
  * loud-failure on a non-cloneable capture.
  */
 
-import {contract, Contract, Ensures} from '../index';
+import {contract, Contract, Defined as DefinedParam, Ensures} from '../index';
 import type {ContractVerdict} from '../index';
 import {Defined} from '../src/Contracts/value';
 
@@ -132,7 +132,7 @@ describe('@Ensures capturing form (decorator path)', () => {
             predicate: (result: number, old: {raw: number}) => result === old.raw,
             description: 'result equals the original raw',
         })
-        clamp(box: {raw: number}): number {
+        clamp(@DefinedParam() box: {raw: number}): number {
             return clampMutating(box);
         }
     }
@@ -149,7 +149,7 @@ describe('@Ensures capturing form (decorator path)', () => {
         @Contract()
         class Plain {
             @Ensures((result: number) => result >= 0, 'non-negative')
-            abs(n: number): number {
+            abs(@DefinedParam() n: number): number {
                 return Math.abs(n);
             }
         }

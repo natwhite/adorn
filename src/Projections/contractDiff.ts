@@ -41,8 +41,18 @@
  * of the consumer position: the witness has been run through the same evaluators enforcement runs. Otherwise
  * `unknown`. A closure is never proved; it can only be shown breaking, by running it on a witness.
  *
- * Old-state clauses (`Old(...)`) are never matched by normal form: each version's `capture` is its own closure,
- * so the same words can read different snapshots.
+ * A clause with a `capture` is never matched by normal form, and is not a producer clause to match against
+ * (DEC-120): each version's `capture` is its own closure, so the same words can read different snapshots, and a
+ * consumer relation may read `old` through its own predicate without spelling an `Old(...)` reference.
+ *
+ * ## What was installed (DEC-120)
+ *
+ * A decorated method's snapshot is read from what its installer recorded when it built the wrapper (stacks,
+ * optional positions, clauses, guards, signature, trust), never from the registry's later state; a method that
+ * was never installed (`extraArgs: 'unknown'`) enforces nothing and is read as checking nothing. The trust each
+ * side's checks ran under is in the snapshot, so a change that makes production enforce more input checks, or
+ * fewer output checks, is a `trust` position. Process configuration (`disableGuardEnforcement()`, the `'warn'`
+ * policy, a suppressing handler) applies to both versions alike and is outside the diff.
  *
  * The witness is synthetic: a value this module built from the params, never a caller's data (DEC-035/036
  * concern emitted facts; a witness is not one).
@@ -86,6 +96,7 @@ import {
     Postcondition,
     Precondition,
 } from '../Core/ContractRegistry';
+import type {ContractTrust} from '../Core/Configuration';
 import {evaluatePreconditions} from '../Core/Preconditions';
 import {evaluatePostconditions} from '../Core/Postconditions';
 import {captureOldState} from '../Core/prestate';
@@ -163,6 +174,14 @@ export interface ContractSnapshot {
     readonly ensures: ReadonlyArray<ClauseSnapshot>;
     /** How many `@EnabledWhen` guards (state-reading closures) the method carries. */
     readonly enabledWhen?: number;
+    /**
+     * The trust each side of an installed method's checks runs under (DEC-008, DEC-120): `input` for the parameter
+     * checks, the signature, `requires` and the guards; `output` for `returns` and `ensures`. `'assert'` checks are
+     * stripped in production, so a change from `'assert'` to `'guard'` enforces more there. Absent for a
+     * `contract()` function, whose checks run in every mode. Process configuration (`disableGuardEnforcement()`,
+     * the `'warn'` violation policy, a suppressing handler) is outside every snapshot.
+     */
+    readonly trust?: {readonly input: ContractTrust; readonly output: ContractTrust};
 }
 
 /** The live evaluators behind a snapshot built in this process, keyed by the clause object. */
@@ -242,40 +261,64 @@ function snapshotFromMeta(meta: ContractMeta): ContractSnapshot {
     return freezeDeep(snapshot);
 }
 
+/** Whether `key` is a method (a function-valued data property) on `target`'s chain, read without running a getter. */
+function hasMethod(target: object, key: MethodKey): boolean {
+    for (let cursor: object | null = target; cursor !== null; cursor = Object.getPrototypeOf(cursor)) {
+        const descriptor = Object.getOwnPropertyDescriptor(cursor, key);
+        if (descriptor) return typeof descriptor.value === 'function';
+    }
+    return false;
+}
+
+/**
+ * A decorated method's snapshot (DEC-120). When the method was installed, it is read from the install facts: the
+ * stacks, optional positions, clauses, guards, signature and trust the wrapper was built from, so it states what
+ * is enforced, not what the registry holds now. A method that was never installed (no facts on the host that owns
+ * it, an override included) enforces nothing: its declared contract is read from the registry, `extraArgs` is
+ * `'unknown'`, and the diff reads it as checking nothing.
+ */
 function snapshotOfMethod(target: object, key: MethodKey): ContractSnapshot {
-    const method = getEffectiveContract(target, key);
-    const pres = getEffectivePreconditions(target, key);
-    const posts = getEffectivePostconditions(target, key);
-    const returns = getEffectiveReturnConstraints(target, key);
-    const guards = getEffectiveEnablednessGuards(target, key);
     const facts = getParameterInstallFacts(target, key);
-    const fn = (target as Record<MethodKey, unknown>)[key];
-    if (!method && pres.length === 0 && posts.length === 0 && returns.length === 0 && guards.length === 0) {
-        if (typeof fn !== 'function') {
+    const installed = facts?.installed;
+    const method = getEffectiveContract(target, key);
+    const pres = installed ? installed.pres : getEffectivePreconditions(target, key);
+    const posts = installed ? installed.posts : getEffectivePostconditions(target, key);
+    const returns = installed ? installed.returns : getEffectiveReturnConstraints(target, key);
+    const guards = installed ? installed.guards : getEffectiveEnablednessGuards(target, key);
+    const declared = installed ? installed.params : (method?.params ?? []);
+    if (
+        !facts &&
+        !method &&
+        pres.length === 0 &&
+        posts.length === 0 &&
+        returns.length === 0 &&
+        guards.length === 0
+    ) {
+        if (!hasMethod(target, key)) {
             throw new TypeError(`contractSnapshot: ${String(key)} is not a method with a recorded contract`);
         }
     }
     const closureIndices = facts ? facts.closureIndices : [];
     // The checked positions: a descriptor stack or a hand-written check (a captured name alone is not one).
-    const indices = [
-        ...(method?.params.filter(p => p.constraints.length > 0).map(p => p.index) ?? []),
-        ...closureIndices,
-    ];
+    const indices = [...declared.filter(p => p.constraints.length > 0).map(p => p.index), ...closureIndices];
     const size = indices.length ? Math.max(...indices) + 1 : 0;
     const params: Array<ParamSnapshot | null> = [];
     for (let i = 0; i < size; i++) {
-        const stack = (method?.params.find(p => p.index === i)?.constraints ?? []).map(c => c.toJSON());
+        const stack = (declared.find(p => p.index === i)?.constraints ?? []).map(c => c.toJSON());
         const closures = closureIndices.filter(c => c === i).length;
         if (stack.length === 0 && closures === 0) {
             params.push(null);
             continue;
         }
-        const optional: true | 'unknown' | undefined =
-            getEffectiveParameterOptional(target, key, i) || (facts && i >= facts.arity)
+        const optional: true | 'unknown' | undefined = installed
+            ? installed.optionalIndices.indexOf(i) !== -1
                 ? true
-                : facts
-                  ? undefined
-                  : 'unknown';
+                : undefined
+            : getEffectiveParameterOptional(target, key, i) || (facts && i >= facts.arity)
+              ? true
+              : facts
+                ? undefined
+                : 'unknown';
         params.push({stack, ...(optional ? {optional} : {}), ...(closures ? {closures} : {})});
     }
     const requires = pres.map(p => {
@@ -298,6 +341,7 @@ function snapshotOfMethod(target: object, key: MethodKey): ContractSnapshot {
         ...(returns.length ? {returns: returns.map(r => r.toJSON())} : {}),
         ensures,
         ...(guards.length ? {enabledWhen: guards.length} : {}),
+        ...(installed ? {trust: {input: installed.inputTrust, output: installed.outputTrust}} : {}),
     };
     return freezeDeep(snapshot);
 }
@@ -340,6 +384,9 @@ function validated(v: ContractSnapshot): ContractSnapshot {
     }
     if (v.returns !== undefined && (!Array.isArray(v.returns) || !v.returns.every(isSerialized)))
         bad('returns');
+    const isTrust = (t: unknown) => t === 'guard' || t === 'assert';
+    if (v.trust !== undefined && (!isRecord(v.trust) || !isTrust(v.trust.input) || !isTrust(v.trust.output)))
+        bad('trust');
     return v;
 }
 
@@ -386,14 +433,18 @@ export function contractSnapshot(source: unknown, key?: MethodKey): ContractSnap
 
 export type DiffVerdict = 'compatible' | 'breaking' | 'unknown';
 
-export type DiffBand = 'params' | 'signature' | 'requires' | 'returns' | 'ensures' | 'enabledWhen' | 'value';
+export type DiffBand =
+    'params' | 'signature' | 'requires' | 'returns' | 'ensures' | 'enabledWhen' | 'trust' | 'value';
 
 /** One position's answer. */
 export interface DiffPosition {
     /**
      * `params[0]`, `signature`, `requires[1]` (of the NEW contract), `returns`, `ensures[0]` (of the OLD one),
-     * `enabledWhen`, `value`. `signature` (index: the new arity) is the new version's refusal of an argument
-     * past its signature (DEC-115), present when it refuses extra arguments.
+     * `enabledWhen`, `trust.input`, `trust.output`, `value`. `signature` (index: the new arity) is the new version's
+     * refusal of an argument past its signature (DEC-115), present when it refuses extra arguments. `trust.input`
+     * is present when the old version's input checks were stripped in production (`'assert'`) and the new
+     * version's are not; `trust.output` when the new version's output checks are stripped and the old version's
+     * were not (DEC-120).
      */
     readonly position: string;
     readonly band: DiffBand;
@@ -506,7 +557,15 @@ const all = (xs: Tri[]): Tri =>
 const signatureHolds = (s: ContractSnapshot, args: ReadonlyArray<unknown>): boolean =>
     s.extraArgs !== 'refuse' || passedCount(args) <= s.arity;
 
+/**
+ * Whether a snapshot's checks are enforced at all. A decorated method that was never installed (`extraArgs:
+ * 'unknown'`, DEC-115/120) enforces nothing: every call reaches its body and nothing checks its result, so its
+ * declared contract states nothing an old caller was held to or could rely on.
+ */
+const enforced = (s: ContractSnapshot): boolean => s.extraArgs !== 'unknown';
+
 function inputAccepts(s: ContractSnapshot, args: ReadonlyArray<unknown>): Tri {
+    if (!enforced(s)) return true;
     const n = Math.max(s.params.length, args.length);
     const checks: Tri[] = [signatureHolds(s, args)];
     for (let i = 0; i < n; i++) checks.push(positionAccepts(s.params[i], args[i]));
@@ -515,6 +574,7 @@ function inputAccepts(s: ContractSnapshot, args: ReadonlyArray<unknown>): Tri {
 }
 
 function outputHolds(s: ContractSnapshot, result: unknown, args: ReadonlyArray<unknown>): Tri {
+    if (!enforced(s)) return true;
     const checks: Tri[] = [];
     if (s.returns) {
         const pred = stackPredicate(s.returns);
@@ -653,6 +713,10 @@ function positionCount(before: ContractSnapshot, after: ContractSnapshot): numbe
  */
 function inputReading(s: ContractSnapshot, count: number): Bindings {
     const b: Bindings = {args: [], result: TOP};
+    if (!enforced(s)) {
+        for (let i = 0; i < count; i++) b.args.push(TOP);
+        return b;
+    }
     for (let i = 0; i < count; i++)
         b.args.push(
             i < s.arity ? paramDom(s.params[i], 'producer') : s.extraArgs === 'refuse' ? absent() : TOP,
@@ -707,13 +771,30 @@ function strictGivesWeak(producer: SerializedConstraint, node: SerializedConstra
     }
 }
 
-/** Proved from the producer: the same normal form as a producer clause, or its facts contained in the reading. */
+/**
+ * The relations of a band's clauses that a producer side states as data. A clause with a `capture` is left out
+ * (DEC-120): it is checked against an `old` its own closure builds, so its relation says nothing that can be
+ * compared with another version's, whatever its words, and a consumer descriptor may read `old` through its own
+ * predicate without spelling an `Old(...)` reference.
+ */
+function producerRelations(clauses: ReadonlyArray<ClauseSnapshot>): SerializedConstraint[] {
+    return flattenAll(clauses.flatMap(c => ('relation' in c && !c.capture ? [c.relation] : [])));
+}
+
+/**
+ * Proved from the producer: the same normal form as a producer clause, or its facts contained in the reading.
+ * `byForm` is `false` for a consumer clause with a `capture` (DEC-120): its check reads an `old` its own closure
+ * builds, which no normal form states, so only the facts it spells (never an `old` reference, read as any value)
+ * can prove it.
+ */
 function proves(
     node: SerializedConstraint,
     b: Bindings,
     producer: ReadonlyArray<SerializedConstraint>,
+    byForm = true,
 ): boolean {
     if (
+        byForm &&
         !readsOld(node) &&
         producer.some(p => !readsOld(p) && (sameForm(p, node) || strictGivesWeak(p, node)))
     ) {
@@ -723,9 +804,9 @@ function proves(
         ? (node.params.clauses as unknown[]).filter(isSerialized)
         : [];
     if (node.constraint === 'relation.all' && children.length > 0)
-        return children.every(c => proves(c, b, producer));
+        return children.every(c => proves(c, b, producer, byForm));
     if (node.constraint === 'relation.any' && children.length > 0)
-        return children.some(c => proves(c, b, producer));
+        return children.some(c => proves(c, b, producer, byForm));
     const fact = atomicFact(node);
     return !!fact && subset(readRef(b, fact.ref), fact.dom);
 }
@@ -817,9 +898,11 @@ const UNPROVED_CLOSURE =
     'a closure is never proved (it carries no data to read), and no candidate call refused by it was accepted by every check of the other side';
 
 function inputPositions(before: ContractSnapshot, after: ContractSnapshot): DiffPosition[] {
+    // A new version that was never installed refuses nothing (DEC-120).
+    if (!enforced(after)) return [];
     const count = positionCount(before, after);
     const reading = inputReading(before, count);
-    const producerClauses = flattenAll(before.requires.flatMap(c => ('relation' in c ? [c.relation] : [])));
+    const producerClauses = enforced(before) ? producerRelations(before.requires) : [];
     const base = baseArgs(reading, before, count);
     const out: DiffPosition[] = [];
 
@@ -906,7 +989,7 @@ function inputPositions(before: ContractSnapshot, after: ContractSnapshot): Diff
 
     after.requires.forEach((c, j) => {
         const position = `requires[${j}]`;
-        if ('relation' in c && proves(c.relation, reading, producerClauses)) {
+        if ('relation' in c && proves(c.relation, reading, producerClauses, !c.capture)) {
             out.push({position, band: 'requires', index: j, verdict: 'compatible'});
             return;
         }
@@ -940,6 +1023,8 @@ function inputPositions(before: ContractSnapshot, after: ContractSnapshot): Diff
 }
 
 function outputPositions(before: ContractSnapshot, after: ContractSnapshot): DiffPosition[] {
+    // An old version that was never installed guaranteed nothing (DEC-120).
+    if (!enforced(before)) return [];
     if (!before.returns && before.ensures.length === 0) return [];
     const count = positionCount(before, after);
     const old = inputReading(before, count);
@@ -960,11 +1045,17 @@ function outputPositions(before: ContractSnapshot, after: ContractSnapshot): Dif
             ...before.ensures.map((_c, j) => vacuous(`ensures[${j}]`, 'ensures', j)),
         ];
     }
-    const reading: Bindings = {args: entry.args.map(afterBody), result: readStack(after.returns ?? [])};
-    after.ensures.forEach(
-        c => 'relation' in c && producerFacts(c.relation).forEach(f => applyFact(reading, f)),
-    );
-    const producerClauses = flattenAll(after.ensures.flatMap(c => ('relation' in c ? [c.relation] : [])));
+    // A new version that was never installed guarantees nothing about its result (DEC-120).
+    const guaranteed = enforced(after);
+    const reading: Bindings = {
+        args: entry.args.map(afterBody),
+        result: guaranteed ? readStack(after.returns ?? []) : TOP,
+    };
+    if (guaranteed)
+        after.ensures.forEach(
+            c => 'relation' in c && producerFacts(c.relation).forEach(f => applyFact(reading, f)),
+        );
+    const producerClauses = guaranteed ? producerRelations(after.ensures) : [];
     const base = trim(baseArgs(entry, before, count), before.arity);
     const baseOk = inputAccepts(before, base) === true && inputAccepts(after, base) === true;
 
@@ -1025,7 +1116,7 @@ function outputPositions(before: ContractSnapshot, after: ContractSnapshot): Dif
     }
     before.ensures.forEach((c, j) => {
         const position = `ensures[${j}]`;
-        if ('relation' in c && proves(c.relation, reading, producerClauses)) {
+        if ('relation' in c && proves(c.relation, reading, producerClauses, !c.capture)) {
             out.push({position, band: 'ensures', index: j, verdict: 'compatible'});
             return;
         }
@@ -1064,6 +1155,98 @@ function outputPositions(before: ContractSnapshot, after: ContractSnapshot): Dif
     return out;
 }
 
+/** Whether a side's checks are stripped in production: an installed method's `'assert'` trust (DEC-008). */
+const stripped = (s: ContractSnapshot, side: 'input' | 'output'): boolean =>
+    enforced(s) && s.trust !== undefined && s.trust[side] === 'assert';
+
+/**
+ * The trust positions (DEC-120). The other positions compare what each version checks when its checks run; trust
+ * says when they run. An `'assert'` check is stripped in production, so:
+ *
+ * - `trust.input`: the old version's input checks were `'assert'` and the new version's are not. In production an
+ *   old caller was refused nothing, so any call the new version refuses breaks one. Breaking with such a call as
+ *   the witness, or `unknown` when none is found.
+ * - `trust.output`: the new version's output checks are `'assert'` and the old version's were not. In production
+ *   nothing checks the new result, so any result the old version's checks refuse may now be returned. Breaking with
+ *   such a result for a call both versions accept, or `unknown`.
+ *
+ * Process configuration is outside the diff: `disableGuardEnforcement()` strips `'guard'` checks, and the `'warn'`
+ * violation policy or a suppressing handler lets every violation through, in both versions alike.
+ */
+function trustPositions(before: ContractSnapshot, after: ContractSnapshot): DiffPosition[] {
+    const out: DiffPosition[] = [];
+    const count = positionCount(before, after) + 1;
+    const anyCall: Bindings = {args: Array.from({length: count}, () => TOP), result: TOP};
+
+    const checksInput =
+        after.params.some(p => !!p) || after.requires.length > 0 || after.extraArgs === 'refuse';
+    if (stripped(before, 'input') && !stripped(after, 'input') && enforced(after) && checksInput) {
+        let witness: unknown[] | undefined;
+        let tries = 0;
+        for (const t of argTuples(anyCall, baseArgs(anyCall, after, count), new Map())) {
+            if (++tries > MAX_TRIES) break;
+            const args = trim(t, 0);
+            if (inputAccepts(after, args) === false) {
+                witness = args;
+                break;
+            }
+        }
+        out.push(
+            witness
+                ? {
+                      position: 'trust.input',
+                      band: 'trust',
+                      verdict: 'breaking',
+                      direction: 'narrowed-input',
+                      witness: {args: witness},
+                  }
+                : {
+                      position: 'trust.input',
+                      band: 'trust',
+                      verdict: 'unknown',
+                      reason: "the old version's input checks are 'assert' (stripped in production) and the new version's are not; no call the new version refuses was found",
+                  },
+        );
+    }
+
+    const checksOutput = !!before.returns || before.ensures.length > 0;
+    if (stripped(after, 'output') && !stripped(before, 'output') && enforced(before) && checksOutput) {
+        const both = (args: unknown[]) =>
+            inputAccepts(before, args) === true && inputAccepts(after, args) === true;
+        let witness: {result: unknown; args: unknown[]} | undefined;
+        let tries = 0;
+        for (const t of argTuples(anyCall, baseArgs(anyCall, before, count), new Map())) {
+            if (witness || tries > MAX_TRIES) break;
+            const args = trim(t, 0);
+            if (!both(args)) continue;
+            for (const result of candidates(TOP).slice(0, 120)) {
+                if (++tries > MAX_TRIES) break;
+                if (outputHolds(before, result, args) === false) {
+                    witness = {result, args};
+                    break;
+                }
+            }
+        }
+        out.push(
+            witness
+                ? {
+                      position: 'trust.output',
+                      band: 'trust',
+                      verdict: 'breaking',
+                      direction: 'widened-output',
+                      witness,
+                  }
+                : {
+                      position: 'trust.output',
+                      band: 'trust',
+                      verdict: 'unknown',
+                      reason: "the new version's output checks are 'assert' (stripped in production) and the old version's were not; no call both accept with a result the old checks refuse was found",
+                  },
+        );
+    }
+    return out;
+}
+
 /**
  * Whether a change from `before` to `after` is breaking (DEC-113).
  *
@@ -1086,7 +1269,7 @@ export function contractDiff(
     }
     const b = contractSnapshot(before);
     const a = contractSnapshot(after);
-    const positions = [...inputPositions(b, a), ...outputPositions(b, a)];
+    const positions = [...inputPositions(b, a), ...outputPositions(b, a), ...trustPositions(b, a)];
     if (a.enabledWhen) {
         positions.push({
             position: 'enabledWhen',

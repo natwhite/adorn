@@ -76,14 +76,16 @@ import {
     MethodKey,
     Postcondition,
     Precondition,
+    recordParameterInstallFacts,
     registerContractedClass,
+    sealMethod,
 } from '../../Core/ContractRegistry';
 import {ConstraintDescriptor, localizeRejection, redactInputKeys} from '../../Core/Descriptor';
 import {detectUnsatisfiableStack} from '../../Core/unsatisfiable';
 import {shouldDiscloseValue} from '../../Core/redaction';
 import {evaluatePostconditions, postconditionMessage} from '../../Core/Postconditions';
 import {captureOldState} from '../../Core/prestate';
-import {clauseIdentity} from '../../Core/relations';
+import {argumentsReferenced, clauseIdentity} from '../../Core/relations';
 import {evaluatePreconditions, preconditionMessage} from '../../Core/Preconditions';
 import {evaluateEnabledness, enablednessMessage} from '../../Core/Enabledness';
 import {
@@ -100,6 +102,7 @@ import {
     getStagedMethodKeys,
     hasParameterChecks,
     markStagedInstalled,
+    ParameterPlan,
 } from './ParameterDecoratorFactory';
 import {ExtraArgs, resolveExtraArgs} from '../../Core/signature';
 
@@ -221,10 +224,11 @@ export function Validate(options?: ContractOptions): MethodDecorator {
         if (isInstalled(target, propertyKey)) return descriptor;
 
         // Both postcondition bands are read effectively (inheritance-aware): the `@Ensures` closure
-        // band AND the reified `@Returns` descriptor band (DEC-033). Note the ordering caveat: because
-        // `@Validate()` runs at member-decoration time, it only sees clauses that recorded first —
-        // i.e. `@Ensures`/`@Returns` must sit *below* `@Validate()` in source. Class-level `@Contract()`
-        // runs last and has no such caveat (see the `@Ensures`/`@Returns` docs).
+        // band AND the reified `@Returns` descriptor band (DEC-033). Because `@Validate()` runs at
+        // member-decoration time, it only sees clauses that recorded first — i.e. `@Ensures`/`@Returns`/
+        // `@Requires`/`@EnabledWhen` must sit *below* `@Validate()` in source. One written above it is
+        // refused when it records (DEC-120), never stated and left unenforced. Class-level `@Contract()`
+        // runs last and has no such ordering rule.
         const pres = getEffectivePreconditions(target, propertyKey);
         const guards = getEffectiveEnablednessGuards(target, propertyKey);
         const posts = getEffectivePostconditions(target, propertyKey);
@@ -237,11 +241,15 @@ export function Validate(options?: ContractOptions): MethodDecorator {
             returns.length === 0
         ) {
             // Nothing recorded. Returning the descriptor untouched keeps `@Validate()` harmless on
-            // a method that has neither parameter constraints nor pre/postconditions/guards (yet).
+            // a method that has neither parameter constraints nor pre/postconditions/guards. It is sealed
+            // (DEC-120): a clause recorded afterwards comes from a decorator written above `@Validate()`,
+            // which this installer has already run past, so it is refused rather than left unenforced.
+            sealMethod(target, propertyKey);
             return descriptor;
         }
-        // The parameter checks and the signature (DEC-115), planned once.
-        const enforce = buildParameterEnforcement(target, propertyKey, original, extraArgs);
+        // The parameter checks and the signature (DEC-115), planned once, and what is installed recorded (DEC-120).
+        const {enforce, plan} = buildParameterEnforcement(target, propertyKey, original, extraArgs);
+        recordInstalled(target, propertyKey, plan, pres, guards, posts, returns, trust);
 
         // If an INNER `@Observe` already owns the `{kind:'completed'}` emit, enforcement must not emit a
         // second one (plan §5). Detected here off the method being wrapped — zero per-call cost.
@@ -366,8 +374,9 @@ function installMethod(host: object, key: MethodKey, trust: ContractTrust, extra
         returns.length === 0
     )
         return;
-    // The parameter checks and the signature (DEC-115), planned once.
-    const enforce = buildParameterEnforcement(host, key, original, extraArgs);
+    // The parameter checks and the signature (DEC-115), planned once, and what is installed recorded (DEC-120).
+    const {enforce, plan} = buildParameterEnforcement(host, key, original, extraArgs);
+    recordInstalled(host, key, plan, pres, guards, posts, returns, trust);
 
     // GAP-20 (round-3 §3): warn at install if a parameter stacks a container constraint with an
     // `@OneOf`/`@Const` — an always-false, unsatisfiable conjunction that projects a plausible schema.
@@ -382,6 +391,77 @@ function installMethod(host: object, key: MethodKey, trust: ContractTrust, extra
         enforcementBehavior(enforce, pres, guards, posts, returns, host, key, trust, observed),
     );
     noteInstalled(host, key);
+}
+
+/**
+ * Record what the wrapper about to be installed enforces (DEC-113, DEC-115, DEC-120): the parameter plan, and the
+ * stacks, clauses, guards and trust it was built from. A contract snapshot reads this record, not the registry's
+ * later state, so it states what was installed; and recording it marks the method installed, so a clause recorded
+ * afterwards (a method decorator written above `@Validate()`) is refused rather than stated and never enforced.
+ */
+function recordInstalled(
+    host: object,
+    key: MethodKey,
+    plan: ParameterPlan,
+    pres: ReadonlyArray<Precondition>,
+    guards: ReadonlyArray<EnablednessGuard>,
+    posts: ReadonlyArray<Postcondition>,
+    returns: ReadonlyArray<ConstraintDescriptor>,
+    trust: ContractTrust,
+): void {
+    refuseReadsPastSignature(host, key, plan, pres, posts);
+    const contract = getEffectiveContract(host, key);
+    recordParameterInstallFacts(host, key, {
+        arity: plan.arity,
+        closureIndices: plan.closureIndices,
+        signature: plan.signature,
+        extraArgs: plan.extraArgs,
+        installed: {
+            params: contract ? contract.params.filter(p => p.constraints.length > 0) : [],
+            optionalIndices: plan.optionalIndices,
+            pres,
+            guards,
+            posts,
+            returns,
+            inputTrust: trust,
+            outputTrust: POSTCONDITION_TRUST,
+        },
+    });
+}
+
+/**
+ * Refuse, at install, a reified `@Requires`/`@Ensures` relation that reads an argument past an exact signature
+ * (DEC-119, mirroring DEC-118's rule for `contract()`). Under `extraArgs: 'refuse'` such an argument is `undefined`
+ * in every accepted call, so the clause is decided by absence alone. A closure clause cannot be read, and a
+ * consumer's relation reports no references, so only the built-in vocabulary is checked.
+ */
+function refuseReadsPastSignature(
+    host: object,
+    key: MethodKey,
+    plan: ParameterPlan,
+    pres: ReadonlyArray<Precondition>,
+    posts: ReadonlyArray<Postcondition>,
+): void {
+    if (plan.extraArgs !== 'refuse') return;
+    const max = plan.signature;
+    const bands: ReadonlyArray<[string, ReadonlyArray<Precondition | Postcondition>]> = [
+        ['@Requires', pres],
+        ['@Ensures', posts],
+    ];
+    for (const [band, clauses] of bands) {
+        for (const clause of clauses) {
+            if (!clause.relation) continue;
+            const past = argumentsReferenced(clause.relation).find(i => i >= max);
+            if (past === undefined) continue;
+            const member = typeof key === 'symbol' ? key.toString() : String(key);
+            throw new TypeError(
+                `adorn: a ${band} clause on ${ownerNameOf(host)}.${member} reads Arg(${past}), but the method's signature ` +
+                    `has ${max} typed parameter${max === 1 ? '' : 's'} and refuses extra arguments, so that argument is ` +
+                    `undefined in every call it accepts (DEC-115, DEC-119). Type parameter ${past}, or opt out with ` +
+                    "@Contract({extraArgs: 'allow'}).",
+            );
+        }
+    }
 }
 
 /**

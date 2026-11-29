@@ -30,9 +30,10 @@ class Weather {
     @Tool('Look up a forecast')
     lookup(
         @ArrayOf(StringContracts.NotEmpty(), {minItems: 1}) tags: string[],
-        @Optional() @GreaterThanEqual(1) days: number,
         @Describe('The city to look up') @NotEmpty() city: string,
         @Uuid() requestId: string,
+        // Last: a caller can omit only trailing arguments (DEC-118, DEC-119).
+        @Optional() @GreaterThanEqual(1) days?: number,
     ): string {
         return `${tags.join(',')}#${days}@${city}:${requestId}`;
     }
@@ -54,7 +55,7 @@ describe('Wave-1 capstone: the exact emitted tool schema', () => {
                 // @ArrayOf → the container fragment inheriting the item's own schema.
                 tags: {type: 'array', items: {type: 'string', minLength: 1}, minItems: 1},
             },
-            // Param-index order; `days` (index 1) omitted because it is @Optional.
+            // Param-index order; `days` (index 3) omitted because it is @Optional.
             required: ['tags', 'city', 'requestId'],
             additionalProperties: false,
         });
@@ -66,21 +67,21 @@ describe('Wave-1 capstone: enforcement agrees with the schema (no drift)', () =>
 
     it('accepts the schema-valid call, with the @Optional `days` absent', () => {
         // `days` omitted (undefined) — the one position the schema marks omittable — passes.
-        expect(() => weather.lookup(['x'], undefined as unknown as number, 'NYC', VALID_UUID)).not.toThrow();
+        expect(() => weather.lookup(['x'], 'NYC', VALID_UUID, undefined)).not.toThrow();
     });
 
     it('throws on exactly the values the schema rejects', () => {
         // tags: violates minItems:1
-        expect(() => weather.lookup([], 5, 'NYC', VALID_UUID)).toThrow();
+        expect(() => weather.lookup([], 'NYC', VALID_UUID, 5)).toThrow();
         // days: present but violates minimum:1 (@Optional does not weaken a PRESENT value)
-        expect(() => weather.lookup(['x'], 0, 'NYC', VALID_UUID)).toThrow();
+        expect(() => weather.lookup(['x'], 'NYC', VALID_UUID, 0)).toThrow();
         // city: empty violates minLength:1
-        expect(() => weather.lookup(['x'], 2, '', VALID_UUID)).toThrow();
+        expect(() => weather.lookup(['x'], '', VALID_UUID, 2)).toThrow();
         // requestId: not a UUID
-        expect(() => weather.lookup(['x'], 2, 'NYC', 'not-a-uuid')).toThrow();
+        expect(() => weather.lookup(['x'], 'NYC', 'not-a-uuid', 2)).toThrow();
     });
 
     it('a fully valid present call succeeds', () => {
-        expect(weather.lookup(['a', 'b'], 3, 'NYC', VALID_UUID)).toContain('NYC');
+        expect(weather.lookup(['a', 'b'], 'NYC', VALID_UUID, 3)).toContain('NYC');
     });
 });

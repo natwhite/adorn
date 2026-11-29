@@ -14,7 +14,8 @@
  */
 
 import {Contract} from '../Adapters/legacy/ContractInstaller';
-import {GreaterThanEqual, LessThanEqual, NotEmpty, OneOf} from '../ParameterDecorators/Constraints';
+import {Defined, GreaterThanEqual, LessThanEqual, NotEmpty, OneOf} from '../ParameterDecorators/Constraints';
+import {Optional} from '../Markers/Optional';
 import {JsonObject} from '../Core/Descriptor';
 import {schemaForClass, toolSchemaForMethod} from './schema';
 
@@ -72,12 +73,12 @@ describe('the tight tool-object shape (DEC-048)', () => {
 // ---------------------------------------------------------------------------
 
 describe('required is "carries ≥1 constraint", not TS optionality (DEC-048)', () => {
-    it('includes an unconstrained-but-known param in properties but NOT in required', () => {
+    it('includes an @Optional() @Defined() param in properties as {} but NOT in required', () => {
         // `limit` has no decorator; captureSignature still records its name (trustworthy signature), so
         // the registry knows the position. It appears as `{}` (accept-anything) and is not required.
         @Contract()
         class Search {
-            find(@NotEmpty() query: string, limit: number) {
+            find(@NotEmpty() query: string, @Optional() @Defined() limit?: number) {
                 return `${query}:${limit}`;
             }
         }

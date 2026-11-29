@@ -53,6 +53,7 @@ import * as Enums from '../Contracts/enum';
 import * as Arrays from '../Contracts/array';
 import * as Objects from '../Contracts/object';
 import * as Nullables from '../Contracts/nullable';
+import * as Values from '../Contracts/value';
 
 const constraintDecorator = ParameterDecoratorFactory.CreateConstraintDecorator;
 
@@ -214,6 +215,17 @@ const Shape = (fieldClass: Function, options?: Objects.FieldsOptions) =>
  */
 const Nullable = (item: ConstraintDescriptor) => constraintDecorator(Nullables.Nullable(item));
 
+// ---------------------------------------------------------------------------
+// The type of a value adorn cannot type (DEC-119)
+// ---------------------------------------------------------------------------
+
+/**
+ * Types a parameter as any value except `undefined` — the decorator form of `Contracts.defined()`. Every
+ * parameter of a contracted method is typed (DEC-119); this is the type for one adorn cannot state more
+ * precisely (a callback, a class instance, a framework object). Add `@Optional()` too if it may be absent.
+ */
+const Defined = () => constraintDecorator(Values.Defined());
+
 export {
     // number
     LessThanEqual,
@@ -252,4 +264,7 @@ export {
 
     // nullable combinator (DEC-056)
     Nullable,
+
+    // any value except undefined (DEC-119)
+    Defined,
 };

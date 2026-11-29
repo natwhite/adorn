@@ -87,7 +87,7 @@ describe('emitDecoratorMetadata still works after the TypeScript upgrade (DEC-00
         // so replacing the method with a wrapper does not lose it. P1.3 moved
         // installation to a class-level `@Contract()` doing its own
         // `Object.defineProperty`; this still holds afterwards.
-        expect(Task.prototype.test.length).toBe(0); // the wrapper, not the original
+        expect(Task.prototype.test.length).toBe(2); // the wrapper reports the original's arity (DEC-119)
         const paramtypes = (Reflect as any).getMetadata('design:paramtypes', Task.prototype, 'test');
         expect(paramtypes.map((t: any) => t.name)).toEqual(['String', 'Number']);
     });
@@ -140,11 +140,11 @@ describe('core pipeline behaves identically on the Reflect.decorate branch', () 
         );
     });
 
-    it('name is restored on this branch too, arity is not', () => {
-        // CHANGED BY P1.2 (name, BUG-7). Arity remains 0 and is P1.6's. Recorded
-        // on both branches so a fix that only addresses one is caught.
+    it('name and arity are restored on this branch too', () => {
+        // CHANGED BY P1.2 (name, BUG-7) and DEC-119 (arity). Recorded on both branches so a fix that
+        // only addresses one is caught.
         expect(Task.prototype.test.name).toBe('test');
-        expect(Task.prototype.test.length).toBe(0);
+        expect(Task.prototype.test.length).toBe(2);
     });
 
     it('runs stacked decorators on a single parameter', () => {
@@ -217,7 +217,7 @@ describe('__decorate / Object.defineProperty interaction on the Reflect.decorate
         }
 
         const installed = Object.getOwnPropertyDescriptor(Task.prototype, 'test')!.value;
-        expect(installed.length).toBe(0);
+        expect(installed.length).toBe(1); // the original's arity (DEC-119)
         expect(installed.name).toBe('test');
         expect(installed.toString()).toContain('test(message)');
         expect(() => new Task().test('short')).toThrow(/expected a string of length greater than 10/);

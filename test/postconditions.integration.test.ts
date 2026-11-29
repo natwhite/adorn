@@ -9,7 +9,7 @@
 
 import {Contract, Validate} from '../src/Adapters/legacy/ContractInstaller';
 import {Ensures} from '../src/MethodDecorators/Ensures';
-import {GreaterThan} from '../src/ParameterDecorators/Constraints';
+import {Defined, GreaterThan} from '../src/ParameterDecorators/Constraints';
 import {getEffectivePostconditions, resetRegistry} from '../src/Core/ContractRegistry';
 import {evaluatePostconditions} from '../src/Core/Postconditions';
 import {
@@ -38,7 +38,7 @@ describe('synchronous enforcement', () => {
         @Contract()
         class Ids {
             @Ensures(r => (r as number) > 0, 'the id is positive')
-            make(n: number): number {
+            make(@Defined() n: number): number {
                 return n;
             }
         }
@@ -56,7 +56,7 @@ describe('synchronous enforcement', () => {
         @Contract()
         class Ids {
             @Ensures(r => (r as number) > 0, 'the id is positive')
-            make(n: number): number {
+            make(@Defined() n: number): number {
                 return n;
             }
         }
@@ -74,7 +74,7 @@ describe('synchronous enforcement', () => {
         @Contract()
         class Ids {
             @Ensures(r => (r as number) > 0, 'positive')
-            make(n: number): number {
+            make(@Defined() n: number): number {
                 return n;
             }
         }
@@ -106,7 +106,7 @@ describe('async — await the settled value, then check; a rejection skips', () 
         @Contract()
         class Api {
             @Ensures(r => (r as number) > 0, 'positive')
-            async fetch(n: number): Promise<number> {
+            async fetch(@Defined() n: number): Promise<number> {
                 return n;
             }
         }
@@ -142,7 +142,7 @@ describe('violation policy', () => {
         @Contract()
         class Ids {
             @Ensures(r => (r as number) > 0, 'positive')
-            make(n: number): number {
+            make(@Defined() n: number): number {
                 return n;
             }
         }
@@ -156,7 +156,7 @@ describe('trust — postconditions default to assert and strip in production', (
         @Contract()
         class Ids {
             @Ensures(r => (r as number) > 0, 'positive')
-            make(n: number): number {
+            make(@Defined() n: number): number {
                 return n;
             }
         }
@@ -175,7 +175,7 @@ describe('installation shapes', () => {
         @Contract()
         class Only {
             @Ensures(r => (r as number) >= 0, 'non-negative')
-            abs(n: number): number {
+            abs(@Defined() n: number): number {
                 return n; // deliberately not abs, to allow a violation
             }
         }
@@ -212,14 +212,14 @@ describe('inheritance — a subclass postcondition conjoins the parent’s (cova
         @Contract()
         class Base {
             @Ensures(r => (r as number) > 0, 'positive')
-            make(n: number): number {
+            make(@Defined() n: number): number {
                 return n;
             }
         }
         @Contract()
         class Sub extends Base {
             @Ensures(r => (r as number) < 100, 'under 100')
-            make(n: number): number {
+            make(@Defined() n: number): number {
                 return n;
             }
         }
@@ -232,26 +232,39 @@ describe('inheritance — a subclass postcondition conjoins the parent’s (cova
 });
 
 describe('the @Validate() + @Ensures() ordering caveat (plan B §5, characterization)', () => {
-    it('enforces when @Ensures sits below @Validate, and does NOT when it sits above', () => {
+    it('enforces when @Ensures sits below @Validate, and refuses it at declaration when it sits above (DEC-120)', () => {
         class Sample {
             @Validate()
             @Ensures(r => (r as number) > 0, 'positive')
-            ordered(n: number): number {
-                return n;
-            }
-
-            @Ensures(r => (r as number) > 0, 'positive')
-            @Validate()
-            reversed(n: number): number {
+            ordered(@Defined() n: number): number {
                 return n;
             }
         }
-
-        const s = new Sample();
         // @Ensures below @Validate → @Validate saw it → enforced.
-        expect(() => s.ordered(-1)).toThrow(/Postcondition failed/);
-        // @Ensures above @Validate → @Validate ran first, saw nothing → recorded-but-unenforced.
-        expect(s.reversed(-1)).toBe(-1);
+        expect(() => new Sample().ordered(-1)).toThrow(/Postcondition failed/);
+
+        // @Ensures above @Validate → @Validate installed first, so the clause would be stated and never
+        // enforced: it is refused when it is recorded, whether or not @Validate found anything to install.
+        expect(() => {
+            class Reversed {
+                @Ensures(r => (r as number) > 0, 'positive')
+                @Validate()
+                reversed(@Defined() n: number): number {
+                    return n;
+                }
+            }
+            return Reversed;
+        }).toThrow(/after its contract was installed/);
+        expect(() => {
+            class ReversedBare {
+                @Ensures(r => (r as number) > 0, 'positive')
+                @Validate()
+                reversed(): number {
+                    return -1;
+                }
+            }
+            return ReversedBare;
+        }).toThrow(/after its contract was installed/);
     });
 });
 
@@ -267,7 +280,7 @@ describe('the fuzzer handoff — evaluatePostconditions is the oracle the wrappe
         @Contract()
         class Doubler {
             @Ensures((r, a) => (r as number) === (a as number) * 2, 'doubles the input')
-            maybeDouble(n: number): number {
+            maybeDouble(@Defined() n: number): number {
                 return n < 0 ? n : n * 2; // buggy for negatives
             }
         }

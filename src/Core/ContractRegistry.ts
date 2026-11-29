@@ -61,6 +61,7 @@
 import {ConstraintDescriptor, ConstraintParams, JsonValue} from './Descriptor';
 import {globalSlot} from './singletons';
 import type {ExtraArgs} from './signature';
+import type {ContractTrust} from './Configuration';
 
 /** A prototype or constructor. Deliberately not a decorator-specific type. */
 export type ContractTarget = object;
@@ -358,13 +359,35 @@ export interface ParameterInstallFacts {
     /** Positions carrying hand-written closure checks (`CreateSimpleDecorator`), which no descriptor states. */
     readonly closureIndices: ReadonlyArray<number>;
     /**
-     * The signature the installed wrapper enforces (DEC-115): how many arguments a call may pass. The most of
-     * `arity` and one past every position a parameter decorator marks (a constraint, a hand-written check,
-     * `@Optional`/`@Default`).
+     * The signature the installed wrapper enforces (DEC-115, DEC-119): how many arguments a call may pass. One
+     * past the highest typed position (a descriptor constraint or a hand-written check, inherited ones
+     * included); every position below it is typed, since the installer refuses an untyped one.
      */
     readonly signature: number;
     /** Whether the wrapper refuses a call past {@link signature} (`'refuse'`) or lets it through (`'allow'`). */
     readonly extraArgs: ExtraArgs;
+    /**
+     * What the installed wrapper enforces, as read at install (DEC-120): the parameter stacks, the positions it
+     * skips for `undefined`, the clauses and guards, and the trust of the precondition gate. The contract snapshot
+     * reads these, never the registry's later state. Absent when an older copy of adorn installed the method.
+     */
+    readonly installed?: InstalledContract;
+}
+
+/** The contract an installed wrapper enforces, fixed at install (DEC-120). See {@link ParameterInstallFacts}. */
+export interface InstalledContract {
+    /** Each typed position's descriptor stack, in force at install (inherited constraints included). */
+    readonly params: ReadonlyArray<ParameterContract>;
+    /** Positions whose checks are skipped for an `undefined` argument (`@Optional`, `@Default`, DEC-086). */
+    readonly optionalIndices: ReadonlyArray<number>;
+    readonly pres: ReadonlyArray<Precondition>;
+    readonly guards: ReadonlyArray<EnablednessGuard>;
+    readonly posts: ReadonlyArray<Postcondition>;
+    readonly returns: ReadonlyArray<ConstraintDescriptor>;
+    /** The trust the parameter checks, the signature, `@Requires` and `@EnabledWhen` run under. */
+    readonly inputTrust: ContractTrust;
+    /** The trust `@Returns` and `@Ensures` run under. */
+    readonly outputTrust: ContractTrust;
 }
 
 // --- internal mutable twins -------------------------------------------------
@@ -419,6 +442,7 @@ interface RegistryState {
     parameterDescriptionByTarget: WeakMap<ContractTarget, Map<MethodKey, Map<number, string>>>;
     methodDescriptionByTarget: WeakMap<ContractTarget, Map<MethodKey, string>>;
     parameterInstallByTarget: WeakMap<ContractTarget, Map<MethodKey, ParameterInstallFacts>>;
+    sealedByTarget: WeakMap<ContractTarget, Set<MethodKey>>;
     classEnumerationEnabled: boolean;
 }
 
@@ -441,6 +465,7 @@ function createRegistryState(): RegistryState {
         parameterDescriptionByTarget: new WeakMap(),
         methodDescriptionByTarget: new WeakMap(),
         parameterInstallByTarget: new WeakMap(),
+        sealedByTarget: new WeakMap(),
         classEnumerationEnabled: true,
     };
 }
@@ -546,6 +571,14 @@ let methodDescriptionByTarget = REG.methodDescriptionByTarget;
  */
 if (!REG.parameterInstallByTarget) REG.parameterInstallByTarget = new WeakMap();
 let parameterInstallByTarget = REG.parameterInstallByTarget;
+
+/**
+ * Methods a per-method installer (`@Validate()`) has already run on, installed or not (DEC-120): a clause
+ * recorded on one afterwards came from a decorator written above it and would never be enforced. Added to an
+ * older copy's slot if missing (DEC-095).
+ */
+if (!REG.sealedByTarget) REG.sealedByTarget = new WeakMap();
+let sealedByTarget = REG.sealedByTarget;
 
 const EMPTY_CONTRACTS: ReadonlyMap<MethodKey, MethodContract> = new Map<MethodKey, MethodContract>();
 
@@ -1064,6 +1097,7 @@ export function recordPrecondition(
             `recordPrecondition: position must be 'append' or 'prepend', received ${String(position)}`,
         );
     }
+    assertNotInstalled(target, key, 'a precondition (@Requires)');
 
     const list = preconditionEntry(target, key);
     if (position === 'prepend') list.unshift(precondition);
@@ -1211,6 +1245,7 @@ export function recordEnablednessGuard(
             `recordEnablednessGuard: position must be 'append' or 'prepend', received ${String(position)}`,
         );
     }
+    assertNotInstalled(target, key, 'an enabledness guard (@EnabledWhen)');
 
     const list = enablednessEntry(target, key);
     if (position === 'prepend') list.unshift(guard);
@@ -1538,6 +1573,7 @@ export function recordParameterConstraint(
             `recordParameterConstraint: position must be 'append' or 'prepend', received ${String(position)}`,
         );
     }
+    assertNotInstalled(target, key, 'a parameter constraint');
 
     const constraints = parameterEntry(methodEntry(target, key), index).constraints;
     if (position === 'prepend') constraints.unshift(constraint);
@@ -1657,6 +1693,7 @@ export function recordPostcondition(
             `recordPostcondition: position must be 'append' or 'prepend', received ${String(position)}`,
         );
     }
+    assertNotInstalled(target, key, 'a postcondition (@Ensures)');
 
     const list = postconditionEntry(target, key);
     if (position === 'prepend') list.unshift(postcondition);
@@ -1718,6 +1755,7 @@ export function recordReturnConstraint(
             `recordReturnConstraint: position must be 'append' or 'prepend', received ${String(position)}`,
         );
     }
+    assertNotInstalled(target, key, 'a return constraint (@Returns)');
 
     const post = methodEntry(target, key).post;
     if (position === 'prepend') post.unshift(constraint);
@@ -2191,6 +2229,7 @@ export function recordParameterInstallFacts(
         methods = new Map<MethodKey, ParameterInstallFacts>();
         parameterInstallByTarget.set(target, methods);
     }
+    const installed = facts.installed;
     methods.set(
         key,
         Object.freeze({
@@ -2198,39 +2237,115 @@ export function recordParameterInstallFacts(
             closureIndices: Object.freeze([...facts.closureIndices]),
             signature: facts.signature,
             extraArgs: facts.extraArgs,
+            ...(installed
+                ? {
+                      installed: Object.freeze({
+                          params: Object.freeze(
+                              installed.params.map(p =>
+                                  Object.freeze({
+                                      ...p,
+                                      constraints: Object.freeze([...p.constraints]),
+                                  }),
+                              ),
+                          ),
+                          optionalIndices: Object.freeze([...installed.optionalIndices]),
+                          pres: Object.freeze([...installed.pres]),
+                          guards: Object.freeze([...installed.guards]),
+                          posts: Object.freeze([...installed.posts]),
+                          returns: Object.freeze([...installed.returns]),
+                          inputTrust: installed.inputTrust,
+                          outputTrust: installed.outputTrust,
+                      }),
+                  }
+                : {}),
         }),
     );
 }
 
 /**
- * One past the highest parameter position of `target[key]` that a parameter decorator marks anywhere on the
- * prototype chain: a descriptor constraint, or an `@Optional`/`@Default` marking (DEC-115). A position the
- * registry holds only a captured name or type for is not counted: that comes from the function's source.
- * Hand-written closure checks live in the adapter's staging table; the installer adds them.
+ * Whether `target[key]` itself (own-scoped) has been installed (DEC-120). A clause recorded on an installed
+ * method would never be enforced, since the wrapper read its clauses when it was built.
  */
-export function getMarkedParameterCount(target: ContractTarget, key: MethodKey): number {
-    if (!isRegisterableTarget(target)) return 0;
-    let count = 0;
-    for (let cursor: object | null = target; cursor !== null; cursor = Object.getPrototypeOf(cursor)) {
-        const contract = contractsByTarget.get(cursor)?.get(key);
-        if (contract) {
-            for (const p of contract.params)
-                if (p.constraints.length > 0) count = Math.max(count, p.index + 1);
-        }
-        parameterOptionalByTarget
-            .get(cursor)
-            ?.get(key)
-            ?.forEach((marking, index) => {
-                if (marking.optional) count = Math.max(count, index + 1);
-            });
-    }
-    return count;
+export function isMethodInstalled(target: ContractTarget, key: MethodKey): boolean {
+    if (!isRegisterableTarget(target)) return false;
+    return parameterInstallByTarget.get(target)?.has(key) === true;
 }
 
 /**
- * The install facts in force for `target[key]`: the nearest host on the prototype chain that the installer
- * planned (an inherited method that is not overridden runs its ancestor's wrapper). `undefined` when the
- * method was never installed, so its default parameters and closure checks cannot be read.
+ * Mark `target[key]` as seen by a per-method installer (`@Validate()`) that found nothing to install (DEC-120), so
+ * a clause recorded afterwards is refused as {@link assertNotInstalled} refuses one on an installed method.
+ */
+export function sealMethod(target: ContractTarget, key: MethodKey): void {
+    if (!isRegisterableTarget(target)) return;
+    let keys = sealedByTarget.get(target);
+    if (!keys) {
+        keys = new Set<MethodKey>();
+        sealedByTarget.set(target, keys);
+    }
+    keys.add(key);
+}
+
+/**
+ * Refuse a clause recorded on a method after its wrapper was installed (DEC-120): the wrapper read its clauses
+ * when it was built, so the new one would be stated (in the registry, every projection and the snapshot) and
+ * never enforced. With `@Validate()` that is a method decorator written ABOVE it, which runs after it.
+ */
+export function assertNotInstalled(target: ContractTarget, key: MethodKey, what: string): void {
+    if (!isMethodInstalled(target, key) && sealedByTarget.get(target)?.has(key) !== true) return;
+    const owner =
+        typeof target === 'function'
+            ? (target as Function).name
+            : ((target as {constructor?: Function}).constructor?.name ?? '');
+    const member = typeof key === 'symbol' ? key.toString() : String(key);
+    throw new TypeError(
+        `adorn: ${what} was recorded for ${owner ? `${owner}.` : ''}${member} after its contract was installed, ` +
+            'so it would be stated and never enforced (DEC-120).\n' +
+            '  A method decorator written ABOVE @Validate() runs after it: move it below @Validate(), or drop ' +
+            '@Validate() and put @Contract() on the class, which installs after every member decorator.',
+    );
+}
+
+/**
+ * The parameter positions of `target[key]` that carry a type anywhere on the prototype chain (DEC-119): a
+ * descriptor constraint. Hand-written closure checks (`CreateSimpleDecorator`) also type a position; they live in
+ * the adapter's staging table and the installer adds them. `@Optional`/`@Default` and the annotation markers do
+ * not type a position (see {@link getAnnotatedParameterIndices}). Ascending, deduplicated.
+ */
+export function getTypedParameterIndices(target: ContractTarget, key: MethodKey): number[] {
+    if (!isRegisterableTarget(target)) return [];
+    const out = new Set<number>();
+    for (let cursor: object | null = target; cursor !== null; cursor = Object.getPrototypeOf(cursor)) {
+        const contract = contractsByTarget.get(cursor)?.get(key);
+        if (contract) for (const p of contract.params) if (p.constraints.length > 0) out.add(p.index);
+    }
+    return Array.from(out).sort((a, b) => a - b);
+}
+
+/**
+ * The parameter positions of `target[key]` that a parameter decorator marks without typing them, anywhere on the
+ * prototype chain (DEC-119): `@Optional`, `@Default`, `@Sensitive`, `@Telemetry`, `@Describe`. Each says the
+ * parameter exists; none says what it holds. Ascending, deduplicated.
+ */
+export function getAnnotatedParameterIndices(target: ContractTarget, key: MethodKey): number[] {
+    if (!isRegisterableTarget(target)) return [];
+    const out = new Set<number>();
+    const add = (markings: ReadonlyMap<number, unknown> | undefined) =>
+        markings?.forEach((_marking, index) => out.add(index));
+    for (let cursor: object | null = target; cursor !== null; cursor = Object.getPrototypeOf(cursor)) {
+        add(parameterOptionalByTarget.get(cursor)?.get(key));
+        add(parameterDefaultByTarget.get(cursor)?.get(key));
+        add(parameterSensitivityByTarget.get(cursor)?.get(key));
+        add(parameterTelemetryByTarget.get(cursor)?.get(key));
+        add(parameterDescriptionByTarget.get(cursor)?.get(key));
+    }
+    return Array.from(out).sort((a, b) => a - b);
+}
+
+/**
+ * The install facts in force for `target[key]`: those of the nearest host on the prototype chain that owns the
+ * method (an inherited method that is not overridden runs its ancestor's wrapper). The walk stops at the first
+ * host that declares `key` itself: an override shadows every ancestor's wrapper, so when that host was never
+ * installed nothing is enforced on a call, and the answer is `undefined` (DEC-120), never an ancestor's facts.
  */
 export function getParameterInstallFacts(
     target: ContractTarget,
@@ -2240,6 +2355,7 @@ export function getParameterInstallFacts(
     for (let cursor: object | null = target; cursor !== null; cursor = Object.getPrototypeOf(cursor)) {
         const facts = parameterInstallByTarget.get(cursor)?.get(key);
         if (facts) return facts;
+        if (Object.prototype.hasOwnProperty.call(cursor, key)) return undefined;
     }
     return undefined;
 }
@@ -2487,6 +2603,7 @@ export function resetRegistry(): void {
     parameterDescriptionByTarget = REG.parameterDescriptionByTarget;
     methodDescriptionByTarget = REG.methodDescriptionByTarget;
     parameterInstallByTarget = REG.parameterInstallByTarget;
+    sealedByTarget = REG.sealedByTarget;
     // classEnumerationEnabled is read/written through REG directly (reset by the Object.assign above).
 }
 

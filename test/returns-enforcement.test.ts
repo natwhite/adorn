@@ -17,6 +17,7 @@
 import {Contract, Validate} from '../src/Adapters/legacy/ContractInstaller';
 import {Returns} from '../src/MethodDecorators/Returns';
 import {Ensures} from '../src/MethodDecorators/Ensures';
+import {Defined} from '../src/ParameterDecorators/Constraints';
 import {GreaterThan, GreaterThanEqual, LessThanEqual} from '../src/Contracts/number';
 import {resetRegistry} from '../src/Core/ContractRegistry';
 import {
@@ -47,7 +48,7 @@ describe('synchronous enforcement', () => {
         @Contract()
         class Ledger {
             @Returns(GreaterThanEqual(0))
-            balance(n: number): number {
+            balance(@Defined() n: number): number {
                 return n;
             }
         }
@@ -69,7 +70,7 @@ describe('synchronous enforcement', () => {
         @Contract()
         class Ledger {
             @Returns(GreaterThanEqual(0))
-            balance(n: number): number {
+            balance(@Defined() n: number): number {
                 return n;
             }
         }
@@ -91,7 +92,7 @@ describe('synchronous enforcement', () => {
         @Contract()
         class Ledger {
             @Returns(GreaterThanEqual(0))
-            balance(n: number): number {
+            balance(@Defined() n: number): number {
                 return n;
             }
         }
@@ -121,7 +122,7 @@ describe('async — await the settled value, then check; a rejection skips', () 
         @Contract()
         class Api {
             @Returns(GreaterThanEqual(0))
-            async fetch(n: number): Promise<number> {
+            async fetch(@Defined() n: number): Promise<number> {
                 return n;
             }
         }
@@ -150,7 +151,7 @@ describe('violation policy', () => {
         @Contract()
         class Ledger {
             @Returns(GreaterThanEqual(0))
-            balance(n: number): number {
+            balance(@Defined() n: number): number {
                 return n;
             }
         }
@@ -164,7 +165,7 @@ describe('trust — the reified band defaults to assert and strips in production
         @Contract()
         class Ledger {
             @Returns(GreaterThanEqual(0))
-            balance(n: number): number {
+            balance(@Defined() n: number): number {
                 return n;
             }
         }
@@ -184,14 +185,14 @@ describe('inheritance — a subclass @Returns conjoins the parent’s (covariant
         @Contract()
         class Base {
             @Returns(GreaterThan(0))
-            make(n: number): number {
+            make(@Defined() n: number): number {
                 return n;
             }
         }
         @Contract()
         class Sub extends Base {
             @Returns(LessThanEqual(100))
-            make(n: number): number {
+            make(@Defined() n: number): number {
                 return n;
             }
         }
@@ -214,7 +215,7 @@ describe('@Returns + @Ensures coexist on one method — the reified band is chec
         class M {
             @Returns(GreaterThanEqual(0))
             @Ensures(r => (r as number) > 1000, 'over 1000')
-            make(n: number): number {
+            make(@Defined() n: number): number {
                 return n;
             }
         }
@@ -234,7 +235,7 @@ describe('@Returns + @Ensures coexist on one method — the reified band is chec
         class M {
             @Returns(GreaterThanEqual(0))
             @Ensures(r => (r as number) > 1000, 'over 1000')
-            make(n: number): number {
+            make(@Defined() n: number): number {
                 return n;
             }
         }
@@ -245,26 +246,27 @@ describe('@Returns + @Ensures coexist on one method — the reified band is chec
 });
 
 describe('the @Validate() + @Returns() ordering caveat (characterization, identical to @Ensures)', () => {
-    it('enforces when @Returns sits below @Validate, and does NOT when it sits above', () => {
+    it('enforces when @Returns sits below @Validate, and refuses it at declaration when it sits above (DEC-120)', () => {
         class Sample {
             @Validate()
             @Returns(GreaterThanEqual(0))
-            ordered(n: number): number {
-                return n;
-            }
-
-            @Returns(GreaterThanEqual(0))
-            @Validate()
-            reversed(n: number): number {
+            ordered(@Defined() n: number): number {
                 return n;
             }
         }
-
-        const s = new Sample();
         // @Returns below @Validate → @Validate saw it → enforced.
-        expect(() => s.ordered(-1)).toThrow(/return value/);
-        // @Returns above @Validate → @Validate ran first, saw nothing → recorded-but-unenforced.
-        expect(s.reversed(-1)).toBe(-1);
+        expect(() => new Sample().ordered(-1)).toThrow(/return value/);
+        // @Returns above @Validate → it would be stated and never enforced, so recording it throws.
+        expect(() => {
+            class Reversed {
+                @Returns(GreaterThanEqual(0))
+                @Validate()
+                reversed(@Defined() n: number): number {
+                    return n;
+                }
+            }
+            return Reversed;
+        }).toThrow(/after its contract was installed/);
     });
 });
 
@@ -276,7 +278,7 @@ describe('the two-band consumption rule — a @Returns-only method is enforced, 
         @Contract()
         class Ledger {
             @Returns(GreaterThanEqual(0))
-            balance(n: number): number {
+            balance(@Defined() n: number): number {
                 return n;
             }
         }

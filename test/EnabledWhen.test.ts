@@ -10,7 +10,7 @@
  * UNPROJECTABLE — an `@EnabledWhen`-only method emits an empty tool schema.
  */
 
-import {EnabledWhen, Requires, GreaterThanEqual, Contract, setViolationPolicy} from '../index';
+import {EnabledWhen, Requires, GreaterThanEqual, Contract, Defined, setViolationPolicy} from '../index';
 import {toolSchemaForMethod} from '../schema';
 import {
     evaluateEnabledness,
@@ -26,7 +26,7 @@ describe('@EnabledWhen — state-reading enforcement (DEC-089)', () => {
         constructor(public balance: number) {}
 
         @EnabledWhen((self: Wallet, amount: number) => amount <= self.balance, 'balance covers the amount')
-        withdraw(amount: number): number {
+        withdraw(@Defined() amount: number): number {
             this.balance -= amount;
             return this.balance;
         }
@@ -51,7 +51,7 @@ describe('@EnabledWhen — state-reading enforcement (DEC-089)', () => {
         class Connection {
             open = true;
             @EnabledWhen((self: Connection) => self.open, 'connection is open')
-            send(msg: string) {
+            send(@Defined() msg: string) {
                 return `sent:${msg}`;
             }
         }
@@ -129,7 +129,7 @@ describe('@EnabledWhen — the shared oracle and no-drift (DEC-089)', () => {
     class Wallet {
         constructor(public balance: number) {}
         @EnabledWhen((self: Wallet, amount: number) => amount <= self.balance, 'balance covers the amount')
-        withdraw(amount: number) {
+        withdraw(@Defined() amount: number) {
             this.balance -= amount;
             return this.balance;
         }
@@ -183,7 +183,7 @@ describe('@EnabledWhen — band separation, inheritance, unprojectability (DEC-0
             cap = 10;
             @Requires((amount: number) => amount > 0, 'amount positive')
             @EnabledWhen((self: Both, amount: number) => amount <= self.cap, 'within cap')
-            take(amount: number) {
+            take(@Defined() amount: number) {
                 return amount;
             }
         }
@@ -229,13 +229,20 @@ describe('@EnabledWhen — band separation, inheritance, unprojectability (DEC-0
         class OnlyGuard {
             limit = 5;
             @EnabledWhen((self: OnlyGuard, n: number) => n <= self.limit, 'n under limit')
-            use(n: number) {
+            use(@Defined() n: number) {
                 return n;
             }
         }
-        const schema = toolSchemaForMethod(OnlyGuard, 'use');
-        // The guard contributes nothing — no properties, nothing required (like @Requires/@Ensures).
-        expect(schema.properties).toEqual({});
-        expect(schema.required).toEqual([]);
+        @Contract()
+        class Plain {
+            use(@Defined() n: number) {
+                return n;
+            }
+        }
+        // The guard contributes nothing (like @Requires/@Ensures): the schema is the typed parameters' alone.
+        expect({...toolSchemaForMethod(OnlyGuard, 'use'), title: ''}).toEqual({
+            ...toolSchemaForMethod(Plain, 'use'),
+            title: '',
+        });
     });
 });

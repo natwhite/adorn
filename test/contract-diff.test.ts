@@ -13,6 +13,7 @@ import {
     Contract,
     contract,
     defineConstraint,
+    Defined as DefinedParam,
     EnabledWhen,
     Ensures,
     GreaterThanEqual,
@@ -505,7 +506,7 @@ describe('the signature (DEC-115): what an old caller passes is what the old enf
         class One {
             @Requires(R.GreaterThan(R.Arg(0), 0))
             @Returns(N.GreaterThan(0))
-            run(n: number) {
+            run(@DefinedParam() n: number) {
                 return n;
             }
         }
@@ -513,7 +514,7 @@ describe('the signature (DEC-115): what an old caller passes is what the old enf
         class Two {
             @Requires(R.GreaterThan(R.Arg(0), 0))
             @Returns(N.GreaterThan(0))
-            run(n: number, @Optional() @NotEmpty() tag?: string) {
+            run(@DefinedParam() n: number, @Optional() @NotEmpty() tag?: string) {
                 return n + (tag ?? '').length;
             }
         }
@@ -575,33 +576,36 @@ describe('the signature (DEC-115): what an old caller passes is what the old enf
         });
 
         it('a decorated method whose requires reads a position it does not declare (rr2-r2 A)', () => {
-            @Contract()
-            class V1 {
-                @Requires(R.GreaterThan(R.Arg(1), 0))
-                run(a: number) {
-                    return a;
+            // Under the exact default such a clause is refused at install (DEC-119, the twin of DEC-118 F4b): the
+            // argument it reads is undefined in every call the method accepts.
+            expect(() => {
+                @Contract()
+                class V1 {
+                    @Requires(R.GreaterThan(R.Arg(1), 0))
+                    run(@DefinedParam() a: number) {
+                        return a;
+                    }
                 }
-            }
+                return V1;
+            }).toThrow(/reads Arg\(1\)/);
             @Contract()
             class V2 {
                 @Requires(R.GreaterThan(R.Arg(1), 100))
-                run(a: number) {
-                    return a;
+                run(@DefinedParam() a: number, @DefinedParam() b: number) {
+                    return a + b;
                 }
             }
             @Contract({extraArgs: 'allow'})
             class V1Open {
                 @Requires(R.GreaterThan(R.Arg(1), 0))
-                run(a: number) {
+                run(@DefinedParam() a: number) {
                     return a;
                 }
             }
             const next = contractSnapshot(V2.prototype, 'run');
-            expect(accepts(method(V1, 'run'), [1, 5])).toBe(false);
-            expect(contractDiff(contractSnapshot(V1.prototype, 'run'), next).verdict).toBe('compatible');
             expectNarrowed(
                 contractDiff(contractSnapshot(V1Open.prototype, 'run'), next),
-                'signature',
+                'requires[0]',
                 method(V1Open, 'run'),
                 method(V2, 'run'),
             );
@@ -636,20 +640,20 @@ describe('the signature (DEC-115): what an old caller passes is what the old enf
             @Contract()
             class Old {
                 @Requires((_a: number, b: number) => b > 0)
-                run(a: number) {
+                run(@DefinedParam() a: number) {
                     return a;
                 }
             }
             @Contract({extraArgs: 'allow'})
             class OldOpen {
                 @Requires((_a: number, b: number) => b > 0)
-                run(a: number) {
+                run(@DefinedParam() a: number) {
                     return a;
                 }
             }
             @Contract()
             class New {
-                run(a: number, @Optional() @GreaterThanEqual(10) b?: number) {
+                run(@DefinedParam() a: number, @Optional() @GreaterThanEqual(10) b?: number) {
                     return [a, b];
                 }
             }
@@ -693,14 +697,14 @@ describe('the signature (DEC-115): what an old caller passes is what the old enf
         @Contract()
         class Guarded {
             @EnabledWhen((_self: unknown, _a: unknown, b: unknown) => b === 'ok')
-            run(a: unknown) {
+            run(@DefinedParam() a: unknown) {
                 return a;
             }
         }
         const Finite = () => ParameterDecoratorFactory.CreateConstraintDecorator(N.Finite());
         @Contract()
         class Next {
-            run(a: unknown, @Optional() @Finite() b?: number) {
+            run(@DefinedParam() a: unknown, @Optional() @Finite() b?: number) {
                 return [a, b];
             }
         }

@@ -16,7 +16,13 @@
  */
 
 import {Contract} from '../src/Adapters/legacy/ContractInstaller';
-import {ArrayOf, GreaterThanEqual, LessThanEqual, NotEmpty} from '../src/ParameterDecorators/Constraints';
+import {
+    ArrayOf,
+    Defined,
+    GreaterThanEqual,
+    LessThanEqual,
+    NotEmpty,
+} from '../src/ParameterDecorators/Constraints';
 import {Optional} from '../src/Markers/Optional';
 import {Default} from '../src/Markers/Default';
 import {schemaForClass, toolSchemaForMethod} from '../src/Projections/schema';
@@ -94,7 +100,7 @@ describe('a TypeScript default value is implicitly optional (job-agent 2.1)', ()
         @Contract()
         class Auth {
             // The exact repro shape: a decorated parameter with a TS default and NO @Default/@Optional.
-            detect(host: string, @GreaterThanEqual(1000) timeoutMs = 30_000): string {
+            detect(@Defined() host: string, @GreaterThanEqual(1000) timeoutMs = 30_000): string {
                 return `${host}@${timeoutMs}`;
             }
         }
@@ -292,14 +298,14 @@ describe('@Default (DEC-051)', () => {
     it('emits {default} into the tool schema and drops the param from required (implies @Optional)', () => {
         @Contract()
         class Query {
-            run(@NotEmpty() sql: string, @Default(10) limit: number): string {
+            run(@NotEmpty() sql: string, @Default(10) @Defined() limit: number): string {
                 return `${sql} limit ${limit}`;
             }
         }
         const schema = toolSchemaForMethod(Query, 'run');
 
         expect((schema.properties as Record<string, JsonObject>).limit.default).toBe(10);
-        // @Default implies @Optional, so limit is dropped from required (and carried no constraint anyway).
+        // @Default implies @Optional, so limit is dropped from required (its only type is @Defined(), any value).
         expect(schema.required).toEqual(['sql']);
         expect(getEffectiveParameterOptional(Query.prototype, 'run', 1)).toBe(true);
     });
@@ -321,7 +327,7 @@ describe('@Default (DEC-051)', () => {
         let seen: unknown = 'unset';
         @Contract()
         class Sink {
-            take(@NotEmpty() label: string, @Default(42) n: number): void {
+            take(@NotEmpty() label: string, @Default(42) @Defined() n: number): void {
                 seen = n;
             }
         }
@@ -336,7 +342,7 @@ describe('@Default (DEC-051)', () => {
     it('serialises a null / array / object default faithfully', () => {
         @Contract()
         class Cfg {
-            set(@NotEmpty() key: string, @Default(null) fallback: unknown): void {
+            set(@NotEmpty() key: string, @Default(null) @Defined() fallback: unknown): void {
                 void key;
                 void fallback;
             }

@@ -94,7 +94,7 @@ Moving a rule between a parameter and a clause is not a change: `params: [N.Betw
 ## The signature: what an old caller passes
 
 A contract's signature is its typed parameter list (DEC-115): `params` for `contract()` and a `ContractSpec`, and
-for a decorated method the parameters `Function.length` counts plus every position a parameter decorator marks.
+for a decorated method its typed positions, every one of which carries a type (DEC-119), never `Function.length`.
 Enforcement refuses a call that passes more arguments than the signature declares (a trailing `undefined` is not
 counted), unless the contract opted out with `extraArgs: 'allow'`. A snapshot records both: `arity` (the signature's
 length) and `extraArgs` (`'refuse'`, `'allow'`, or `'unknown'` for a decorated method that was never installed, which
@@ -111,8 +111,11 @@ function's source:
   reads `Arg(1)` on one parameter accepted no call at all (a second
   argument is refused, and without one the clause fails), so nothing a new version does at position 1 breaks an old
   caller.
-- **Past the old signature, when the old version opted out** (or was never installed), a position may hold any value,
-  so a new check there is breaking with a witness or `unknown`.
+- **Past the old signature, when the old version opted out**, a position may hold any value, so a new check there is
+  breaking with a witness or `unknown`.
+- **A decorated method that was never installed** (`extraArgs: 'unknown'`, an override of an installed method that was
+  not installed itself included) enforces nothing (DEC-120): as the old version it accepted every call and guaranteed
+  nothing, and as the new version it refuses nothing and guarantees nothing.
 - **The new signature is an input position**, `signature`, when the new version refuses extra arguments. It breaks
   when an old caller may pass an argument past it: dropping a parameter from `(a, b)` to `(a)` is breaking, with a
   two-argument witness, and so is an old version that allowed extra arguments against a new one that refuses them.
@@ -121,11 +124,30 @@ function's source:
   `(-1, 2)` reaches the new body, and the diff is `breaking` with a call both versions accept.
 
 A parameter with a default, or a rest parameter, is past `Function.length`. In a `contract()` spec it is in the
-signature only if `params` gives it a slot; on a decorated method only if a parameter decorator marks it (a
-constraint, `@Optional()`, `@Default(value)`). Otherwise a call that passes it is refused, and the old version's
+signature only if `params` gives it a slot; on a decorated method only if a parameter decorator types it (a
+constraint, or `@Defined()`, with `@Optional()` or `@Default(value)` beside it as needed). Otherwise a call that passes it is refused, and the old version's
 snapshot says so: its `arity` is the shorter signature, and the diff reads the default as never passed. Declaring
 `contract()` with a function whose `length` exceeds `params` throws at declaration, and installing a method whose
 parameter list (as its source names it) runs past the signature reports a development diagnostic.
+
+## Trust, and what is outside the diff
+
+The other positions compare what each version checks when its checks run. A decorated method's snapshot also
+records when they run: `trust: {input, output}` (DEC-120), where `input` covers the parameter checks, the
+signature, `requires` and `@EnabledWhen`, and `output` covers `returns` and `ensures` (always `'assert'` on a
+decorated method). An `'assert'` check is stripped in production; a `contract()` function has no trust and runs its
+checks in every mode. So:
+
+- **`trust.input`**: the old version's input checks were `'assert'` and the new version's are not. In production an
+  old caller was refused nothing, so any call the new version refuses breaks one: `breaking`, with such a call as the
+  witness, or `unknown`.
+- **`trust.output`**: the new version's output checks are `'assert'` and the old version's were not (an old
+  `contract()` function). In production nothing checks the new result: `breaking`, with a result the old checks
+  refuse for a call both accept, or `unknown`.
+
+Process configuration is outside every snapshot and so outside the diff: `disableGuardEnforcement()` stops
+`'guard'` checks, and the `'warn'` violation policy (or a handler that returns) lets every violation through. Each
+applies to both versions alike in one process, so a diff answers for the configuration that enforces.
 
 ## Where a snapshot comes from
 
@@ -145,10 +167,13 @@ const fromMethod = contractSnapshot(Billing.prototype, 'charge'); // a decorated
 
 - `contractSnapshot(fn)` reads a function built by `contract()`; `contractSnapshot(spec)` reads a `ContractSpec`
   exactly as `contract()` would.
-- `contractSnapshot(Class.prototype, 'method')` reads a decorated method from the registry, inherited clauses
-  included (pass the class itself for a static method). Install the class with `@Contract()` first: the installer
-  records the signature it enforces and which positions a TypeScript default makes optional; before that the
-  snapshot says `extraArgs: 'unknown'` and `optional: 'unknown'`.
+- `contractSnapshot(Class.prototype, 'method')` reads a decorated method as it was installed (DEC-120), inherited
+  clauses included (pass the class itself for a static method): the installer records the stacks, the positions it
+  skips for `undefined`, the clauses and guards, the signature and the trust it built the wrapper from, and the
+  snapshot is read from that record, so it states what is enforced. A clause recorded after installation (a
+  decorator written above `@Validate()`) throws at declaration. Install the class with `@Contract()` first: before
+  that the snapshot is read from the registry, says `extraArgs: 'unknown'` and `optional: 'unknown'`, and the diff
+  reads it as enforcing nothing.
 - `contractSnapshot(json)` checks and returns a stored snapshot. `contractDiff` takes any of these on either side,
   so you can diff a stored release against a live function directly.
 
@@ -198,8 +223,9 @@ otherwise.
 - **Closures**: a `requires` / `ensures` closure, a hand-written parameter check (`CreateSimpleDecorator`), and an
   `@EnabledWhen` guard. A closure is never proved, not even against itself; it can only be shown breaking, by running
   it on a witness.
-- **`Old(...)` clauses**: each version captures its own snapshot with its own closure, so the same words can read
-  different values.
+- **Clauses with a `capture`** (`Old(...)`, or a relation of your own that reads `old`): each version captures its
+  own snapshot with its own closure, so the same words can read different values. Such a clause is never matched by
+  its normal form, on either side (DEC-120).
 - **Facts about an object or array argument after the call**: a postcondition reads the arguments after the body
   ran, and a body may mutate them, so only a primitive argument's precondition still holds there.
 - **A gap between doubles**: the proof is over the real numbers, so a range that is empty only because no double lies

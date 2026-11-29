@@ -173,11 +173,13 @@ describe('@Requires fuzzing — no-drift and the finding-F decline message', () 
         expect(() => new Booking().reserve(9, 2)).toThrow(/Precondition failed/);
     });
 
-    it('a @Requires-ONLY method declines with an accurate reason, not "no contract recorded" (finding F)', () => {
+    it('a @Requires-only method is fuzzed: every parameter is typed, so its arity is known (DEC-119)', () => {
+        // Finding F declined this shape because an untyped parameter left the arity unrecoverable. Every
+        // parameter of a contracted method is now typed, so the typed positions are its whole signature.
         @Contract()
         class OnlyRequires {
             @Requires((start: number, end: number) => start < end, 'start before end')
-            reserve(start: number, end: number): [number, number] {
+            reserve(@Between(-100, 100) start: number, @Between(-100, 100) end: number): [number, number] {
                 return [start, end];
             }
         }
@@ -185,9 +187,23 @@ describe('@Requires fuzzing — no-drift and the finding-F decline message', () 
             target: OnlyRequires,
             method: 'reserve',
             subject: () => new OnlyRequires(),
+            numRuns: 50,
         });
-        expect(result.declined).toBe(true);
-        expect(result.reason).toMatch(/@Requires/);
-        expect(result.reason).not.toMatch(/no contract recorded/);
+        expect(result.declined).toBe(false);
+        expect(result.coverage).toHaveLength(2);
+        expect(result.passed).toBe(true);
+    });
+
+    it('a @Requires-only method with an untyped parameter is refused at install (DEC-119)', () => {
+        expect(() => {
+            @Contract()
+            class Untyped {
+                @Requires((start: number, end: number) => start < end, 'start before end')
+                reserve(start: number, end: number): [number, number] {
+                    return [start, end];
+                }
+            }
+            return Untyped;
+        }).toThrow(/Untyped\.reserve has an untyped parameter: 'start' \(index 0\), 'end' \(index 1\)/);
     });
 });

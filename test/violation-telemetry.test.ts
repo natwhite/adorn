@@ -11,7 +11,7 @@
  */
 
 import {Contract} from '../src/Adapters/legacy/ContractInstaller';
-import {GreaterThan} from '../src/ParameterDecorators/Constraints';
+import {Defined, GreaterThan} from '../src/ParameterDecorators/Constraints';
 import {GreaterThan as GreaterThanDescriptor} from '../src/Contracts/number';
 import {Returns} from '../src/MethodDecorators/Returns';
 import {Ensures} from '../src/MethodDecorators/Ensures';
@@ -175,7 +175,7 @@ describe('postcondition violations — both bands', () => {
         @Contract()
         class Ledger {
             @Returns(GreaterThanDescriptor(0))
-            balance(n: number): number {
+            balance(@Defined() n: number): number {
                 return n;
             }
         }
@@ -198,7 +198,7 @@ describe('postcondition violations — both bands', () => {
         @Contract()
         class Ids {
             @Ensures(r => (r as number) > 0, 'the id is positive')
-            make(n: number): number {
+            make(@Defined() n: number): number {
                 return n;
             }
         }
@@ -222,7 +222,7 @@ describe('postcondition violations — both bands', () => {
         @Contract()
         class C {
             @Returns(GreaterThanDescriptor(0))
-            async balance(n: number): Promise<number> {
+            async balance(@Defined() n: number): Promise<number> {
                 return n;
             }
         }
@@ -282,7 +282,7 @@ describe('the weave stamps one correlation callId per invocation (Q-27)', () => 
         @Contract()
         class Ledger {
             @Returns(GreaterThanDescriptor(100))
-            balance(n: number): number {
+            balance(@Defined() n: number): number {
                 return n; // fails the >100 postcondition, but 'warn' lets the call through
             }
         }
@@ -302,7 +302,7 @@ describe('the weave stamps one correlation callId per invocation (Q-27)', () => 
         @Contract()
         class Ledger {
             @Returns(GreaterThanDescriptor(100))
-            balance(n: number): number {
+            balance(@Defined() n: number): number {
                 return n;
             }
         }

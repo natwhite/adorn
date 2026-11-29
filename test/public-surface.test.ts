@@ -239,7 +239,9 @@ describe('Q-6: the whole value-export surface is pinned', () => {
     //
     // 71 → 72: `Defined()` and `Func()` (DEC-117) add ONE value export — the `ValueContracts` namespace. The
     // `Contracts.defined` / `Contracts.func` facade members ride the existing `Contracts` object.
-    const PINNED_VALUE_EXPORT_COUNT = 72;
+    // 72 → 73: the `@Defined()` parameter decorator (DEC-119), the decorator form of `ValueContracts.Defined()`, since
+    // every parameter of a contracted method is typed.
+    const PINNED_VALUE_EXPORT_COUNT = 73;
 
     it('the root index exposes exactly the frozen number of value exports', () => {
         expect(Object.keys(adorn)).toHaveLength(PINNED_VALUE_EXPORT_COUNT);

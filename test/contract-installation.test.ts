@@ -27,7 +27,7 @@ import {
     StringMinLength,
 } from '../src/ParameterDecorators/Constraints';
 import {ParameterDecoratorFactory} from '../src/Adapters/legacy/ParameterDecoratorFactory';
-import {getContract, getContractedClasses} from '../src/Core/ContractRegistry';
+import {getContract, getContractedClasses, getParameterInstallFacts} from '../src/Core/ContractRegistry';
 import {
     resetConfiguration,
     setAssertEnforcement,
@@ -216,9 +216,11 @@ describe('@Contract() installation', () => {
             }
         }
 
-        // an untouched method keeps its real arity, which the wrapper does not
+        // only the contracted method is installed; the wrapper reports the original's arity (DEC-119)
+        expect(getParameterInstallFacts(Task.prototype, 'plain')).toBeUndefined();
+        expect(getParameterInstallFacts(Task.prototype, 'contracted')).toBeDefined();
         expect(Task.prototype.plain.length).toBe(1);
-        expect(Task.prototype.contracted.length).toBe(0);
+        expect(Task.prototype.contracted.length).toBe(1);
     });
 
     it('registers the class for projection enumeration (DEC-011)', () => {

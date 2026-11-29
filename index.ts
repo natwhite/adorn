@@ -7,7 +7,7 @@ import {
     Between, Integer, MultipleOf,
     StringMinLength, MinLength, MaxLength, NotEmpty, Matches, Email, Url,
     Uuid, DateTime, Ipv4, Format,
-    OneOf, Const, ArrayOf, Dictionary, Shape, Nullable,
+    OneOf, Const, ArrayOf, Dictionary, Shape, Nullable, Defined,
 } from './src/ParameterDecorators/Constraints';
 
 // --- Field decorators -----------------------------------------------------
@@ -235,6 +235,9 @@ export {
     // (distinct from `@Optional`'s "may be absent"). Projects to the item fragment with `null` added to
     // its `type` (or an `anyOf` union). The descriptor is `NullableContracts.Nullable` below.
     Nullable,
+    // @Defined (DEC-119) — types a parameter as any value except `undefined`, for one adorn cannot type more
+    // precisely. Every parameter of a contracted method is typed; this is the decorator form of `Contracts.defined()`.
+    Defined,
 
     // Field decorators
     Enforce,
