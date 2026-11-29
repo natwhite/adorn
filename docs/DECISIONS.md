@@ -125,13 +125,15 @@ Follow-on consequences:
 ---
 
 ## DEC-007 — Artifact generation: runtime registry vs compile-time transformer
-**Status:** ACCEPTED (recommended) · ratified in `implementation-plan-t0-t1.md` §9
+**Status:** ACCEPTED · ratified in `implementation-plan-t0-t1.md` §9 · amended 2026-11-29 (DEC-132): a build-time lint that reads the TypeScript checker is sanctioned
 
 **Context.** DEC-006 requires producing docs/specs/tests from contracts. Runtime decorators are not statically analyzable without executing the module, which is the standard objection to this whole approach.
 
-**Recommendation (not yet ratified).** **Runtime-registry-first**: import the module, walk the registry, emit artifacts. Far lower cost than a TypeScript transformer, and "no build-tool lock-in" becomes a genuine differentiator against typia. Reach for a transformer only if type-*derived* contracts become desirable later.
+**Decision.** **Runtime-registry-first**: import the module, walk the registry, emit artifacts. Far lower cost than a TypeScript transformer, and "no build-tool lock-in" becomes a genuine differentiator against typia. Reach for a transformer only if type-*derived* contracts become desirable later.
 
-**Consequences if adopted.** Artifact generation requires *loading* the target module — acceptable for most codebases, problematic for modules with import side effects.
+**Consequences.** Artifact generation requires *loading* the target module — acceptable for most codebases, problematic for modules with import side effects.
+
+**Amendment (2026-11-29, DEC-132).** The registry stays the only source of artifacts (docs, schemas, snapshots, fuzzing). Checking compliance at build time is a different job, and a lint that reads the TypeScript checker is sanctioned for it (`adorn/eslint`): it emits nothing, transforms nothing and needs no particular build tool, so it keeps this decision's differentiator, and it never imports or `require`s the user's modules (the side-effect objection above). It reads adorn's declared types and exported names, never a second copy of what a decorator means (DEC-006/010). A transformer or a patched `tsc` stays rejected (the research's mechanism table, `docs/research/ts-lint-research.md` §a).
 
 ---
 
@@ -398,6 +400,11 @@ Because DEC-004 makes ts-jest binding — itself forced by esbuild's permanent r
 **Consequences.** TS 7 also removes `baseUrl` and `moduleResolution: node10`, both of which the old config relied on; `baseUrl` is already gone, but `moduleResolution` is currently *implied* and must be made explicit before any future 7.x move (GAP-7). DEC-003 remains verified rather than assumed: a test asserts `design:paramtypes` is `[String, Number]`, and the TS 6.0.3 emitter still produces the exact 4-argument `__decorate(..., null)` shape that DEC-005's analysis depends on. `tslib` was deliberately left at `^1.10.0`, since its `__decorate` is what those characterization tests pin.
 
 **Revisit when** ts-jest ships TS 7 support, or a different runner can do `emitDecoratorMetadata`.
+
+**Amendment (2026-11-29, lane LINT-P1).**
+- **GAP-7 is done.** `moduleResolution` is explicit (`node16`, with `module: node16`) in `tsconfig.json`, which `tsconfig.test.json` and `tsconfig.cli.json` extend; the `node10` default this entry warned about is no longer implied.
+- **A second ceiling: typescript-eslint.** Every typescript-eslint 8.64.0 package (`typescript-eslint`, `@typescript-eslint/utils`, `parser`, `typescript-estree`, `rule-tester`) declares the peer `typescript: ">=4.8.4 <6.1.0"`. So adorn's own lint, and now `adorn/eslint`'s typed rules (DEC-132), cap TypeScript below 6.1, not only below 7. A 6.1 move waits for a typescript-eslint release that widens the range; a 7.x move also needs the JavaScript compiler API that the typed rules and the sensitive-flow CLI (`src/cli/check.ts`) are built on, which the TS 7 npm package does not ship.
+- **`@swc/jest` spike (the "different runner" above).** `@swc/core` 1.16.22 with `@swc/jest` 0.2.39, `jsc.parser {syntax: 'typescript', decorators: true}`, `jsc.transform {legacyDecorator: true, decoratorMetadata: true, useDefineForClassFields: false}`, CommonJS, target es2019, run over the whole suite with the repository's jest settings: **109 suites, 2576 tests, all pass, in 45 s** (ts-jest: the same 2576 in 74 s on the same machine). The DEC-003 characterization tests (`design:paramtypes`) pass, so swc does emit decorator metadata, unlike esbuild (DEC-004). `useDefineForClassFields: false` is required: with swc's default define semantics, 43 tests in 10 suites fail, because an instance field defined on the instance shadows the prototype accessor that field contracts install. swc does not type-check, so `npm run typecheck` would carry that alone (it already runs over the same files). Not adopted in this lane: switching runners reverses DEC-004's choice and belongs to its own lane. It removes ts-jest as the 7.x blocker; the typescript-eslint range and the compiler API above remain.
 
 ---
 
@@ -1991,3 +1998,87 @@ The operand helpers (`toOperand`, the own-property reader, `render`) moved from 
 **Effect.** Positions that declined or starved now generate; `email` and `dateTime` report `parametric` instead of `curated`/`delegation`; a run over any of these identities draws different inputs for the same seed. No public type or export changes.
 
 **Verified.** `addons/test/formats.test.ts`: a fast-check property per raw builder (before the guard) that every value passes the real predicate (every named format, `email`, `uuid`, `DateTime()`, each `time.*` with and without bounds); for each format and time kind, every feature an accepted vector in `rule-strings.json`/`rule-time.json` shows is reached by the generator (case, spelling, offsets, fraction lengths, leap seconds, years 0000 and 9999, leap days, duration designator shapes, leading and trailing zeros, lengths near 2^53, long hashes, the shortest and longest E.164 numbers, URL host kinds and parts, email local-part shapes); every generated leap second is 23:59:60 in UTC; bounds reached exactly at both ends and one instant in several spellings; a random-stack property that the literal composer is sound for any agreeing literals and lengths (surrogate pairs included) and otherwise declines naming why; the unsatisfiable and not-composed stacks decline; stacked time bounds intersect; the `relation.time` candidates. `arbitraries.test.ts` and `report.test.ts` updated for `email`/`dateTime`'s new strategy (`report.test.ts` now shows `curated` through `@Url()`). Mutants: the leap second written with the offset subtracted fails 2 tests; the literal composition removed from stacks fails 2.
+
+## DEC-131 — Development diagnostics carry a stable `ADN` code as data
+**Status:** ACCEPTED (lane LINT-P1, 2026-11-29; plan P0 item 3 of `docs/research/ts-lint-research.md` §f) · **BUILT** · 0.5.0 · root surface: no value export; type-only `AdornDiagnostic`, `DiagnosticCode`, `DiagnosticSink` added
+
+**Context.** `reportDiagnostic(message: string)` (`src/Core/diagnostics.ts`) was free text. A CI gate over the loaded project (`adorn check --load`, plan P3), a host that routes warnings, and a team running the lint beside the runtime all need to know *which* problem a warning is without matching prose that is free to change. The lint research assigned one catalogue (`ADN0001`-`ADN0024`, `ADN0099`, shared with the .NET analyzers; `ADN05xx` for TypeScript-only rules, owner decision T3).
+
+**Decision.**
+- `reportDiagnostic(code, message)` and `emitDiagnostic(code, message)`; the sink is called as `(message, {code, message})` (a frozen `AdornDiagnostic`). A sink written for the old one-argument shape keeps working, and the message text is unchanged (tests and hosts that match it are unaffected).
+- The codes are the lint ids of the same problem, so one id names one problem whether the runtime or the lint finds it: `ADN0001` (an untyped defaulted or rest parameter past the signature, the name-parse diagnostic of DEC-119), `ADN0002` (an unsatisfiable stack, on the installer and on `toolSchemaFrom`), `ADN0502` (a `contract()` required slot a default can never reach, DEC-118), `ADN0503` (constraints nothing installs, DEC-014) and `ADN0507` (a `@Telemetry` opt-in vetoed by `@Sensitive`, Q-24 R8; a new TypeScript-only id, since the veto has no .NET analogue yet).
+- `DiagnosticCode` is a closed union of the codes adorn emits; a new diagnostic adds its code there.
+
+**Kept minimal on purpose.** Each call site gains one argument line, nothing else, because a parallel lane edits the decorator files, `schema.ts` and telemetry.
+
+**Verified.** `test/diagnostic-codes.test.ts`: each of the five diagnostics, triggered through its public path, reaches the sink with its code and `diagnostic.message === message`; a one-argument sink still receives the message.
+
+## DEC-132 — `adorn/eslint`: a typed typescript-eslint plugin as a subpath, with `recommended`, `strict` and `boundary(globs)`
+**Status:** ACCEPTED (owner decisions T1, T3, T4, T6, 2026-11-28; lane LINT-P1) · **BUILT** · 0.5.0 · new subpath `adorn/eslint`; root surface unchanged · plan P1 of `docs/research/ts-lint-research.md`
+
+**Context.** The lint research (`docs/research/ts-lint-research.md`) recommended a typed typescript-eslint plugin as the TypeScript twin of the .NET analyzers: it reads the source facts the runtime cannot hold as data (TypeScript types, `?` parameters, default initialisers, rest parameters, decorator order, the parameter list past `Function.length`). The owner approved the defaults: T1 ship it as the `adorn/eslint` subpath with optional peers and an isolation test; T3 TypeScript-only ids in `ADN05xx`; T4 `@Optional()` on a TypeScript-required parameter is an error in strict, a warning in recommended, with a fix that adds `?`; T6 contract coverage on every export in strict, off in recommended, and a `boundary` preset that takes globs.
+
+**Decision.**
+- **Placement.** Source in `addons/eslint/`, built to `dist/addons/eslint` (CJS) and `dist/esm/eslint/index.mjs` (ESM), exported as `./eslint`. `@typescript-eslint/utils` (`^8.19.0`) and `eslint` (`^9.0.0 || ^10.0.0`) are optional peers; `typescript` is not declared (the typed lint needs it anyway, and an optional peer range would conflict with a consumer's compiler). The core imports none of them (`addons/eslint/isolation.test.ts`, and the packed ESM walk in `scripts/docs/packed-runtime.mjs`). The sensitive-flow rule (`tools/sensitive-flow/rule.ts`, DEC-028) is registered as `no-sensitive-to-adorn-sink`, so it is now compiled into `dist/tools/sensitive-flow/rule.js` by the main build through the plugin's import.
+- **How a rule knows what is adorn's.** A parameter decorator is type-bearing when its expression's type is adorn's declared alias `AdornParameterDecoratorFn`, a field decorator when it is `AdornFieldDecoratorFn` (so markers are excluded by their own types, DEC-119). A name (`Contract`, `Validate`, `contract.checked`, `RelationContracts.Arg`) is adorn's when the checker resolves its root identifier, through import aliases, to a declaration in the package named `adorn`, outside that package's own `test/`, `examples/` and `fixtures/` folders and `*.test.ts` files (adorn's tests lint as package `adorn` and declare helpers of their own). Without type information the syntax rules take the written name at its word, so they still run in an untyped config. No rule holds a table of what a decorator means (DEC-006/010).
+- **What "contracted method" means to the lint.** A method in an installer's scope (`@Contract()` on the class or `@Validate()` on the method) with a clause decorator or a type-bearing parameter decorator. A bare `@Validate()` with nothing recorded installs nothing, and markers alone (`@Sensitive()` under `@Log()`, `examples/08-redaction.ts`) record no contract, so neither is checked as one. Inherited parameter types count (DEC-119): a base class's declaration of the same method is read through `extends` and the checker. A TypeScript `this` parameter is not a position.
+- **Rules** (each has `meta.docs.adornId`, and every message starts with `[ADNxxxx]`):
+
+| Rule | Id | recommended | strict | Fix |
+| --- | --- | --- | --- | --- |
+| `typed-parameters` | ADN0001 | error | error | |
+| `relation-in-signature` | ADN0005 | error | error | |
+| `optional-matches-ts` | ADN0008 | error `{defaults: false}` | error `{defaults: true}` | |
+| `no-optional-on-required` | ADN0008 | warn | error | adds `?` when every later parameter is optional |
+| `shape-fields-typed` | ADN0010 | error | error | |
+| `justify-opt-out` | ADN0099 | warn | error | |
+| `clause-below-validate` | ADN0501 | error | error | moves the clause below `@Validate()` |
+| `contract-spec-shape` | ADN0502 | error | error | |
+| `installer-present` | ADN0503 | error | error | |
+| `no-sensitive-to-adorn-sink` | ADN0505 | error | error | none, permanently (DEC-023) |
+| `contract-coverage` | ADN0506 | off | error | |
+
+- **ADN0008 is two rules** because ESLint sets severity per rule, and T4 needs the marked-but-required case at a different severity from the `?`-unmarked case (an error in both presets: TypeScript lets a caller omit the argument and adorn refuses the omission). Both carry ADN0008. `optional-matches-ts` also reports a required parameter after an optional one (DEC-119's install refusal) and, under `{defaults: true}`, a TypeScript default with no `@Default()` (DEC-086 honours it, but no schema, doc or diff can see the value).
+- **`contract-spec-shape` does not report more slots than parameters.** The prototype did (`long`); it is legal and enforced (every slot is still checked), and it is how a version keeps validating a trailing input it no longer reads, so it is not an error. It reports `null`/`undefined`/hole/closure/bare-array slots, required after optional, more parameters than slots (unless `extraArgs: 'allow'`), and a TypeScript-optional or defaulted parameter on a required slot.
+- **`typed-parameters` and rest parameters.** An untyped fixed parameter is reported under `extraArgs: 'allow'` too (DEC-119: the opt-out is about arguments past the signature, not untyped parameters); a rest parameter is not reported under `'allow'`, which is its stated fix.
+- **`contract-coverage`** (T6) covers exported function declarations, exported `const` function literals (a `contract()`/`contract.checked()` call is covered), `export {local}` lists, default exports, and the public methods of exported classes. Functions and methods with no parameters take no input and are skipped, as are constructors (the constructor band is not built), accessors, overload signatures and private, protected or `#` members.
+- **Presets.** `configs.recommended` and `configs.strict` are flat-config objects carrying the plugin; `boundary(globs)` returns `[recommended, strict scoped to globs]` and refuses an empty or non-string glob list. It is a function on the plugin object and a named export, not an entry of `configs` (ESLint types `configs` as config objects). The presets do not set a parser: the user's config supplies typed linting (`projectService`).
+- **No `meta.version`.** The CJS mirror and the ESM bundle sit at different depths below `package.json`, so neither reads it by a relative path; the plugin ships inside adorn, so its version is adorn's.
+
+**Out of scope here (owner decision T2).** The typed `contract()` overload that ties each slot's `__out` to the function's parameter types (Mechanism 0, plan P0 item 1) is a later lane, after the parameter-names lane merges; it is not started here.
+
+**Deferred, with the reason.**
+- ADN0004 `descriptor-matches-type`: needs P0 item 2 (constraint decorators returning a type that carries `Out`); the prototype's decorator-path reading produced only artefacts (22 `weaker` findings). P2.
+- ADN0002 (unsatisfiable stack) and ADN0009 (a default failing its own descriptor): need the rule to call adorn's factories on literal arguments, resolved from the linted project. The runtime reports ADN0002 today (DEC-131). P2.
+- ADN0006, ADN0014, ADN0024: type rules not prototyped. P2.
+- ADN0007, ADN0012, ADN0018-ADN0022, ADN0504: the paradigm rules (P4). `prefer-descriptor` (ADN0019) alone would add about 70 findings to adorn's tests, which use closure clauses on purpose.
+- `adorn check` running these cores without ESLint, `--load`, and `adorn diff` (P3).
+- Versioned preset names (`recommended-0.5`).
+
+**Verified.** `addons/eslint/rules.test.ts`: typescript-eslint's typed `RuleTester` over a fixture program that imports adorn from the repository root, valid and invalid cases with message ids and data for every rule, the two fixes as exact output, and the cases that keep false positives out (a local function named like an adorn export, an import alias, an inherited type, a bare `@Validate()`, markers under `@Observe()`, a `this` parameter, an unrelated `{extra: 'allow'}`, `{extra: 'allow'}` on a shape, a redeclared base field). `addons/eslint/plugin.test.ts`: every rule's id and message prefix, the id table, both presets configuring every rule with the levels above, `boundary()`, the plugin loading in ESLint and reporting through `strict` with type information, the eslint-disable reason check, and `eslint.config.mjs` registering exactly the plugin's rule names. `addons/eslint/isolation.test.ts`: no core source imports the peers or statically imports `typescript`, the built core requires none of them, the plugin is not on the root. Mutants: `isTypeBearing` always true fails 3 tests (`typed-parameters` valid and invalid, `installer-present` valid); dropping the inherited-type check fails 1 (the inherited case); treating every declaration as adorn's (no package check) fails 1 (the unrelated `{extra: 'allow'}` case).
+
+## DEC-133 — An opt-out of a strict default says why in an `adorn-allow: <reason>` comment; the reason is never stored
+**Status:** ACCEPTED (owner decision T5, 2026-11-28; lane LINT-P1) · **BUILT** (rule ADN0099 `justify-opt-out`) · 0.5.0 · no runtime change
+
+**Context.** adorn is strict by default with explicit opt-outs (DEC-114 `{extra: 'allow'}`, DEC-115 `extraArgs: 'allow'`, DEC-008 `disableGuardEnforcement`). The research found 50 opt-outs in the tree, 44 with no comment at all. A reason could be carried in the data (`{extra: 'allow', reason}`), but that is a second spelling of one meaning (DEC-114), and it would be stored in snapshots and change diffs.
+
+**Decision.**
+- The reason is a comment, `// adorn-allow: <reason>`, on the opt-out's own lines, on the line directly above it, or on the line directly above the statement that holds it. An empty reason is reported. The lint checks it; the runtime never reads it and the contract never stores it.
+- Only an options object passed straight to an adorn call counts as an opt-out (`Fields`, `Shape`, `contract`, `@Contract`, `@Validate`), so an unrelated `{extra: 'allow'}` is not reported.
+- A finding kept on purpose is disabled with ESLint's own description, `// eslint-disable-next-line adorn/<rule> -- <reason>`; ADN0099 reports an `eslint-disable` of an `adorn/` rule with no `--` reason. `adorn-allow` does not suppress other findings: it justifies an opt-out written in data.
+- `recommended` warns, `strict` errors.
+
+**Verified.** `addons/eslint/rules.test.ts` (`justify-opt-out`: the three placements, an unrelated options bag, no comment, a comment with no marker, an empty reason, `disableGuardEnforcement`) and `addons/eslint/plugin.test.ts` (an `adorn/` disable with and without `--`, a block disable listing an adorn rule, a disable of a non-adorn rule).
+
+## DEC-134 — adorn's CI runs the typed `strict` contract lint over `examples/` and `test/` (amends GAP-5 for those two folders)
+**Status:** ACCEPTED (owner decision T7, 2026-11-28; lane LINT-P1) · **BUILT** · CI and repository only
+
+**Context.** GAP-5 kept `eslint.config.mjs` non-typed on purpose (a full program per run, and findings that overlap SMELL-12). The lint research proposed dogfooding the plugin on `examples/` first, and the owner approved running the typed strict config on `examples/` and then `test/`.
+
+**Decision.**
+- `eslint.contracts.config.mjs` runs `adorn/eslint`'s `strict` preset, imported as `adorn/eslint` (Node's self-reference to the built subpath, so it dogfoods what a consumer loads), with `parserOptions.project: tsconfig.test.json`, over `examples/**` and `test/**` only. `npm run lint:contracts:examples` and `npm run lint:contracts:test` run with `--max-warnings 0`; CI runs them after Build, examples first. The publish workflow runs `npm run lint:contracts`. `eslint.config.mjs` stays non-typed everywhere (GAP-5 unchanged for the rest of the tree).
+- `eslint.config.mjs` registers the plugin's rule names as no-op rules for `test/` and `examples/`, so a disable comment naming an `adorn/` rule resolves under the non-typed config. Since those directives would then read as unused there, unused directives are not reported in these two folders by either config (the contracts config runs only the adorn rules, so it would report every other directive as unused). A test pins the name list to the plugin.
+- **Dogfood result.** First run: 2 findings in `examples/` and 138 in `test/`. 14 were the rules' false positives, fixed in the rules: the 2 in `examples/08-redaction.ts` and 3 in tests were a marker-only method (`@Sensitive()` under `@Log()`), a bare `@Validate()` and inherited parameter types, read as contracted or untyped; 6 were more slots than parameters, which DEC-132 now leaves alone; 1 was a TypeScript `this` parameter counted as a position. 16 were real and fixed with the rule's own fix (`@Optional()`/`@Default()` on a TypeScript-required parameter in `optional.test.ts` and `toolSchemaForMethod-strict.test.ts`: `days: number` became `days?: number`). The remaining 110, all tests of a refusal or an opt-out, carry their reason: 10 file-level `/* eslint-disable adorn/... -- <reason> */` lines, 11 `eslint-disable-next-line adorn/... -- <reason>` lines and 4 `// adorn-allow: <reason>` comments. `examples/` now has 0 findings with no opt-outs.
+- Time: about 7 s for `examples/` and 10 s for `test/`, including the program build.
+
+**Verified.** Both CI steps exit 0 with `--max-warnings 0`; `npm run lint` stays at 0 errors.

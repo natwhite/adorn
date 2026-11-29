@@ -1,11 +1,11 @@
-# Add-ons — `adorn/otel` and `adorn/test`
+# Add-ons — `adorn/otel`, `adorn/test` and `adorn/eslint`
 
 [← README](../README.md) · [Decorators & contracts](decorators.md) · [Schemas & projections](schemas.md) · [Functional API](functional-api.md) · [Observability & privacy](observability.md)
 
-Both add-ons ship in the package as **opt-in subpath exports**: built into `dist`, reachable as `adorn/otel` and
-`adorn/test`, but importing the package root (`require('adorn')`) never pulls them — the core runtime dependency
-stays `tslib` alone, asserted by the isolation tests. Each declares its heavy dependency as an **optional peer**
-you install only when you use that entry point.
+The add-ons ship in the package as **opt-in subpath exports**: built into `dist`, reachable as `adorn/otel`,
+`adorn/test` and `adorn/eslint`, but importing the package root (`require('adorn')`) never pulls them — the core
+runtime dependency stays `tslib` alone, asserted by the isolation tests. Each declares its heavy dependencies as
+**optional peers** you install only when you use that entry point.
 
 ## `adorn/test` — property-based testing
 
@@ -91,7 +91,65 @@ An OpenTelemetry [`ObservationSink`](observability.md): `createOtelSink()` maps 
 npm install @opentelemetry/api
 ```
 
+## `adorn/eslint` — build-time contract lint
+
+A typescript-eslint plugin that moves adorn's refusals, and the contracts that would silently not be enforced, to
+the editor and CI. It reads adorn's declared types (a parameter decorator is type-bearing when its type is adorn's
+`AdornParameterDecoratorFn`) and adorn's exported names resolved through the checker, never a table of what a
+decorator means. Several rules need type information, so the config must be typed:
+
+```js
+// eslint.config.mjs
+import tseslint from 'typescript-eslint';
+import adorn from 'adorn/eslint';
+
+export default tseslint.config(
+    ...tseslint.configs.recommended,
+    {languageOptions: {parserOptions: {projectService: true, tsconfigRootDir: import.meta.dirname}}},
+    adorn.configs.recommended, // or adorn.configs.strict, or ...adorn.boundary(['src/api/**', 'src/tools/**'])
+);
+```
+
+Every message starts with its `ADN` id, the same id the runtime's development diagnostics carry
+(`setContractDiagnosticsSink((message, {code}) => ...)`) and the .NET analyzers use.
+
+| Rule | Id | `recommended` | `strict` | Reports |
+| --- | --- | --- | --- | --- |
+| `typed-parameters` | ADN0001 | error | error | a parameter of a contracted method with no type-bearing decorator (inherited ones count), including a defaulted or rest parameter the runtime can only warn about |
+| `relation-in-signature` | ADN0005 | error | error | `Arg(i)` past the signature, or `Arg(i, 'path')` naming no property of the parameter's type |
+| `optional-matches-ts` | ADN0008 | error | error, `{defaults: true}` | `b?: T` without `@Optional()`; a required parameter after an optional one; in strict, a TypeScript default without `@Default()` |
+| `no-optional-on-required` | ADN0008 | warn | error | `@Optional()`/`@Default()` on a parameter TypeScript requires (the fix adds `?`) |
+| `shape-fields-typed` | ADN0010 | error | error | a class used as an exact `@Shape` with an undecorated instance field, inherited ones included |
+| `justify-opt-out` | ADN0099 | warn | error | `{extra: 'allow'}`, `extraArgs: 'allow'` or `disableGuardEnforcement()` without an `// adorn-allow: <reason>` comment; an `eslint-disable` of an `adorn/` rule without `-- <reason>` |
+| `clause-below-validate` | ADN0501 | error | error | `@Requires`/`@Ensures`/`@Returns`/`@EnabledWhen` above `@Validate()` (the fix moves it below) |
+| `contract-spec-shape` | ADN0502 | error | error | a `contract()` slot that is `null`, `undefined`, a hole, a closure or a bare array; required after optional; more parameters than slots; a defaulted parameter on a required slot |
+| `installer-present` | ADN0503 | error | error | parameter constraints or clauses on a class with no `@Contract()` and a method with no `@Validate()` |
+| `no-sensitive-to-adorn-sink` | ADN0505 | error | error | a `@Sensitive` value reaching one of adorn's emitters |
+| `contract-coverage` | ADN0506 | off | error | an exported function, or a public method of an exported class, that takes input and has no contract |
+
+`boundary(globs)` is `recommended` everywhere and `strict` (contract coverage included) on the given files.
+
+**Opt-outs say why.** An opt-out of a strict default carries a reason in a comment the lint checks; the reason is
+never stored in the contract:
+
+```ts
+import {ObjectContracts, StringContracts} from 'adorn';
+
+// adorn-allow: the upstream webhook adds fields we do not read
+const payload = ObjectContracts.Fields({id: StringContracts.NotEmpty()}, {extra: 'allow'});
+```
+
+A finding you keep on purpose is disabled with ESLint's own description: `// eslint-disable-next-line
+adorn/installer-present -- <why>`.
+
+**Optional peers:** `@typescript-eslint/utils` and `eslint` (typed linting also needs `typescript` and the
+typescript-eslint parser, which `typescript-eslint` brings).
+
+```bash
+npm install --save-dev eslint typescript-eslint
+```
+
 ---
 
-Promoting either add-on to its own top-level `@adorn/*` package later remains an option, but is no longer
+Promoting any add-on to its own top-level `@adorn/*` package later remains an option, but is no longer
 required to consume them.

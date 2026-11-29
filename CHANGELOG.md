@@ -6,6 +6,28 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Added
+
+- **`adorn/eslint`: build-time contract lint** (DEC-132). A typed typescript-eslint plugin shipped as a subpath, with
+  `configs.recommended`, `configs.strict` and `boundary(globs)` (recommended everywhere, strict on the given files).
+  Eleven rules, each with its `ADN` id in `meta.docs.adornId` and as the prefix of every message: `typed-parameters`
+  (ADN0001), `relation-in-signature` (ADN0005), `optional-matches-ts` and `no-optional-on-required` (ADN0008; the
+  second warns in recommended, errors in strict, and its fix adds `?`), `shape-fields-typed` (ADN0010),
+  `justify-opt-out` (ADN0099), `clause-below-validate` (ADN0501, fixable), `contract-spec-shape` (ADN0502),
+  `installer-present` (ADN0503), `no-sensitive-to-adorn-sink` (ADN0505, the sensitive-flow rule registered) and
+  `contract-coverage` (ADN0506, strict only). `@typescript-eslint/utils` and `eslint` are optional peers; the core
+  never imports them. Guide: [`docs/add-ons.md`](docs/add-ons.md#adorneslint--build-time-contract-lint).
+- **Opt-out reasons** (DEC-133). An opt-out of a strict default (`{extra: 'allow'}`, `extraArgs: 'allow'`,
+  `disableGuardEnforcement()`) says why in an `// adorn-allow: <reason>` comment, and an `eslint-disable` of an
+  `adorn/` rule carries ESLint's `-- <reason>`; `justify-opt-out` checks both. The reason is never stored in the
+  contract.
+- **Structured diagnostic codes** (DEC-131). Every development diagnostic reaches the sink with a stable code as data:
+  `setContractDiagnosticsSink((message, {code}) => ...)`. `ADN0001` (an untyped defaulted or rest parameter past the
+  signature), `ADN0002` (an unsatisfiable stack, on the installer and `toolSchemaFrom`), `ADN0502` (a `contract()`
+  required slot a default can never reach), `ADN0503` (constraints nothing installs) and `ADN0507` (a `@Telemetry`
+  opt-in vetoed by `@Sensitive`). The message text is unchanged, and a sink that reads only the message keeps working.
+  New root types: `AdornDiagnostic`, `DiagnosticCode`, `DiagnosticSink`.
+
 ### Changed
 
 - **`adorn/test` generates the named formats, literal text and time values** (DEC-122). `Format(...)`'s named
