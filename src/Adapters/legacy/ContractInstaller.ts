@@ -78,7 +78,7 @@ import {
     Precondition,
     registerContractedClass,
 } from '../../Core/ContractRegistry';
-import {ConstraintDescriptor, localizeRejection} from '../../Core/Descriptor';
+import {ConstraintDescriptor, localizeRejection, redactInputKeys} from '../../Core/Descriptor';
 import {detectUnsatisfiableStack} from '../../Core/unsatisfiable';
 import {shouldDiscloseValue} from '../../Core/redaction';
 import {evaluatePostconditions, postconditionMessage} from '../../Core/Postconditions';
@@ -650,14 +650,15 @@ function checkReturnConstraints(
         // groupable as a precondition's — the O1b payoff. Emitted before the policy, as a side-channel.
         if (observe) {
             // Where a compositional return refused, and which inner rule refused there (DEC-060, DEC-099).
-            const {path, rejectedBy} = localizeRejection(descriptor, result);
+            // A caller-supplied key on the path is redacted under the same switch as the value (DEC-121).
+            const {path, rejectedBy, inputKeys} = localizeRejection(descriptor, result);
             observe(
                 {
                     constraint: descriptor.constraint,
                     kind: descriptor.kind,
                     params: descriptor.params,
                     expectation: descriptor.describe(),
-                    ...(path ? {path} : {}),
+                    ...(path ? {path: redactInputKeys(path, inputKeys, shouldDiscloseValue(false))} : {}),
                     ...(path && rejectedBy ? {rejectedBy} : {}),
                     parameterName: 'return value',
                     parameterIndex: RETURN_INDEX,

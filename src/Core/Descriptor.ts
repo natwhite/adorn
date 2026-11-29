@@ -134,13 +134,42 @@ export interface Localization {
      * rejected there (a missing required field, a localizer that does not report one).
      */
     readonly rejectedBy?: SerializedConstraint;
+    /**
+     * The positions in `path` whose segment is a key the CALLER supplied rather than one the schema declares
+     * (DEC-121): an undeclared key an exact `Fields`/`Shape` refused, or a `Dictionary` key. Such a segment is
+     * input data (`'alice@example.com'` is a valid key), so every emission redacts it (see
+     * {@link redactInputKeys}). A declared field name and an array index are schema and position, never listed.
+     * Absent when there is none.
+     */
+    readonly inputKeys?: ReadonlyArray<number>;
+}
+
+/**
+ * The localization of a failure one segment below `segment` (DEC-060): `[segment, ...sub.path]`, the innermost
+ * `expected` and `rejectedBy` (or `inner`'s own when `inner` refused at `segment` itself), and the
+ * {@link Localization.inputKeys} shifted by the new segment, with `0` added when `segment` is a caller-supplied
+ * key (`inputKey`). The one composition every container localizer (`ArrayOf`, `Dictionary`, `Fields`) uses.
+ */
+export function nestLocation(
+    segment: string | number,
+    inputKey: boolean,
+    inner: ConstraintDescriptor<ConstraintParams, unknown>,
+    sub: Localization | undefined,
+): Localization {
+    const inputKeys = [...(inputKey ? [0] : []), ...(sub?.inputKeys ?? []).map(i => i + 1)];
+    return {
+        path: [segment, ...(sub?.path ?? [])],
+        expected: sub?.expected ?? inner.describe(),
+        ...(sub ? (sub.rejectedBy ? {rejectedBy: sub.rejectedBy} : {}) : {rejectedBy: inner.toJSON()}),
+        ...(inputKeys.length > 0 ? {inputKeys} : {}),
+    };
 }
 
 /**
  * Localize a value `descriptor` rejected, trimmed to what a failure record carries (DEC-060, DEC-099): `path`
  * only when it points below the value's own level, `expected` when the localizer gave one, and `rejectedBy`
- * only alongside a `path` (at the value's own level the rejecting rule is `descriptor` itself). Call it only
- * on the failure path; `{}` for a descriptor with no `locate` hook.
+ * and `inputKeys` only alongside a `path` (at the value's own level the rejecting rule is `descriptor`
+ * itself). Call it only on the failure path; `{}` for a descriptor with no `locate` hook.
  */
 export function localizeRejection(
     descriptor: ConstraintDescriptor<ConstraintParams, unknown>,
@@ -153,7 +182,23 @@ export function localizeRejection(
         ...(located ? {path: loc.path} : {}),
         ...(loc.expected ? {expected: loc.expected} : {}),
         ...(located && loc.rejectedBy ? {rejectedBy: loc.rejectedBy} : {}),
+        ...(located && loc.inputKeys && loc.inputKeys.length > 0 ? {inputKeys: loc.inputKeys} : {}),
     };
+}
+
+/**
+ * The `path` a value-free record carries (DEC-121): each segment at an {@link Localization.inputKeys}
+ * position becomes {@link REDACTED} unless `disclose` (the site's resolved `shouldDiscloseValue`). A key the
+ * caller chose is data like the value under it (DEC-030), and one fixed placeholder keeps the attribute's
+ * cardinality bounded. Declared field names and array indices pass unchanged.
+ */
+export function redactInputKeys(
+    path: ReadonlyArray<string | number>,
+    inputKeys: ReadonlyArray<number> | undefined,
+    disclose: boolean,
+): ReadonlyArray<string | number> {
+    if (disclose || !inputKeys || inputKeys.length === 0) return path;
+    return path.map((segment, i) => (inputKeys.includes(i) ? REDACTED : segment));
 }
 
 /**

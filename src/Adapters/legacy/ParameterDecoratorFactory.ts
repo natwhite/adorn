@@ -69,7 +69,7 @@
  * place, and `__decorate`'s ordering stays known only to this adapter, exactly as DEC-015 requires.
  */
 
-import {ConstraintDescriptor, localizeRejection} from '../../Core/Descriptor';
+import {ConstraintDescriptor, localizeRejection, redactInputKeys} from '../../Core/Descriptor';
 import {
     getContract,
     getEffectiveContract,
@@ -563,7 +563,7 @@ function descriptorCheck(
                 // Read live so a later disclosure change takes effect without reinstalling.
                 disclose: shouldDiscloseValue(sensitive),
             }),
-            withLocation(facts, constraint, value),
+            withLocation(facts, constraint, value, shouldDiscloseValue(sensitive)),
         );
     };
 }
@@ -572,12 +572,22 @@ function descriptorCheck(
  * The fixed facts plus where a compositional descriptor refused (DEC-060) and which inner rule refused there
  * (DEC-099), computed only on the failure path — the same localization `Verify.check` reports, so a decorated
  * `@ArrayOf(Between(0, 10))` failure carries the `path`/`rejectedBy` a functional one does. `expectation` stays
- * the outer `describe()`; only the two location fields are added, and only when there is a sub-path.
+ * the outer `describe()`; only the two location fields are added, and only when there is a sub-path. A path
+ * segment that is a caller-supplied key is redacted unless `disclose` (DEC-121).
  */
-function withLocation(facts: ViolationFactsSource, constraint: ConstraintDescriptor, value: unknown) {
-    const {path, rejectedBy} = localizeRejection(constraint, value);
+function withLocation(
+    facts: ViolationFactsSource,
+    constraint: ConstraintDescriptor,
+    value: unknown,
+    disclose: boolean,
+) {
+    const {path, rejectedBy, inputKeys} = localizeRejection(constraint, value);
     if (!path) return facts;
-    return {...facts, path, ...(rejectedBy ? {rejectedBy} : {})};
+    return {
+        ...facts,
+        path: redactInputKeys(path, inputKeys, disclose),
+        ...(rejectedBy ? {rejectedBy} : {}),
+    };
 }
 
 /**

@@ -57,7 +57,12 @@ All notable changes to this project are documented here. The format is based on
   0.3.0 default `Fields` now rehydrates as exact, and a stored `extra: 'reject'` throws (remove the key). A
   `contractDiff` now reports adding a key to an exact returned `Fields` as breaking. Migration: add
   `{extra: 'allow'}` to each `Fields` that must accept undeclared keys, regenerate stored descriptors and contract
-  snapshots, and drop `{extra: 'reject'}` where you like.
+  snapshots, and drop `{extra: 'reject'}` where you like. Stored 0.3.0 JSON is read with the new meaning: a stored
+  `fields` descriptor with no `extra` key meant an open object in 0.3.0 and is exact in 0.4.0, so add
+  `"extra": "allow"` to the `params` of each stored 0.3.0 `fields` JSON that must stay open (descriptors, schemas
+  rebuilt from them, contract snapshots). A `contractDiff` against such stored JSON also reads it as exact, so an
+  unedited 0.3.0 snapshot is compared as the exact contract it now means, not the open one it was written as: a
+  returned object left open in the current code then diffs as a widened output (breaking).
 - **`@Shape` is exact by default** (`@Shape`, `Enforce.shape`, `ObjectContracts.Shape`, also `Contracts.shape`,
   DEC-116). `Shape(FieldClass)` now builds a `Fields` descriptor from the class's declared fields, so it behaves
   and is stored exactly as the equivalent `Fields` literal: an own key the class does not declare is refused at its
@@ -87,6 +92,9 @@ All notable changes to this project are documented here. The format is based on
   parameter of a decorated method with `@Default(value)` or `@Optional()`, and pass `extraArgs: 'allow'` (or
   `@Contract({extraArgs: 'allow'})`) where a function is handed extra arguments on purpose, such as a callback
   given to `Array.prototype.map`.
+- **`FindingType` (`adorn/test`) gains `'nondeterministic-result'`** (the determinism oracle, see Added). A
+  `switch` over `FindingType` that TypeScript checks for exhaustiveness (a `never` default) no longer compiles until
+  it handles the new member.
 
 ### Changed
 
@@ -94,6 +102,9 @@ All notable changes to this project are documented here. The format is based on
   the exact shape of a failure with `toEqual` will now see the extra key.
 - **`violationFromCheck` on a hand-built failure without `expectation`** now gives `expectation: ''`. It used to
   fall back to the rendered message, which could carry the value (see Fixed).
+- **A `Verify.check` failure located at a caller-supplied key gains an `inputKeys` key** (DEC-121): the positions
+  in `path` that hold an undeclared key an exact `Fields`/`Shape` refused, or a `Dictionary` key. A test that
+  asserts such a failure with `toEqual` will now see it.
 - **`-0` in constraint params is stored as `0`.** `defineConstraint` canonicalises it before the predicate is
   derived, so the params a predicate runs on are exactly what their JSON rebuilds. Only a consumer constraint that
   tells `-0` from `0` in its params (with `Object.is`) sees a difference; no built-in does.
@@ -108,7 +119,12 @@ All notable changes to this project are documented here. The format is based on
   rule is `rejectedBy`.
 - **A `requires` failure's `parameterIndex`** is `RETURN_INDEX` from `contract()` and `contract.checked`, as from
   the decorator weave; it was `0`, which named argument 0.
-
+- **Violation facts and `adorn.violation.path` could carry a key the caller chose** (DEC-121). The undeclared key
+  an exact `Fields`/`Shape` refuses, and a `Dictionary` key, are input data (`{id: 1, 'alice@example.com': 1}`),
+  but they reached `ViolationFacts.path` and the OTel attribute as written. Such a segment is now `[REDACTED]` in
+  the facts and every emission built from them, unless `setValueDisclosure('all')` (and a `@Sensitive` parameter
+  keeps it redacted even then). Declared field names and array indices are unchanged, and the local
+  `Verify.check` result still holds the key.
 
 ## [0.3.0] — 2026-11-26
 
