@@ -165,6 +165,7 @@ function buildObservation(context: InvocationContext, config: ObserveConfig): Bu
     if (returnDisclosure.vetoed) vetoed.push('return');
     if (vetoed.length > 0) {
         reportDiagnostic(
+            'ADN0507',
             `[adorn] @Telemetry opt-in on ${owner}.${member} ${vetoed.join(', ')} is overridden by ` +
                 '@Sensitive; the value stays redacted (the veto wins, DEC-025). Remove @Sensitive to ' +
                 'disclose it, or drop the @Telemetry opt-in to silence this notice.',

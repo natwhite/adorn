@@ -115,6 +115,12 @@ import {
     setContractDiagnosticsSink,
     flushContractDiagnostics,
 } from './src/Adapters/legacy/ContractDiagnostics';
+// The structured form of a development diagnostic (DEC-131): a stable ADN code beside the message. Type-only.
+export type {
+    AdornDiagnostic,
+    DiagnosticCode,
+    DiagnosticSink,
+} from './src/Adapters/legacy/ContractDiagnostics';
 
 // --- Enforcement configuration (DEC-008) ----------------------------------
 // Grouped by line: the mode/trust setters, then the guard controls, then the O1c verbosity dial.
