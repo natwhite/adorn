@@ -105,8 +105,9 @@ function's source:
 
 - **Past the old signature, under the default**, a position is absent (`undefined`) in every call the old version
   accepted. A new parameter that refuses `undefined` is breaking, and a new optional one (`@Optional()`, a
-  `@Default`, or a descriptor that accepts `undefined`) is compatible. This holds whatever the old contract's clauses
-  read: `contract({params: [null], requires: [GreaterThan(Arg(1), 0)]}, (a) => a)` accepted no call at all (a second
+  `@Default`, a `{descriptor, optional: true}` slot, or a descriptor that accepts `undefined`) is compatible. This
+  holds whatever the old contract's clauses read: `contract({params: [N.Finite()], requires: [GreaterThan(Arg(1),
+  0)]}, (a) => a)` accepted no call at all (a second
   argument is refused, and without one the clause fails), so nothing a new version does at position 1 breaks an old
   caller.
 - **Past the old signature, when the old version opted out** (or was never installed), a position may hold any value,

@@ -332,7 +332,7 @@ describe('voice-agent Round 3 adds exactly its intended functional-surface expor
             contractSpecOf: (fn: unknown) => unknown;
         };
         expect(typeof contractSpecOf).toBe('function');
-        const spec = {params: [null]};
+        const spec = {params: [adorn.ValueContracts.Defined()]};
         const wrapped = contract(spec, (x: unknown) => x);
         expect(contractSpecOf(wrapped)).toBe(spec); // the exact spec, read back off the wrapper
         expect(contractSpecOf((x: unknown) => x)).toBeUndefined(); // a plain function has none

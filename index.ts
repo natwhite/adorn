@@ -49,6 +49,7 @@ import {contract, contractSpecOf} from './src/Functional/contract';
 // no global state. It is a property on `contract` (not a new root export); these are its type-only companions.
 export type {
     ContractSpec,
+    ParamSlot,
     ContractVerdict,
     VerdictFailure,
     VerdictBand,

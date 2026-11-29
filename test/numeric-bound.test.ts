@@ -25,6 +25,7 @@ import {ArrayOf as ArrayOfParam} from '../src/ParameterDecorators/Constraints';
 import {Returns} from '../src/MethodDecorators/Returns';
 import {resetRegistry} from '../src/Core/ContractRegistry';
 import {resetConfiguration} from '../src/Core/Configuration';
+import {Defined} from '../src/Contracts/value';
 
 const MAX_SAFE = Number.MAX_SAFE_INTEGER;
 
@@ -129,7 +130,7 @@ describe('numericBoundOf over contract.checked verdicts', () => {
         ).toBeUndefined();
         // a closure precondition is `_OTHER`
         const closure = contract.checked(
-            {params: [null], requires: [(n: number) => n < 5]},
+            {params: [Defined()], requires: [(n: number) => n < 5]},
             (n: number) => n,
         );
         expect(numericBoundOf(facts(closure(9)))).toBeUndefined();
@@ -140,7 +141,7 @@ describe('numericBoundOf over contract.checked verdicts', () => {
 
     it('reads a top-level parameter bound and a return bound, exclusive sides included', () => {
         const f = contract.checked(
-            {params: [null, N.LessThan(10)], returns: N.GreaterThan(0)},
+            {params: [Defined(), N.LessThan(10)], returns: N.GreaterThan(0)},
             (_a: number, b: number) => b - 20,
         );
         expect(numericBoundOf(facts(f(0, 10)))).toEqual({
@@ -166,7 +167,9 @@ describe('numericBoundOf over contract.checked verdicts', () => {
 
     it('reads reified requires clauses that bound one reference by a number', () => {
         const run = (clause: Parameters<typeof contract.checked>[0]['requires']) =>
-            facts(contract.checked({params: [null], requires: clause}, (o: {n: number}) => o.n)({n: 50}));
+            facts(
+                contract.checked({params: [Defined()], requires: clause}, (o: {n: number}) => o.n)({n: 50}),
+            );
 
         expect(numericBoundOf(run([R.Satisfies(R.Arg(0, 'n'), N.Between(0, 10))]))).toEqual({
             path: ['args', 0, 'n'],

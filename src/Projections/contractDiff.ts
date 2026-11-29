@@ -95,8 +95,9 @@ import {
     relationalPostcondition,
     relationalPrecondition,
 } from '../Core/relations';
-import {passedCount, resolveExtraArgs} from '../Core/signature';
-import {contract, contractMetaOf, ContractSpec} from '../Functional/contract';
+import {passedCount} from '../Core/signature';
+import {contractMetaOf, contractMetaOfSpec, ContractSpec} from '../Functional/contract';
+import type {ContractMeta} from '../Functional/contract';
 import {normalise, sameNormalForm} from '../Contracts/normalise';
 import {Arg, Result, Satisfies} from '../Contracts/relation';
 
@@ -150,7 +151,11 @@ export interface ContractSnapshot {
      * value; `'unknown'` for a method that was never installed (nothing was enforced), read as `'allow'`.
      */
     readonly extraArgs: 'refuse' | 'allow' | 'unknown';
-    /** Per position, at most `arity` of them; `null` is a position with nothing checked. */
+    /**
+     * Per position, at most `arity` of them; `null` is a position with nothing checked (a decorated method's
+     * unchecked position, or a snapshot stored from a `contract()` `null` slot before DEC-118 refused them).
+     * Read as any value, which is what such a position enforced.
+     */
     readonly params: ReadonlyArray<ParamSnapshot | null>;
     readonly requires: ReadonlyArray<ClauseSnapshot>;
     /** The return descriptor stack; absent when the result is not checked by a descriptor. */
@@ -186,15 +191,17 @@ function clauseOf(
     return relation ? {relation: relation.toJSON(), ...meta} : {closure: true, ...meta};
 }
 
-function snapshotFromMeta(
-    spec: ContractSpec,
-    pres: ReadonlyArray<Precondition>,
-    posts: ReadonlyArray<Postcondition>,
-): ContractSnapshot {
-    const params = (spec.params ?? []).map(d => (d ? {stack: [d.toJSON()]} : null));
+function snapshotFromMeta(meta: ContractMeta): ContractSnapshot {
+    const {spec, pres, posts} = meta;
+    // The slots as `contract()` normalised and enforces them (DEC-118): every position is typed, and an optional
+    // one is skipped for an absent argument, exactly what `optional: true` states.
+    const params = meta.slots.map(s => ({
+        stack: s.stack.map(d => d.toJSON()),
+        ...(s.optional ? {optional: true as const} : {}),
+    }));
     // The signature is `params` (DEC-115), as `contract()` enforces it.
-    const arity = params.length;
-    const extraArgs = resolveExtraArgs(spec.extraArgs, 'contractSnapshot');
+    const arity = meta.signature.max;
+    const extraArgs = meta.signature.extraArgs;
     // A bare non-relation descriptor in `requires`/`ensures` keeps its pre-DEC-098 meaning, `predicate(...args)`
     // / `predicate(result, ...args)`. Its predicate receives every argument, so it is read as checking only the
     // first argument / the result (`Satisfies(Arg(0), d)` / `Satisfies(Result(), d)`) only when nothing else
@@ -229,7 +236,7 @@ function snapshotFromMeta(
         extraArgs,
         params,
         requires,
-        ...(spec.returns ? {returns: [spec.returns.toJSON()]} : {}),
+        ...(meta.returns.length ? {returns: meta.returns.map(d => d.toJSON())} : {}),
         ensures,
     };
     return freezeDeep(snapshot);
@@ -361,13 +368,12 @@ export function contractSnapshot(source: unknown, key?: MethodKey): ContractSnap
                 'contractSnapshot: a function must come from contract(); for a decorated method pass (Class.prototype, key)',
             );
         }
-        return snapshotFromMeta(meta.spec, meta.pres, meta.posts);
+        return snapshotFromMeta(meta);
     }
     if (isRecord(source)) {
-        // A spec states its whole signature (DEC-115), so it snapshots exactly as its contract() function does.
-        const meta = contractMetaOf(contract(source as ContractSpec, () => undefined));
-        if (!meta) throw new TypeError('contractSnapshot: could not read the spec');
-        return snapshotFromMeta(meta.spec, meta.pres, meta.posts);
+        // A spec states its whole signature (DEC-115), so it snapshots exactly as its contract() function does,
+        // normalised by the same declaration rules (DEC-118).
+        return snapshotFromMeta(contractMetaOfSpec(source as ContractSpec, 'contractSnapshot'));
     }
     throw new TypeError(
         'contractSnapshot: expected a contract() function, a ContractSpec, a snapshot, or (target, key)',

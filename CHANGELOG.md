@@ -80,8 +80,8 @@ All notable changes to this project are documented here. The format is based on
   undeclared keys must pass, and regenerate stored descriptors and contract snapshots.
 
 - **A call may not pass more arguments than the contract's signature declares** (DEC-115). The signature is
-  `params` for `contract()` / `contract.checked` (no `params` is a function of no arguments; a `null` slot is a
-  parameter with no descriptor), and for a decorated method the parameters `Function.length` counts plus every
+  `params` for `contract()` / `contract.checked` (no `params` is a function of no arguments; every slot is typed,
+  see the next entry), and for a decorated method the parameters `Function.length` counts plus every
   position a parameter decorator marks (a constraint, a hand-written check, `@Optional()`, `@Default()`). A call past
   it (a trailing `undefined` not counted) is refused before the body, in the params band, blaming the caller, with
   the value-free facts `{constraint: 'signature.arity', params: {max}}`; the verdict's `index` is the first position
@@ -89,10 +89,24 @@ All notable changes to this project are documented here. The format is based on
   opt-out is `extraArgs: 'allow'` on the spec, on `@Contract()` or on `@Validate()` (the type `ContractOptions`).
   `contractDiff` gains a `signature` input position (dropping a parameter is now breaking), and the source scan
   behind the arity (`DecoratorFactory.getDeclaredArity`) is gone.
-  **Migration:** give every parameter a `params` slot (`null` when it has no descriptor), mark a defaulted
-  parameter of a decorated method with `@Default(value)` or `@Optional()`, and pass `extraArgs: 'allow'` (or
+  **Migration:** give every parameter a `params` slot (a descriptor for its type, or `Contracts.defined()` for a
+  value adorn cannot type; `{descriptor, optional: true}` for one a caller may omit), mark a defaulted parameter of
+  a decorated method with `@Default(value)` or `@Optional()`, and pass `extraArgs: 'allow'` (or
   `@Contract({extraArgs: 'allow'})`) where a function is handed extra arguments on purpose, such as a callback
   given to `Array.prototype.map`.
+- **Every `contract()` params slot is typed; `null` slots are refused** (DEC-118). A slot is a descriptor or
+  `{descriptor, optional: true}` (`descriptor` may be a stack, `[a, b]`, checked in order): the shape `Contracts.object`
+  fields and `toolSchemaFrom` params take. An optional slot is satisfied by an absent or `undefined` argument, and a
+  present value, `null` included, is checked; a required slot after an optional one is refused. A `null`,
+  `undefined`, a hole, a closure or any other non-descriptor slot throws at declaration, in `contract()`,
+  `contract.checked` and `contractSnapshot(spec)` (a closure slot used to fail on the first call). The
+  `ContractSpec.params` type drops `| null` (new type `ParamSlot`). A required slot past the function's `length`
+  gets a development diagnostic (a defaulted parameter's default could never apply). A functional optional slot
+  snapshots as `optional: true`; stored snapshots are unaffected (a `null` position still reads as any value). The
+  verdict vectors move to version 2, with an `optional` group run on all three paths. **Migration:** give each
+  `null` slot a descriptor for its type, or `Contracts.defined()` (any value except `undefined`) for a value adorn
+  cannot type; `{descriptor: Contracts.defined(), optional: true}` is exactly the old meaning (any value, absence
+  included). `fuzzFunction` fills a `Contracts.defined()` slot from `gapFill`, as it filled a `null` slot.
 
 ### Changed
 

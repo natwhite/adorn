@@ -7,6 +7,7 @@
 import {contract, setObservationSink, setViolationPolicy, NumberContracts, StringContracts} from '../index';
 import type {ObservationEvent} from '../observe';
 import {resetConfiguration, setConfigurationSink} from '../src/Core/Configuration';
+import {Defined} from '../src/Contracts/value';
 
 type ViolationEvent = Extract<ObservationEvent, {kind: 'violation'}>;
 
@@ -18,7 +19,7 @@ describe('contract() — per-parameter descriptors', () => {
     });
 
     it('skips a null hole (an unconstrained argument)', () => {
-        const f = contract({params: [null, StringContracts.NotEmpty()]}, (_a: unknown, b: string) => b);
+        const f = contract({params: [Defined(), StringContracts.NotEmpty()]}, (_a: unknown, b: string) => b);
         expect(f({anything: true}, 'ok')).toBe('ok');
         expect(() => f({}, '')).toThrow();
     });
@@ -28,7 +29,7 @@ describe('contract() — requires (preconditions), same oracle as @Requires', ()
     it('throws before the body runs when a precondition fails', () => {
         let ran = false;
         const f = contract(
-            {params: [null, null], requires: [(a: number, b: number) => a < b]},
+            {params: [Defined(), Defined()], requires: [(a: number, b: number) => a < b]},
             (a: number, b: number) => {
                 ran = true;
                 return a + b;
@@ -43,7 +44,7 @@ describe('contract() — requires (preconditions), same oracle as @Requires', ()
     it('carries a description into the message', () => {
         const f = contract(
             {
-                params: [null],
+                params: [Defined()],
                 requires: [{predicate: (a: number) => a > 0, description: 'a must be positive'}],
             },
             (a: number) => a,
@@ -54,14 +55,17 @@ describe('contract() — requires (preconditions), same oracle as @Requires', ()
 
 describe('contract() — returns + ensures (postconditions)', () => {
     it('rejects a return that fails the return descriptor', () => {
-        const f = contract({params: [null], returns: NumberContracts.GreaterThanEqual(0)}, (n: number) => n);
+        const f = contract(
+            {params: [Defined()], returns: NumberContracts.GreaterThanEqual(0)},
+            (n: number) => n,
+        );
         expect(() => f(-1)).toThrow();
         expect(f(5)).toBe(5);
     });
 
     it('throws AFTER the body when an ensures fails (the body ran)', () => {
         let ran = false;
-        const f = contract({params: [null], ensures: [(result: number) => result > 0]}, (n: number) => {
+        const f = contract({params: [Defined()], ensures: [(result: number) => result > 0]}, (n: number) => {
             ran = true;
             return n;
         });
@@ -73,12 +77,12 @@ describe('contract() — returns + ensures (postconditions)', () => {
 describe('contract() — async (settles before the return/postcondition band)', () => {
     it('resolves a valid async return and rejects on a postcondition failure', async () => {
         const good = contract(
-            {params: [null], returns: NumberContracts.GreaterThanEqual(0)},
+            {params: [Defined()], returns: NumberContracts.GreaterThanEqual(0)},
             async (n: number) => n,
         );
         await expect(good(5)).resolves.toBe(5);
 
-        const bad = contract({params: [null], ensures: [(r: number) => r > 0]}, async (n: number) => n);
+        const bad = contract({params: [Defined()], ensures: [(r: number) => r > 0]}, async (n: number) => n);
         await expect(bad(-1)).rejects.toThrow(/postcondition/i);
     });
 
@@ -101,7 +105,10 @@ describe('contract() — observe emits into the installed ObservationSink', () =
     afterEach(() => setObservationSink(null));
 
     it('emits one completed event carrying the declared span kind and name, on success', () => {
-        const f = contract({params: [null], observe: {kind: 'client', name: 'svc.do'}}, (n: number) => n);
+        const f = contract(
+            {params: [Defined()], observe: {kind: 'client', name: 'svc.do'}},
+            (n: number) => n,
+        );
         expect(f(3)).toBe(3);
         const completed = events.filter(e => e.kind === 'completed');
         expect(completed).toHaveLength(1);
@@ -111,7 +118,7 @@ describe('contract() — observe emits into the installed ObservationSink', () =
 
     it('emits a violation and NO completed when a precondition fails (body never ran)', () => {
         const f = contract(
-            {params: [null], requires: [(n: number) => n > 0], observe: {name: 'svc.do'}},
+            {params: [Defined()], requires: [(n: number) => n > 0], observe: {name: 'svc.do'}},
             (n: number) => n,
         );
         expect(() => f(-1)).toThrow();
@@ -121,7 +128,7 @@ describe('contract() — observe emits into the installed ObservationSink', () =
 
     it('emits completed THEN violation when a postcondition fails (the method returned, then was refused)', () => {
         const f = contract(
-            {params: [null], ensures: [(r: number) => r > 0], observe: {name: 'svc.do'}},
+            {params: [Defined()], ensures: [(r: number) => r > 0], observe: {name: 'svc.do'}},
             (n: number) => n,
         );
         expect(() => f(-1)).toThrow();
@@ -145,7 +152,7 @@ describe('contract() — this binding and empty spec', () => {
     it('preserves this and is a no-op wrapper when the spec is empty', () => {
         const obj = {
             factor: 3,
-            run: contract({params: [null]}, function (this: {factor: number}, n: number): number {
+            run: contract({params: [Defined()]}, function (this: {factor: number}, n: number): number {
                 return n * this.factor;
             }),
         };
@@ -161,7 +168,7 @@ describe('contract() honours the violation policy (DEC-080)', () => {
         setViolationPolicy('warn');
         let ran = false;
         const f = contract(
-            {params: [null, null], requires: [(a: number, b: number) => a < b]},
+            {params: [Defined(), Defined()], requires: [(a: number, b: number) => a < b]},
             (a: number, b: number) => {
                 ran = true;
                 return a + b;
@@ -181,14 +188,17 @@ describe('contract() honours the violation policy (DEC-080)', () => {
     it("under 'warn', a failing postcondition returns the (violating) value", () => {
         setConfigurationSink(() => {});
         setViolationPolicy('warn');
-        const f = contract({params: [null], ensures: [(r: number) => r >= 0]}, (n: number) => n);
+        const f = contract({params: [Defined()], ensures: [(r: number) => r >= 0]}, (n: number) => n);
         expect(f(-5)).toBe(-5); // r>=0 fails, but warn returns the settled value
     });
 
     it("under 'warn', a failing return descriptor returns the value", () => {
         setConfigurationSink(() => {});
         setViolationPolicy('warn');
-        const f = contract({params: [null], returns: NumberContracts.GreaterThanEqual(0)}, (n: number) => n);
+        const f = contract(
+            {params: [Defined()], returns: NumberContracts.GreaterThanEqual(0)},
+            (n: number) => n,
+        );
         expect(f(-5)).toBe(-5);
     });
 
@@ -196,13 +206,13 @@ describe('contract() honours the violation policy (DEC-080)', () => {
         const seen: Array<{blame: string; member: string}> = [];
         setViolationPolicy((_violation, site) => seen.push({blame: site.blame, member: site.member}));
         const pre = contract(
-            {params: [null], requires: [(a: number) => a > 0]},
+            {params: [Defined()], requires: [(a: number) => a > 0]},
             function precheck(a: number) {
                 return a;
             },
         );
         const post = contract(
-            {params: [null], ensures: [(r: number) => r > 0]},
+            {params: [Defined()], ensures: [(r: number) => r > 0]},
             function postcheck(n: number) {
                 return n;
             },
@@ -217,7 +227,7 @@ describe('contract() honours the violation policy (DEC-080)', () => {
 
     it("keeps throwing under the default 'throw' policy (regression)", () => {
         const f = contract(
-            {params: [null, null], requires: [(a: number, b: number) => a < b]},
+            {params: [Defined(), Defined()], requires: [(a: number, b: number) => a < b]},
             (a: number, b: number) => a + b,
         );
         expect(() => f(5, 1)).toThrow(/precondition/i);

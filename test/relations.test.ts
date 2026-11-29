@@ -26,6 +26,7 @@ import {documentClass, renderMarkdown} from '../schema';
 import {getObservationSink} from '../observe';
 import type {ObservationEvent} from '../observe';
 import {resetConfiguration} from '../src/Core/Configuration';
+import {Defined} from '../src/Contracts/value';
 
 beforeEach(resetConfiguration);
 
@@ -248,7 +249,7 @@ describe('contract() and contract.checked', () => {
     it('enforces a relational precondition, with its id and its relation as the verdict facts', () => {
         const checked = contract.checked(
             {
-                params: [null, null],
+                params: [Defined(), Defined()],
                 requires: [{relation: R.LessThanEqual(R.Arg(1), R.Arg(0, 'balance')), id: 'covers'}],
             },
             transfer,
@@ -268,7 +269,7 @@ describe('contract() and contract.checked', () => {
 
     it('enforces a bare relational postcondition and throws its description', () => {
         const wrong = contract(
-            {params: [null], ensures: [R.LessThan(R.Result(), R.Arg(0, 'balance'))]},
+            {params: [Defined()], ensures: [R.LessThan(R.Result(), R.Arg(0, 'balance'))]},
             (a: {balance: number}) => a.balance + 1,
         );
         expect(() => wrong({balance: 1})).toThrow('Postcondition not met (result < args[0].balance)');
@@ -280,7 +281,7 @@ describe('contract() and contract.checked', () => {
             return box.raw;
         };
         const spec = {
-            params: [null],
+            params: [Defined()],
             ensures: [
                 {
                     relation: R.Implies(
@@ -317,7 +318,7 @@ describe('contract() and contract.checked', () => {
             describe: ({factor}) => `the result is ${factor} times the input`,
         });
         const f = contract.checked(
-            {params: [null], ensures: [{relation: doubled({factor: 2})}]},
+            {params: [Defined()], ensures: [{relation: doubled({factor: 2})}]},
             (n: number) => n * 3,
         );
         const v = sync(f(2));
@@ -329,7 +330,7 @@ describe('contract() and contract.checked', () => {
         expect(
             sync(
                 contract.checked(
-                    {params: [null], ensures: [{relation: doubled({factor: 3})}]},
+                    {params: [Defined()], ensures: [{relation: doubled({factor: 3})}]},
                     (n: number) => n * 3,
                 )(2),
             ).ok,
@@ -343,8 +344,8 @@ describe('contract() and contract.checked', () => {
         const positive = NumberContracts.GreaterThan(0);
         expect(contract({ensures: [positive]}, () => 5)()).toBe(5);
         expect(() => contract({ensures: [positive]}, () => -5)()).toThrow(/Postcondition not met/);
-        expect(contract({params: [null], requires: [positive]}, (n: number) => n)(5)).toBe(5);
-        expect(() => contract({params: [null], requires: [positive]}, (n: number) => n)(-1)).toThrow(
+        expect(contract({params: [Defined()], requires: [positive]}, (n: number) => n)(5)).toBe(5);
+        expect(() => contract({params: [Defined()], requires: [positive]}, (n: number) => n)(-1)).toThrow(
             /Precondition not met/,
         );
         const v = sync(contract.checked({ensures: [positive]}, () => -5)());
@@ -373,7 +374,7 @@ describe('contract() and contract.checked', () => {
 
     it('does not read a Value literal or a foreign constraint as a reference (REVIEW-098 finding 3)', () => {
         const echo = contract(
-            {params: [null], requires: [R.Equal(R.Arg(0), R.Value({ref: ['result']}))]},
+            {params: [Defined()], requires: [R.Equal(R.Arg(0), R.Value({ref: ['result']}))]},
             (x: unknown) => x,
         );
         expect(echo({ref: ['result']})).toEqual({ref: ['result']});
@@ -413,7 +414,7 @@ describe('contract() and contract.checked', () => {
         expect(() => Requires({relation: between})).toThrow(/@Requires: "between" checks a single number/);
         // The recipe holds where the refused form never did.
         const f = contract.checked(
-            {params: [null], requires: [R.Satisfies(R.Arg(0), between)]},
+            {params: [Defined()], requires: [R.Satisfies(R.Arg(0), between)]},
             (n: number) => n,
         );
         expect(sync(f(5)).ok).toBe(true);

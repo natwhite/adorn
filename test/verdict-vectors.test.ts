@@ -24,6 +24,7 @@ import {
     constraintFromJSON,
     Ensures,
     getValueDisclosure,
+    Optional,
     Requires,
     Returns,
     setContractDiagnosticsEnabled,
@@ -51,8 +52,11 @@ interface ClauseSpec {
     id?: string;
     capture?: 'args';
 }
+/** A slot (DEC-118): a serialised descriptor, or `{descriptor, optional?}` whose descriptor may be a stack. */
+type SlotSpec =
+    SerializedConstraint | {descriptor: SerializedConstraint | SerializedConstraint[]; optional?: boolean};
 interface CaseSpec {
-    params?: Array<SerializedConstraint | null>;
+    params?: SlotSpec[];
     requires?: ClauseSpec[];
     returns?: SerializedConstraint;
     ensures?: ClauseSpec[];
@@ -114,6 +118,8 @@ interface RelationFile {
     owner: string;
     groups: Array<Group<RelationCase>>;
 }
+
+const DEFINED: SerializedConstraint = {kind: 'generic', constraint: 'defined', params: {}};
 
 const read = <T>(name: string): T => JSON.parse(readFileSync(join(__dirname, 'vectors', name), 'utf8')) as T;
 
@@ -185,10 +191,27 @@ const captureOf = (capture: ClauseSpec['capture']) => {
     throw new Error(`unknown capture ${String(capture)}`);
 };
 
+/** A slot read as its stack and optionality. */
+function slotOf(slot: SlotSpec): {stack: SerializedConstraint[]; optional: boolean} {
+    if ('descriptor' in slot) {
+        const stack = Array.isArray(slot.descriptor) ? slot.descriptor : [slot.descriptor];
+        return {stack, optional: slot.optional === true};
+    }
+    return {stack: [slot], optional: false};
+}
+
 /** The case's spec, rehydrated with `constraintFromJSON`, in `contract()`'s shape. */
 function functionalSpec(spec: CaseSpec): ContractSpec {
     return {
-        ...(spec.params ? {params: spec.params.map(p => (p === null ? null : constraintFromJSON(p)))} : {}),
+        ...(spec.params
+            ? {
+                  params: spec.params.map(p => {
+                      if (!('descriptor' in p)) return constraintFromJSON(p);
+                      const {stack, optional} = slotOf(p);
+                      return {descriptor: stack.map(s => constraintFromJSON(s)), optional};
+                  }),
+              }
+            : {}),
         ...(spec.requires
             ? {
                   requires: spec.requires.map(r => ({
@@ -234,8 +257,11 @@ function decoratedRun(spec: CaseSpec, body: (...args: unknown[]) => unknown) {
     Object.defineProperty(proto.run, 'length', {value: arity, configurable: true});
     const descriptor = Object.getOwnPropertyDescriptor(proto, 'run')!;
     (spec.params ?? []).forEach((p, i) => {
-        if (p !== null)
-            ParameterDecoratorFactory.CreateConstraintDecorator(constraintFromJSON(p))(proto, 'run', i);
+        const {stack, optional} = slotOf(p);
+        for (const s of stack) {
+            ParameterDecoratorFactory.CreateConstraintDecorator(constraintFromJSON(s))(proto, 'run', i);
+        }
+        if (optional) Optional()(proto, 'run', i);
     });
     for (const e of [...(spec.ensures ?? [])].reverse()) {
         const capture = captureOf(e.capture);
@@ -320,7 +346,7 @@ function slots(
 ): Array<{band: Band; index: number; id?: string; identity: SerializedConstraint}> {
     return [
         ...(spec.params ?? []).flatMap((p, index) =>
-            p ? [{band: 'params' as const, index, identity: p}] : [],
+            slotOf(p).stack.map(identity => ({band: 'params' as const, index, identity})),
         ),
         ...(spec.requires ?? []).map((r, index) => ({
             band: 'requires' as const,
@@ -551,7 +577,8 @@ function runAllPaths(c: VerdictCase): Partial<Record<PathName, Observed>> {
 
 describe('the vector files', () => {
     it('name their format, version and owner', () => {
-        expect(verdictFile).toMatchObject({format: 'adorn.verdict-vectors', version: 1, owner: 'adorn'});
+        // Version 2 (DEC-118): a slot is a descriptor or {descriptor, optional}; a version-1 reader accepts null.
+        expect(verdictFile).toMatchObject({format: 'adorn.verdict-vectors', version: 2, owner: 'adorn'});
         expect(relationFile).toMatchObject({format: 'adorn.relation-vectors', version: 1, owner: 'adorn'});
     });
 
@@ -597,8 +624,12 @@ describe('relation vectors, as a clause on every enforcement path', () => {
                     const c: VerdictCase = {
                         id: r.id,
                         why: r.why,
-                        // One untyped parameter per bound argument: the signature the bindings call (DEC-115).
-                        spec: {params: r.bindings.args.map(() => null), [band]: [{relation: r.clause}]},
+                        // One parameter per bound argument, the signature the bindings call (DEC-115): any value,
+                        // `undefined` included (a binding may hold one), so an optional Defined() slot (DEC-118).
+                        spec: {
+                            params: r.bindings.args.map(() => ({descriptor: DEFINED, optional: true})),
+                            [band]: [{relation: r.clause}],
+                        },
                         args: r.bindings.args,
                         body: {returns: post ? r.bindings.result : 0},
                         expect: {

@@ -30,6 +30,7 @@ import {
 import {contractDiff, contractSnapshot} from '../introspection';
 import type {ContractDiff, ContractSnapshot, DiffPosition} from '../introspection';
 import {ParameterDecoratorFactory} from '../src/Adapters/legacy/ParameterDecoratorFactory';
+import {Defined} from '../src/Contracts/value';
 
 const at = (d: ContractDiff, position: string): DiffPosition => {
     const found = d.positions.find(p => p.position === position);
@@ -62,7 +63,7 @@ describe('parameters', () => {
         expect(at(d, 'params[0]').witness).toEqual({args: [0]});
     });
 
-    it('a new required parameter breaks (an old caller does not pass it); a new unconstrained one does not', () => {
+    it('a new required parameter breaks (an old caller does not pass it); a new optional one does not', () => {
         const added = contractDiff(
             v1,
             contract({params: [N.Between(0, 10), S.Str()]}, (x: number, s: string) => s),
@@ -72,14 +73,17 @@ describe('parameters', () => {
         expect(
             contractDiff(
                 v1,
-                contract({params: [N.Between(0, 10), null]}, (x: number, s?: string) => s),
+                contract(
+                    {params: [N.Between(0, 10), {descriptor: Defined(), optional: true}]},
+                    (x: number, s?: string) => s,
+                ),
             ).verdict,
         ).toBe('compatible');
     });
 
     it('a parameter past the old signature reads as absent; an untyped one inside it reads as anything', () => {
         // The old signature has two parameters and checks one: an old caller may pass anything second.
-        const twoArgs = contract({params: [N.Between(0, 10), null]}, (x: number, y: unknown) => [x, y]);
+        const twoArgs = contract({params: [N.Between(0, 10), Defined()]}, (x: number, y: unknown) => [x, y]);
         const next = contract({params: [N.Between(0, 10), NullableContracts.Nullable(S.Str())]}, id);
         const w = at(contractDiff(twoArgs, next), 'params[1]').witness!.args!;
         expect(w).toHaveLength(2);
@@ -92,7 +96,9 @@ describe('parameters', () => {
 
     it('removing a constraint is compatible; removing a parameter breaks at the new signature', () => {
         const pair = contract({params: [N.Integer(), S.Str()]}, (a: number, b: string) => [a, b]);
-        expect(contractDiff(pair, contract({params: [N.Integer(), null]}, id)).verdict).toBe('compatible');
+        expect(contractDiff(pair, contract({params: [N.Integer(), Defined()]}, id)).verdict).toBe(
+            'compatible',
+        );
         const d = contractDiff(pair, contract({params: [N.Integer()]}, id));
         expect(at(d, 'signature')).toMatchObject({
             verdict: 'breaking',
@@ -343,7 +349,7 @@ describe('the signature (DEC-115): what an old caller passes is what the old enf
 
     it('a snapshot records the signature and its mode, and they round-trip', () => {
         const exact = contractSnapshot(
-            contract({params: [S.Str(), null]}, (a: string, b: unknown) => [a, b]),
+            contract({params: [S.Str(), Defined()]}, (a: string, b: unknown) => [a, b]),
         );
         expect(exact).toMatchObject({arity: 2, extraArgs: 'refuse'});
         const open = contractSnapshot(contract({params: [S.Str()], extraArgs: 'allow'}, (a: string) => a));
@@ -519,14 +525,17 @@ describe('the signature (DEC-115): what an old caller passes is what the old enf
 
     describe('a clause that reads past the old signature (RE-REVIEW-2-040 F1)', () => {
         it('a requires clause: under the exact default no old call passes that position; opted out, one does', () => {
-            const old = contract({params: [null], requires: [R.GreaterThan(R.Arg(1), 0)]}, (a: number) => a);
-            const next = contract({params: [null, N.LessThan(0)]}, (a: number, b: number) => [a, b]);
+            const old = contract(
+                {params: [Defined()], requires: [R.GreaterThan(R.Arg(1), 0)]},
+                (a: number) => a,
+            );
+            const next = contract({params: [Defined(), N.LessThan(0)]}, (a: number, b: number) => [a, b]);
             // The old contract accepted no call at all: (1, 5) passed its signature, (1) failed its requires.
             expect(accepts(old, [1, 5])).toBe(false);
             expect(accepts(old, [1])).toBe(false);
             expect(contractDiff(old, next).verdict).toBe('compatible');
             const open = contract(
-                {params: [null], requires: [R.GreaterThan(R.Arg(1), 0)], extraArgs: 'allow'},
+                {params: [Defined()], requires: [R.GreaterThan(R.Arg(1), 0)], extraArgs: 'allow'},
                 (a: number) => a,
             );
             expectNarrowed(contractDiff(open, next), 'params[1]', open, next);
@@ -539,12 +548,21 @@ describe('the signature (DEC-115): what an old caller passes is what the old enf
                 R.Not(R.LessThanEqual(R.Arg(2), 0)),
                 R.Implies(R.GreaterThan(R.Arg(0), -1), R.GreaterThan(R.Arg(2), 0)),
             ]) {
-                const exact = contract({params: [null], requires: [clause]}, (a: number) => a);
+                const exact = contract({params: [Defined()], requires: [clause]}, (a: number) => a);
                 const open = contract(
-                    {params: [null], requires: [clause], extraArgs: 'allow'},
+                    {params: [Defined()], requires: [clause], extraArgs: 'allow'},
                     (a: number) => a,
                 );
-                const next = contract({params: [null, null, optNegative]}, (a: number) => a);
+                const next = contract(
+                    {
+                        params: [
+                            {descriptor: Defined(), optional: true},
+                            {descriptor: Defined(), optional: true},
+                            {descriptor: optNegative, optional: true},
+                        ],
+                    },
+                    (a: number) => a,
+                );
                 expect(contractDiff(exact, next).verdict).toBe('compatible');
                 expect(contractDiff(open, next).verdict).not.toBe('compatible');
                 expect(contractDiff(stored(contractSnapshot(open)), next).verdict).not.toBe('compatible');
@@ -587,7 +605,7 @@ describe('the signature (DEC-115): what an old caller passes is what the old enf
         it('an output guarantee for calls that pass more is not vacuous when the old version allowed them', () => {
             const old = contract(
                 {
-                    params: [null],
+                    params: [Defined()],
                     requires: [R.GreaterThan(R.Arg(1), 0)],
                     returns: N.GreaterThan(0),
                     extraArgs: 'allow',
@@ -596,7 +614,7 @@ describe('the signature (DEC-115): what an old caller passes is what the old enf
             );
             const next = contract(
                 {
-                    params: [null],
+                    params: [Defined()],
                     requires: [R.GreaterThan(R.Arg(1), 0)],
                     returns: N.LessThan(0),
                     extraArgs: 'allow',
@@ -652,14 +670,14 @@ describe('the signature (DEC-115): what an old caller passes is what the old enf
                 },
                 describe: () => 'args[1] > 0',
             })({});
-            const after = contract({params: [null, optNegative]}, (a: number) => a);
+            const after = contract({params: [Defined(), optNegative]}, (a: number) => a);
             const exact = contract(
-                {params: [null], requires: [{relation: secondPositive}]},
+                {params: [Defined()], requires: [{relation: secondPositive}]},
                 (a: number) => a,
             );
             expect(contractDiff(exact, after).verdict).toBe('compatible');
             const open = contract(
-                {params: [null], requires: [{relation: secondPositive}], extraArgs: 'allow'},
+                {params: [Defined()], requires: [{relation: secondPositive}], extraArgs: 'allow'},
                 (a: number) => a,
             );
             expect(contractDiff(open, after).verdict).not.toBe('compatible');
@@ -710,11 +728,14 @@ describe('the signature (DEC-115): what an old caller passes is what the old enf
                 ((...xs: unknown[]) => xs[0] !== undefined && xs[2] === 'ok') as (v: unknown) => boolean,
             describe: () => 'third is ok',
         })({});
-        const one = contractSnapshot(contract({params: [null], requires: [thirdOk]}, (a: unknown) => a));
+        const one = contractSnapshot(contract({params: [Defined()], requires: [thirdOk]}, (a: unknown) => a));
         expect(one.requires[0]).toMatchObject({relation: {constraint: 'relation.satisfies'}});
-        const three = contract({params: [null, null, null], requires: [thirdOk]}, (a: unknown) => a);
+        const three = contract(
+            {params: [Defined(), Defined(), Defined()], requires: [thirdOk]},
+            (a: unknown) => a,
+        );
         expect(stored(contractSnapshot(three)).requires[0]).toEqual({closure: true});
-        const next = contract({params: [thirdOk, null, null]}, (a: unknown) => a);
+        const next = contract({params: [thirdOk, Defined(), Defined()]}, (a: unknown) => a);
         expect(accepts(three, [1, 0, 'ok'])).toBe(true);
         expect(accepts(next, [1, 0, 'ok'])).toBe(false);
         expect(contractDiff(three, next).verdict).not.toBe('compatible');
@@ -865,7 +886,7 @@ describe('single descriptors, and the overall verdict', () => {
     });
 
     it('refuses a descriptor diffed against a contract', () => {
-        expect(() => contractDiff(N.Integer(), contract({params: [null]}, id))).toThrow(TypeError);
+        expect(() => contractDiff(N.Integer(), contract({params: [Defined()]}, id))).toThrow(TypeError);
     });
 
     it('breaking wins over unknown, and unknown over compatible', () => {

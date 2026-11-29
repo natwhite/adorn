@@ -12,6 +12,7 @@ import {Contract} from '../../src/Adapters/legacy/ContractInstaller';
 import {Ensures} from '../../src/MethodDecorators/Ensures';
 import {Between} from '../../src/ParameterDecorators/Constraints';
 import {resetConfiguration} from '../../src/Core/Configuration';
+import {Defined} from '../../src/Contracts/value';
 import {fuzzFunction, fuzzFunctionAsync, fuzzMethod} from './oracle';
 import {formatFuzzReport} from './report';
 
@@ -55,7 +56,7 @@ describe('determinism oracle (DEC-109)', () => {
 
     it('clones the arguments before the first run, so a body that mutates them is still deterministic', () => {
         const push = contract(
-            {params: [NumberContracts.Between(0, 10), null]},
+            {params: [NumberContracts.Between(0, 10), Defined()]},
             function push(n: number, into: unknown[]): number {
                 into.push(n);
                 return into.length;
@@ -139,7 +140,7 @@ describe('determinism oracle (DEC-109)', () => {
     });
 
     it('does not run twice on arguments that are not plain data', () => {
-        const size = contract({params: [null]}, function size(m: Map<unknown, unknown>) {
+        const size = contract({params: [Defined()]}, function size(m: Map<unknown, unknown>) {
             return m.size;
         });
 
@@ -168,7 +169,7 @@ describe('determinism oracle (DEC-109)', () => {
     });
 
     it('does not run twice on arguments a clone would change: symbol keys, accessors, Date subclasses', () => {
-        const id = contract({params: [null]}, function id(v: unknown) {
+        const id = contract({params: [Defined()]}, function id(v: unknown) {
             return typeof v;
         });
         class Stamp extends Date {}
@@ -192,14 +193,17 @@ describe('determinism oracle (DEC-109)', () => {
 
     it('keeps a Date reached twice one Date in the clone (RE-REVIEW-040 F3)', () => {
         const d = new Date(0);
-        const sameDate = contract({params: [null, null]}, function sameDate(x: unknown, y: unknown) {
-            return x === y;
-        });
+        const sameDate = contract(
+            {params: [Defined(), Defined()]},
+            function sameDate(x: unknown, y: unknown) {
+                return x === y;
+            },
+        );
         const two = fuzzFunction(sameDate, {numRuns: 5, determinism: true, gapFill: fc.constant(d)});
         expect(two.finding).toBeUndefined();
         expect(two.determinism).toEqual({compared: 5, notComparable: 0, notCloneable: 0});
 
-        const inner = contract({params: [null]}, function inner(o: {a: Date; b: Date}) {
+        const inner = contract({params: [Defined()]}, function inner(o: {a: Date; b: Date}) {
             return o.a === o.b;
         });
         const held = fuzzFunction(inner, {numRuns: 5, determinism: true, gapFill: fc.constant({a: d, b: d})});
@@ -210,7 +214,7 @@ describe('determinism oracle (DEC-109)', () => {
     it('does not run twice on an array whose length is read-only (RE-REVIEW-040 F3)', () => {
         const fixed: unknown[] = [1, 2];
         Object.defineProperty(fixed, 'length', {writable: false});
-        const push = contract({params: [null]}, function push(a: unknown[]) {
+        const push = contract({params: [Defined()]}, function push(a: unknown[]) {
             try {
                 a.push(3);
                 return 'pushed';
