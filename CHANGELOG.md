@@ -120,6 +120,16 @@ All notable changes to this project are documented here. The format is based on
 
 ### Fixed
 
+- **A `contract()` whose clause reads an argument past its signature is refused at declaration** (DEC-118). Under
+  the default `extraArgs: 'refuse'`, `contract({params: [d], requires: [GreaterThan(Arg(1), 0)]}, fn)` was accepted
+  and then refused every call, since argument 1 is never passed. It now throws, naming the clause and the argument,
+  in `contract()`, `contract.checked` and `contractSnapshot(spec)`. Give the argument a slot, or pass
+  `extraArgs: 'allow'`.
+- **`contract()` around a `contract()` function now states both contracts** (DEC-118). `contractSnapshot` read only
+  the outer spec, and `fuzzFunction` called the inner wrapper as if it were the raw function. The wrapper's
+  metadata is now the conjunction (both stacks per position, both clause bands, both return checks, the stricter
+  signature), so a snapshot, a diff and a fuzz run describe what the nested wrappers enforce. `contractSpecOf` still
+  returns the outer spec as written.
 - **Violation facts from `contract()` and `contract.checked` could carry the value.** For a `params` or
   `returns` failure, `violationFromCheck` filled `expectation` with the rendered message when there was no
   localized phrase, so under `setValueDisclosure('all')` the facts held the refused value. `expectation` is now

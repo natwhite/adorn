@@ -524,20 +524,22 @@ describe('the signature (DEC-115): what an old caller passes is what the old enf
     });
 
     describe('a clause that reads past the old signature (RE-REVIEW-2-040 F1)', () => {
+        // Such a contract() is refused at declaration since DEC-118 (FINAL-REVIEW-B F4b); a stored snapshot of the
+        // exact form (one taken before, or written by hand) is still read soundly.
+        const exactly = (s: ContractSnapshot): ContractSnapshot => ({...stored(s), extraArgs: 'refuse'});
+
         it('a requires clause: under the exact default no old call passes that position; opted out, one does', () => {
-            const old = contract(
-                {params: [Defined()], requires: [R.GreaterThan(R.Arg(1), 0)]},
-                (a: number) => a,
-            );
-            const next = contract({params: [Defined(), N.LessThan(0)]}, (a: number, b: number) => [a, b]);
-            // The old contract accepted no call at all: (1, 5) passed its signature, (1) failed its requires.
-            expect(accepts(old, [1, 5])).toBe(false);
-            expect(accepts(old, [1])).toBe(false);
-            expect(contractDiff(old, next).verdict).toBe('compatible');
+            expect(() =>
+                contract({params: [Defined()], requires: [R.GreaterThan(R.Arg(1), 0)]}, (a: number) => a),
+            ).toThrow(/requires\[0\] reads Arg\(1\), but the signature has 1 parameter/);
             const open = contract(
                 {params: [Defined()], requires: [R.GreaterThan(R.Arg(1), 0)], extraArgs: 'allow'},
                 (a: number) => a,
             );
+            const old = exactly(contractSnapshot(open));
+            const next = contract({params: [Defined(), N.LessThan(0)]}, (a: number, b: number) => [a, b]);
+            // The exact old contract accepted no call at all: (1, 5) failed its signature, (1) its requires.
+            expect(contractDiff(old, next).verdict).toBe('compatible');
             expectNarrowed(contractDiff(open, next), 'params[1]', open, next);
             expect(contractDiff(stored(contractSnapshot(open)), next).verdict).toBe('breaking');
         });
@@ -548,11 +550,14 @@ describe('the signature (DEC-115): what an old caller passes is what the old enf
                 R.Not(R.LessThanEqual(R.Arg(2), 0)),
                 R.Implies(R.GreaterThan(R.Arg(0), -1), R.GreaterThan(R.Arg(2), 0)),
             ]) {
-                const exact = contract({params: [Defined()], requires: [clause]}, (a: number) => a);
+                expect(() => contract({params: [Defined()], requires: [clause]}, (a: number) => a)).toThrow(
+                    /reads Arg\(2\)/,
+                );
                 const open = contract(
                     {params: [Defined()], requires: [clause], extraArgs: 'allow'},
                     (a: number) => a,
                 );
+                const exact = exactly(contractSnapshot(open));
                 const next = contract(
                     {
                         params: [

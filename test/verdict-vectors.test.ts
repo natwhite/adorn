@@ -121,6 +121,16 @@ interface RelationFile {
 
 const DEFINED: SerializedConstraint = {kind: 'generic', constraint: 'defined', params: {}};
 
+/** The highest argument index a serialised clause reads (`{ref: ['args', i, ...]}` anywhere in it), or -1. */
+function argumentsRead(json: Json): number {
+    if (Array.isArray(json)) return Math.max(-1, ...json.map(argumentsRead));
+    if (json === null || typeof json !== 'object') return -1;
+    const record = json as Record<string, Json>;
+    const ref = record.ref;
+    const own = Array.isArray(ref) && ref[0] === 'args' && typeof ref[1] === 'number' ? ref[1] : -1;
+    return Math.max(own, ...Object.values(record).map(argumentsRead));
+}
+
 const read = <T>(name: string): T => JSON.parse(readFileSync(join(__dirname, 'vectors', name), 'utf8')) as T;
 
 // The harness method names four parameters and sets its `length` to the case's arity, so the install-time
@@ -624,10 +634,14 @@ describe('relation vectors, as a clause on every enforcement path', () => {
                     const c: VerdictCase = {
                         id: r.id,
                         why: r.why,
-                        // One parameter per bound argument, the signature the bindings call (DEC-115): any value,
-                        // `undefined` included (a binding may hold one), so an optional Defined() slot (DEC-118).
+                        // One parameter per bound argument and per argument the clause reads, the signature the
+                        // bindings call (DEC-115; a clause may not read past it, DEC-118): any value, `undefined`
+                        // included (a binding may hold one, or be missing), so an optional Defined() slot.
                         spec: {
-                            params: r.bindings.args.map(() => ({descriptor: DEFINED, optional: true})),
+                            params: Array.from(
+                                {length: Math.max(r.bindings.args.length, argumentsRead(r.clause) + 1)},
+                                () => ({descriptor: DEFINED, optional: true}),
+                            ),
                             [band]: [{relation: r.clause}],
                         },
                         args: r.bindings.args,

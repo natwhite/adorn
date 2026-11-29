@@ -138,6 +138,15 @@ absent argument. A required slot past the function's `length` (a defaulted or re
 diagnostic: if the parameter has a default, the slot refuses `undefined`, so the default never applies; make it
 optional.
 
+A `requires` or `ensures` relation that reads an argument past the signature (`Arg(1)` on one slot) is refused at
+declaration too, unless the spec passes `extraArgs: 'allow'`: under the exact default that argument is never passed,
+so the clause would be decided by its absence alone.
+
+`contract()` may wrap a function that `contract()` already wrapped. A call then passes both contracts, and the
+outer function's metadata states both: `contractSnapshot` shows each position's two stacks, both clause bands and
+both return checks, and `fuzzFunction` fuzzes the innermost function against all of them. `contractSpecOf` still
+returns the outer spec as written.
+
 ## Strings: lengths, literal text and named formats
 
 The string descriptors are the ones behind the string decorators, so their rules are listed once, under

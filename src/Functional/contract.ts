@@ -47,6 +47,7 @@ import {evaluatePostconditions} from '../Core/Postconditions';
 import {captureOldState} from '../Core/prestate';
 import {reportDiagnostic} from '../Core/diagnostics';
 import {
+    argumentsReferenced,
     clauseIdentity,
     isBuiltInRelation,
     isDescriptor,
@@ -253,9 +254,15 @@ export type ContractVerdict<R = unknown> =
  * the way `fuzzMethod` fuzzes a decorated one — checking the bands as an independent oracle (DEC-034).
  */
 export interface ContractMeta {
-    /** The declaration as written — what {@link contractSpecOf} hands back for introspection. */
+    /**
+     * The declaration as written — what {@link contractSpecOf} hands back for introspection. Around another
+     * `contract()` function it is the outer spec; every other field is the composed contract (DEC-118).
+     */
     readonly spec: ContractSpec;
-    /** The unwrapped function, so a driver can invoke it without the wrapper's own enforcement in the way. */
+    /**
+     * The unwrapped function, so a driver can invoke it without the wrapper's own enforcement in the way (the
+     * innermost one, when `contract()` wraps a `contract()` function).
+     */
     readonly target: AnyFn;
     /** The `requires` band, normalised to {@link Precondition}s (the same the wrapper enforces). */
     readonly pres: ReadonlyArray<Precondition>;
@@ -267,6 +274,80 @@ export interface ContractMeta {
     readonly signature: {readonly max: number; readonly extraArgs: ExtraArgs};
     /** The return descriptor stack (empty when the result is not checked by a descriptor). */
     readonly returns: ReadonlyArray<AnyDescriptor>;
+    /** The `requires`/`ensures` entries as written, index-aligned with `pres`/`posts` (a snapshot reads a bare one). */
+    readonly entries: {readonly requires: ReadonlyArray<unknown>; readonly ensures: ReadonlyArray<unknown>};
+}
+
+/** Whether every descriptor of a stack accepts `undefined` (each predicate is derived from data, so it is pure). */
+function acceptsUndefined(stack: ReadonlyArray<AnyDescriptor>): boolean {
+    return stack.every(d => {
+        try {
+            return d.predicate(undefined) === true;
+        } catch {
+            return false;
+        }
+    });
+}
+
+/**
+ * One position of two nested contracts, exactly. A slot accepts `v` when it is optional and `v` is `undefined`, or
+ * its stack accepts `v`; the conjunction of two is a slot again: both stacks in order, optional exactly when
+ * `undefined` passes both sides. A present value then meets both stacks, as at run time; and when the composed slot
+ * is not optional, some side refuses `undefined` with its stack, so the composed stack refuses it too. A missing
+ * side (a position past an allowing signature's slots) accepts anything.
+ */
+function composeSlot(outer: Slot | undefined, inner: Slot | undefined): Slot | undefined {
+    if (!outer) return inner;
+    if (!inner) return outer;
+    const optional =
+        (outer.optional || acceptsUndefined(outer.stack)) &&
+        (inner.optional || acceptsUndefined(inner.stack));
+    return Object.freeze({stack: Object.freeze([...outer.stack, ...inner.stack]), optional});
+}
+
+/**
+ * The contract a `contract()` wrapper around another `contract()` function enforces (FINAL-REVIEW-A F2c, DEC-118):
+ * the conjunction, since a call reaches the body only through both. Preconditions run outer then inner, so their
+ * order is kept; postconditions and return checks run inner then outer. The signature accepts a call when each
+ * side does: under two exact signatures the shorter one, under one exact signature that one, and when both allow
+ * extra arguments, the longer one, with extra arguments allowed. The raw `target` is the innermost function.
+ */
+function composeMeta(outer: ContractMeta, inner: ContractMeta): ContractMeta {
+    const o = outer.signature;
+    const i = inner.signature;
+    const refusing = [o, i].filter(s => s.extraArgs === 'refuse');
+    const signature = refusing.length
+        ? {max: Math.min(...refusing.map(s => s.max)), extraArgs: 'refuse' as const}
+        : {max: Math.max(o.max, i.max), extraArgs: 'allow' as const};
+    const width = refusing.length ? signature.max : Math.max(outer.slots.length, inner.slots.length);
+    const slots: Slot[] = [];
+    for (let k = 0; k < width; k++) {
+        const slot = composeSlot(outer.slots[k], inner.slots[k]);
+        if (slot) slots.push(slot);
+    }
+    const composed: ContractMeta = {
+        spec: outer.spec,
+        target: inner.target,
+        pres: [...outer.pres, ...inner.pres],
+        posts: [...inner.posts, ...outer.posts],
+        slots: Object.freeze(slots),
+        signature,
+        returns: [...inner.returns, ...outer.returns],
+        entries: {
+            requires: [...outer.entries.requires, ...inner.entries.requires],
+            ensures: [...inner.entries.ensures, ...outer.entries.ensures],
+        },
+    };
+    // An outer clause may read a position the inner signature refuses: the same defect, on the composed signature.
+    if (signature.extraArgs === 'refuse') {
+        refuseReadsPastSignature(
+            composed.pres,
+            composed.posts,
+            signature.max,
+            'contract() around a contract() function',
+        );
+    }
+    return composed;
 }
 
 /** Where {@link ContractMeta} is hung on a wrapper — a non-enumerable symbol, so it never shows up as data. */
@@ -299,7 +380,7 @@ export function contractSpecOf(fn: unknown): ContractSpec | undefined {
 export function contractMetaOfSpec(spec: ContractSpec, where: string): ContractMeta {
     const pres = (spec.requires || []).map(toPrecondition);
     const posts = (spec.ensures || []).map(toPostcondition);
-    const {slots, max, extraArgs} = declare(spec, undefined, where);
+    const {slots, max, extraArgs} = declare(spec, undefined, where, pres, posts);
     return {
         spec,
         target: () => undefined,
@@ -308,6 +389,7 @@ export function contractMetaOfSpec(spec: ContractSpec, where: string): ContractM
         slots,
         signature: {max, extraArgs},
         returns: spec.returns ? [spec.returns] : [],
+        entries: {requires: spec.requires ?? [], ensures: spec.ensures ?? []},
     };
 }
 
@@ -512,6 +594,35 @@ function slotsOf(spec: ContractSpec, where: string): ReadonlyArray<Slot> {
     return Object.freeze(slots);
 }
 
+/**
+ * Refuse a reified clause that reads an argument past an exact signature (FINAL-REVIEW-B F4b, DEC-118). Under
+ * `extraArgs: 'refuse'` such an argument is `undefined` in every accepted call, so the clause is decided by absence
+ * alone: `GreaterThan(Arg(1), 0)` on a one-parameter signature refuses every call. A closure clause cannot be read,
+ * and a consumer's relation reports no references, so only the built-in vocabulary is checked.
+ */
+function refuseReadsPastSignature(
+    pres: ReadonlyArray<Precondition>,
+    posts: ReadonlyArray<Postcondition>,
+    max: number,
+    where: string,
+): void {
+    for (const [band, clauses] of [
+        ['requires', pres],
+        ['ensures', posts],
+    ] as const) {
+        clauses.forEach((clause, j) => {
+            if (!clause.relation) return;
+            const past = argumentsReferenced(clause.relation).find(i => i >= max);
+            if (past === undefined) return;
+            throw new TypeError(
+                `${where}: ${band}[${j}] reads Arg(${past}), but the signature has ${max} parameter${max === 1 ? '' : 's'} ` +
+                    'and refuses extra arguments, so that argument is undefined in every call the contract accepts ' +
+                    `(DEC-115, DEC-118). Give argument ${past} a params slot, or pass extraArgs: 'allow'.`,
+            );
+        });
+    }
+}
+
 /** What a spec declares about its parameters, read once when a function is wrapped. */
 interface Declared {
     readonly slots: ReadonlyArray<Slot>;
@@ -524,10 +635,17 @@ interface Declared {
  * `length` (its parameters before the first default or rest) exceeds `params` declares a parameter the
  * contract does not, and every call that passes it would be refused, so that is refused here, naming the fix.
  */
-function declare(spec: ContractSpec, fn: AnyFn | undefined, where: string): Declared {
+function declare(
+    spec: ContractSpec,
+    fn: AnyFn | undefined,
+    where: string,
+    pres: ReadonlyArray<Precondition>,
+    posts: ReadonlyArray<Postcondition>,
+): Declared {
     const extraArgs = resolveExtraArgs(spec.extraArgs, where);
     const slots = slotsOf(spec, where);
     const max = slots.length;
+    if (extraArgs === 'refuse') refuseReadsPastSignature(pres, posts, max, where);
     if (fn === undefined) return {slots, max, extraArgs};
     if (extraArgs === 'refuse' && typeof fn === 'function' && fn.length > max) {
         throw new TypeError(
@@ -768,7 +886,7 @@ function evaluateToVerdict<R>(
 function contractImpl<F extends AnyFn>(spec: ContractSpec, fn: F): F {
     const pres = (spec.requires || []).map(toPrecondition);
     const posts = (spec.ensures || []).map(toPostcondition);
-    const declared = declare(spec, fn, 'contract()');
+    const declared = declare(spec, fn, 'contract()', pres, posts);
     const {slots, max, extraArgs} = declared;
     const returns: ReadonlyArray<AnyDescriptor> = spec.returns ? [spec.returns] : [];
     const observe = spec.observe;
@@ -899,16 +1017,22 @@ function contractImpl<F extends AnyFn>(spec: ContractSpec, fn: F): F {
     // spec is no longer closure-captured and unreadable.
     Object.defineProperty(wrapped, 'name', {value: fn.name, configurable: true});
     Object.defineProperty(wrapped, 'length', {value: fn.length, configurable: true});
+    const own: ContractMeta = {
+        spec,
+        target: fn,
+        pres,
+        posts,
+        slots,
+        signature: {max, extraArgs},
+        returns,
+        entries: {requires: spec.requires ?? [], ensures: spec.ensures ?? []},
+    };
+    // A `contract()` function wrapped again (FINAL-REVIEW-A F2c): the outer wrapper calls the inner one, so a call
+    // is accepted only when both contracts accept it. The meta states that conjunction, so `contractSnapshot` and
+    // the fuzzer read both contracts, not only the outer one.
+    const inner = contractMetaOf(fn);
     Object.defineProperty(wrapped, CONTRACT_META, {
-        value: {
-            spec,
-            target: fn,
-            pres,
-            posts,
-            slots,
-            signature: {max, extraArgs},
-            returns,
-        } satisfies ContractMeta,
+        value: inner ? composeMeta(own, inner) : own,
         enumerable: false,
         writable: false,
         configurable: true,
@@ -950,7 +1074,7 @@ function checked<F extends AnyFn>(
 ): CheckedFn<F> {
     const pres = (spec.requires || []).map(toPrecondition);
     const posts = (spec.ensures || []).map(toPostcondition);
-    const declared = declare(spec, fn, 'contract.checked()');
+    const declared = declare(spec, fn, 'contract.checked()', pres, posts);
     const {max, extraArgs} = declared;
     const returns: ReadonlyArray<AnyDescriptor> = spec.returns ? [spec.returns] : [];
     const evaluate: 'first' | 'all' = options && options.evaluate === 'all' ? 'all' : 'first';

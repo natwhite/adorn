@@ -192,7 +192,7 @@ function clauseOf(
 }
 
 function snapshotFromMeta(meta: ContractMeta): ContractSnapshot {
-    const {spec, pres, posts} = meta;
+    const {pres, posts} = meta;
     // The slots as `contract()` normalised and enforces them (DEC-118): every position is typed, and an optional
     // one is skipped for an absent argument, exactly what `optional: true` states.
     const params = meta.slots.map(s => ({
@@ -211,7 +211,7 @@ function snapshotFromMeta(meta: ContractMeta): ContractSnapshot {
     const exact = extraArgs === 'refuse';
     const bare = (entry: unknown) => isDescriptor(entry) && !isBuiltInRelation(entry);
     const requires = pres.map((p, i) => {
-        const entry = spec.requires?.[i];
+        const entry = meta.entries.requires[i];
         const clause = clauseOf(
             p,
             bare(entry) && exact && arity <= 1 ? Satisfies(Arg(0), entry as ConstraintDescriptor) : undefined,
@@ -220,7 +220,7 @@ function snapshotFromMeta(meta: ContractMeta): ContractSnapshot {
         return clause;
     });
     const ensures = posts.map((p, i) => {
-        const entry = spec.ensures?.[i];
+        const entry = meta.entries.ensures[i];
         const clause = clauseOf(
             p,
             bare(entry) && exact && arity === 0

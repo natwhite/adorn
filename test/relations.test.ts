@@ -393,7 +393,10 @@ describe('contract() and contract.checked', () => {
             contract({requires: [{relation: selfRef({ref: ['self', 'x']})}]}, () => 1),
         ).not.toThrow();
         expect(() =>
-            contract({requires: [R.All(R.Equal(R.Arg(0), 1), selfRef({ref: ['self']}))]}, () => 1),
+            contract(
+                {params: [Defined()], requires: [R.All(R.Equal(R.Arg(0), 1), selfRef({ref: ['self']}))]},
+                (_x: unknown) => 1,
+            ),
         ).not.toThrow();
     });
 
