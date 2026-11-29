@@ -21,6 +21,7 @@ import {
     ObjectContracts as O,
     StringContracts as S,
     TimeContracts as T,
+    ValueContracts as V,
 } from '../index';
 import type {ConstraintDescriptor} from '../index';
 import {fragmentImplies} from '../introspection';
@@ -384,6 +385,8 @@ const POOL: Array<[string, D]> = [
     ['Fields{a} exact', O.Fields({a: N.Integer()})],
     ['Fields{a?} exact', O.Fields({a: {descriptor: N.Integer(), optional: true}})],
     ['even', even({})],
+    ['Defined', V.Defined()],
+    ['Func', V.Func()],
 ];
 
 const SAMPLES: unknown[] = [
@@ -422,6 +425,28 @@ const SAMPLES: unknown[] = [
     new Date(0),
     () => 1,
 ];
+
+describe('Defined() and Func() (DEC-117)', () => {
+    it('Defined() is every value except undefined', () => {
+        expect(verdict(N.Integer(), V.Defined())).toBe('implies');
+        expect(verdict(O.Fields({a: N.Integer()}), V.Defined())).toBe('implies');
+        expect(verdict(V.Func(), V.Defined())).toBe('implies');
+        expect(verdict(V.Defined(), V.Defined().toJSON() as never)).toBe('implies');
+        // A consumer's descriptor that accepts undefined: its own predicate decides the witness.
+        expect(witnessOf(anything({}), V.Defined())).toBeUndefined();
+        const w = witnessOf(V.Defined(), N.Integer());
+        expect(w).not.toBeUndefined();
+    });
+
+    it('Func() is an atom on the function kind only', () => {
+        expect(verdict(V.Func(), V.Func())).toBe('implies');
+        // Disjoint from every JSON kind: a string is never a function, and a function is never a string.
+        expect(verdict(S.Str(), V.Func())).toBe('does-not-imply');
+        expect(verdict(V.Func(), S.Str())).toBe('does-not-imply');
+        expect(verdict(V.Func(), N.Finite())).toBe('does-not-imply');
+        expect(witnessOf(V.Func(), S.Str())).toEqual(expect.any(Function));
+    });
+});
 
 describe('the readers are exact for the built-ins', () => {
     it.each(POOL)('%s: the reading agrees with the predicate on every sample', (_label, d) => {

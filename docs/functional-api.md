@@ -74,9 +74,9 @@ doBooking(verdict.value);   // `value` is narrowed, not `unknown`
 
 ## The signature
 
-`params` is positional and is the function's signature (DEC-115): one slot per parameter the function accepts, a
-descriptor or `null` (a parameter with no descriptor, which accepts any value). A call that passes more arguments
-than `params` has slots is refused before the body, in the params band, blaming the caller; its facts are
+`params` is positional and is the function's signature (DEC-115): one typed slot per parameter the function
+accepts (DEC-118). A call that passes more arguments than `params` has slots is refused before the body, in the
+params band, blaming the caller; its facts are
 `{constraint: 'signature.arity', params: {max}}` and its index is the first position past the signature. A trailing
 `undefined` is not counted, so `f(a, undefined)` passes a one-parameter signature. A spec without `params` is a
 function of no arguments. The same rule runs in `contract()`, `contract.checked` and the decorator weave.
@@ -97,10 +97,55 @@ const lenient = contract({params: [N.Finite()], extraArgs: 'allow'}, (n: number)
 `extraArgs: 'allow'` lets arguments past `params` through unchecked: a callback, a function that forwards
 `...rest`, a handler a framework calls with more arguments than it needs. Declaring `contract()` with a function
 whose `length` (its parameters before the first default or rest parameter) exceeds `params` throws at
-declaration, since every call passing them would be refused; give each one a slot (`null` if it has no
-descriptor), or opt out. An optional parameter is still a slot: `null`, or a descriptor that accepts `undefined`
-(one of your own from `defineConstraint`; `contract()` has no built-in "this descriptor, or absent" slot yet, which
-DEC-115 records as open).
+declaration, since every call passing them would be refused; give each one a slot, or opt out.
+
+### Slots
+
+Every slot states a type (DEC-118). A slot is a descriptor, or `{descriptor, optional: true}`, the same shape a
+`Contracts.object` field and a `toolSchemaFrom` param take, so one literal means one thing in all three places.
+`descriptor` may also be a stack, `{descriptor: [a, b]}`, checked in order.
+
+- **Prefer a real type**: `Contracts.number.finite()`, `Contracts.string.str()`, `Contracts.object({...})`, and
+  `Contracts.func()` for a callback.
+- **`Contracts.defined()`** is any value except `undefined`: the type of a value adorn cannot type further (a store,
+  a framework object, a pass-through payload).
+- **An optional slot** is satisfied by an absent or `undefined` argument; a present value, `null` included, is
+  checked by its stack. Only trailing slots may be optional: a required slot after an optional one is refused at
+  declaration, since a caller can omit only trailing arguments. Under OpenAI strict mode a model sends `null` for an
+  absent property, so a slot shared with a strict tool schema is `{descriptor: Contracts.nullable(d), optional: true}`.
+
+```ts
+import {contract, Contracts as C} from 'adorn';
+import {toolSchemaFrom} from 'adorn/schema';
+
+const city = C.string.notEmpty();
+const unit = {descriptor: C.enum(['c', 'f']), optional: true} as const;
+
+// The same two slot values drive the function's contract and the model-facing tool schema.
+const weather = contract({params: [city, unit]}, (city: string, unit?: 'c' | 'f') => lookup(city, unit ?? 'c'));
+const schema = toolSchemaFrom({name: 'weather', params: {city, unit}});
+
+weather('Oslo'); // ok: slot 1 absent
+weather('Oslo', undefined); // ok: the same as absent
+weather('Oslo', 'k'); // refused: params band, index 1
+weather('Oslo', null); // refused: null is a present value
+```
+
+A `null`, `undefined`, a hole, a closure or any other non-descriptor slot is refused at declaration, in
+`contract()`, `contract.checked` and `contractSnapshot(spec)`. A `null` slot used to accept any value, absence
+included; `{descriptor: C.defined(), optional: true}` is exactly that meaning, and `C.defined()` alone refuses an
+absent argument. A required slot past the function's `length` (a defaulted or rest parameter) gets a development
+diagnostic: if the parameter has a default, the slot refuses `undefined`, so the default never applies; make it
+optional.
+
+A `requires` or `ensures` relation that reads an argument past the signature (`Arg(1)` on one slot) is refused at
+declaration too, unless the spec passes `extraArgs: 'allow'`: under the exact default that argument is never passed,
+so the clause would be decided by its absence alone.
+
+`contract()` may wrap a function that `contract()` already wrapped. A call then passes both contracts, and the
+outer function's metadata states both: `contractSnapshot` shows each position's two stacks, both clause bands and
+both return checks, and `fuzzFunction` fuzzes the innermost function against all of them. `contractSpecOf` still
+returns the outer spec as written.
 
 ## Strings: lengths, literal text and named formats
 
@@ -150,10 +195,13 @@ reads with `Old(...)`). With `contract.checked`, the verdict's facts carry the r
 anonymous `_OTHER`:
 
 ```ts
-import {contract, RelationContracts as R} from 'adorn';
+import {contract, Contracts as C, RelationContracts as R} from 'adorn';
 
 const transfer = contract.checked(
-    {params: [null, null], requires: [{relation: R.LessThanEqual(R.Arg(1), R.Arg(0, 'balance')), id: 'covers'}]},
+    {
+        params: [C.object({balance: C.number.finite()}), C.number.finite()],
+        requires: [{relation: R.LessThanEqual(R.Arg(1), R.Arg(0, 'balance')), id: 'covers'}],
+    },
     (account: {balance: number}, amount: number) => account.balance - amount,
 );
 
@@ -193,7 +241,7 @@ the bindings record is never a number or a string; check one argument with `R.Sa
 also covers what the built-in vocabulary does not, such as arithmetic:
 
 ```ts
-import {contract, defineConstraint} from 'adorn';
+import {contract, Contracts as C, defineConstraint} from 'adorn';
 import type {EnsuresBindings} from 'adorn';
 
 const scaledBy = defineConstraint<{factor: number}>({
@@ -208,7 +256,10 @@ const scaledBy = defineConstraint<{factor: number}>({
     describe: ({factor}) => `result is ${factor} times args[0]`,
 });
 
-const triple = contract.checked({params: [null], ensures: [{relation: scaledBy({factor: 3})}]}, (n: number) => n * 2);
+const triple = contract.checked(
+    {params: [C.number.finite()], ensures: [{relation: scaledBy({factor: 3})}]},
+    (n: number) => n * 2,
+);
 triple(4);
 // {ok: false, band: 'ensures', value: 8,
 //  facts: {constraint: 'myapp.scaledBy', params: {factor: 3}, expectation: 'result is 3 times args[0]', blame: 'callee', ...},
@@ -270,10 +321,13 @@ left to enforcement.
 clauses in `R.All` / `R.Any` / `R.Implies`:
 
 ```ts
-import {contract, RelationContracts as R, TimeContracts as T} from 'adorn';
+import {contract, Contracts as C, RelationContracts as R, TimeContracts as T} from 'adorn';
 
 const book = contract.checked(
-    {params: [null], requires: [{relation: T.LessThan('timestamp', R.Arg(0, 'start'), R.Arg(0, 'end'))}]},
+    {
+        params: [C.object({start: T.Timestamp(), end: T.Timestamp()})],
+        requires: [{relation: T.LessThan('timestamp', R.Arg(0, 'start'), R.Arg(0, 'end'))}],
+    },
     (slot: {start: string; end: string}) => slot,
 );
 
@@ -319,7 +373,8 @@ file; they interoperate and project identically.
 | `@NotEmpty() name: string` | `StringContracts.NotEmpty()` |
 | `@Between(1, 7) days: number` | `NumberContracts.Between(1, 7)` |
 | `@OneOf(['a', 'b']) unit: string` | `EnumContracts.OneOf(['a', 'b'])` |
-| `@Requires(R.LessThan(R.Arg(0), R.Arg(1)))` | `contract({ params: [null, null], requires: [R.LessThan(R.Arg(0), R.Arg(1))] }, fn)` |
+| `@Requires(R.LessThan(R.Arg(0), R.Arg(1)))` | `contract({ params: [N.Finite(), N.Finite()], requires: [R.LessThan(R.Arg(0), R.Arg(1))] }, fn)` |
+| `@Optional() @NotEmpty() nick?: string` | `{ descriptor: StringContracts.NotEmpty(), optional: true }` as a `params` slot |
 | `toolSchemaForMethod(C, 'm')` | `toolSchemaFrom({ params: { … } })` |
 | validation via the installed `@Contract` wrapper | `Verify.check(descriptor, name, value)` |
 

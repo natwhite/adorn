@@ -15,6 +15,7 @@ import * as Strings from '../../src/Contracts/string';
 import * as Enums from '../../src/Contracts/enum';
 import * as Arrays from '../../src/Contracts/array';
 import {Nullable} from '../../src/Contracts/nullable';
+import * as Values from '../../src/Contracts/value';
 import {Dictionary, Fields, Shape} from '../../src/Contracts/object';
 import {CreateFieldDecorator} from '../../src/Adapters/legacy/FieldDecoratorFactory';
 import {Optional} from '../../src/Markers/Optional';
@@ -334,6 +335,24 @@ describe('const generates exactly the single literal (DEC-056)', () => {
         assertAllAccepted(result.arbitrary!, descriptor.predicate);
         const values = fc.sample(result.arbitrary!, {numRuns: 20, seed: 1});
         expect(values.every(v => v === 42)).toBe(true);
+    });
+});
+
+describe('Defined() and Func() generate sound values (DEC-117)', () => {
+    it('Defined() never yields undefined', () => {
+        const descriptor = Values.Defined();
+        const result = arbitraryForConstraint(descriptor);
+        expect(result.strategy).toBe('parametric');
+        assertAllAccepted(result.arbitrary!, descriptor.predicate);
+        const values = fc.sample(result.arbitrary!, {numRuns: SAMPLES, seed: 3});
+        expect(values.some(v => v === undefined)).toBe(false);
+    });
+
+    it('Func() yields only functions', () => {
+        const descriptor = Values.Func();
+        const result = arbitraryForConstraint(descriptor);
+        expect(result.strategy).toBe('parametric');
+        assertAllAccepted(result.arbitrary!, descriptor.predicate);
     });
 });
 

@@ -16,6 +16,7 @@ import * as fc from 'fast-check';
 import {contract, contractSpecOf, NumberContracts, StringContracts, ObjectContracts} from '../../index';
 import {resetConfiguration} from '../../src/Core/Configuration';
 import {resetValueDisclosure} from '../../src/Core/redaction';
+import {Defined} from '../../src/Contracts/value';
 import {fuzzFunction, fuzzFunctionAsync} from './oracle';
 import {formatFuzzReport} from './report';
 
@@ -246,6 +247,41 @@ describe('fuzzFunction infers arity, so a params-less spec is not a false positi
     });
 });
 
+describe('fuzzFunction reads typed slots (DEC-118)', () => {
+    it('an optional slot sometimes generates absence, and absence never fails', () => {
+        const seen: unknown[] = [];
+        const f = contract(
+            {params: [{descriptor: NumberContracts.Integer(), optional: true}]},
+            function maybe(n?: number): number {
+                seen.push(n);
+                if (n !== undefined && !Number.isInteger(n))
+                    throw new Error('the slot let a non-integer through');
+                return 0;
+            },
+        );
+        const result = fuzzFunction(f, {numRuns: 100, seed: 4});
+        expect(result.passed).toBe(true);
+        expect(seen.some(v => v === undefined)).toBe(true);
+        expect(seen.some(v => typeof v === 'number')).toBe(true);
+    });
+
+    it('a Defined() slot takes gapFill, without undefined', () => {
+        const seen: unknown[] = [];
+        const f = contract({params: [Defined()]}, function size(m: Map<unknown, unknown>): number {
+            seen.push(m);
+            return m.size;
+        });
+        const result = fuzzFunction(f, {
+            numRuns: 20,
+            gapFill: fc.oneof(fc.constant(new Map()), fc.constant(undefined)),
+        });
+        expect(result.passed).toBe(true);
+        expect(seen.length).toBeGreaterThan(0);
+        expect(seen.every(v => v instanceof Map)).toBe(true);
+        expect(result.coverage[0].constraints).toEqual(['defined']);
+    });
+});
+
 describe('the wrapper is now introspectable (L19)', () => {
     it('contractSpecOf recovers the spec a contract() wrapper enforces; a plain function has none', () => {
         const spec = {params: [NumberContracts.Between(1, 7)]};
@@ -264,7 +300,7 @@ describe('the wrapper is now introspectable (L19)', () => {
 
     it('preserves the wrapped function arity (Function.length), not just its name (L22)', () => {
         const f = contract(
-            {params: [null, null], returns: NumberContracts.GreaterThanEqual(0)},
+            {params: [Defined(), Defined()], returns: NumberContracts.GreaterThanEqual(0)},
             function add(a: number, b: number): number {
                 return a + b;
             },

@@ -57,6 +57,15 @@ Pass `{extra: 'allow'}` to let one object carry extra keys: `{id, debug}` then p
 schema closes every object anyway (producer-steering for an open one), so an open `Fields` reads the same there as
 an exact one. `{extra: 'reject'}` is the same as passing no options.
 
+### Any value, and a function
+
+`ValueContracts.Defined()` (`Contracts.defined()`) accepts any value except `undefined` and projects to `{}`: every
+JSON value is defined, so the fragment claims exactly what enforcement accepts. `ValueContracts.Func()`
+(`Contracts.func()`) accepts a function and projects to `{not: {}}`: no JSON value is a function, so the fragment
+accepts none (DEC-117). Both refuse a missing value, so a property carrying one is listed in `required`. A required
+`Func()` property makes a tool a model cannot call, which is true of the function too; `Nullable(Func())` projects
+to `{anyOf: [{not: {}}, {type: 'null'}]}`, exactly the `null` a JSON caller can send.
+
 `@Shape(FieldClass)` is the same descriptor built from a class's declared fields, so all of the above holds for it:
 it is exact by default, `@Shape(FieldClass, {extra: 'allow'})` opts out, and its schema carries `required` (every
 declared field not marked `@Optional()`) and, when exact, `additionalProperties: false`. A class field with no field
