@@ -29,14 +29,56 @@ The same registry read feeds every projection:
 The projection model types (`ClassDoc`, `MethodDoc`, `ToolSchema`, `TelemetryReport`, …) are exported so a
 consumer can type a variable holding one.
 
-Three deliberate shape decisions the tool schema makes:
+Four deliberate shape decisions the tool schema makes:
 
+- **Property names are declared names** (DEC-124). Each parameter is keyed by its `@Name('...')`, and
+  `toolSchemaForMethod` throws a `TypeError` naming every projected parameter that has none. A name read from the
+  method's source is renamed by a minifier (differently in each build), so it never keys a property, and no
+  `arg{i}` key is emitted either. The same class projects the same keys minified or not.
 - **No `$schema`** — it is a `parameters` sub-schema, not a standalone document (`schemaForClass` still emits
   it).
 - **`required` = "carries ≥1 constraint" minus `@Optional`** — sound, because adorn's predicates are total (a
   missing argument already fails at runtime), so `required` matches enforcement.
 - **`additionalProperties: false`** — a method's parameter set is closed. This is the one keyword the tool schema
   asserts that runtime enforcement doesn't itself check, labelled honestly as producer-steering.
+
+```ts
+import {Contract, Name, NotEmpty, Between, Tool} from 'adorn';
+import {toolSchemaForMethod} from 'adorn/schema';
+
+@Contract()
+class WeatherTool {
+    @Tool('Look up a weather forecast.')
+    getWeather(@Name('location') @NotEmpty() location: string, @Name('days') @Between(1, 7) days: number) {
+        return `${location}:${days}`;
+    }
+}
+toolSchemaForMethod(WeatherTool, 'getWeather').required; // ['location', 'days']
+```
+
+`toolSchemaFrom({params: {...}})` takes its names from the object keys, which follow the same rule as `@Name`
+(`/^[A-Za-z_][A-Za-z0-9_]*$/`, at most 64 characters, never `__proto__`); a `ToolParamSpec` that carries a `name`
+must be listed under it, so one named slot literal serves `contract()` and the schema. `toolSchemaForFunction(fn)`
+(DEC-126) projects a `contract()` function, or a `ContractSpec`, from its slots, keyed by each slot's `name` and
+refusing a slot without one:
+
+```ts
+import {contract, Contracts} from 'adorn';
+import {toolSchemaForFunction} from 'adorn/schema';
+
+const weather = contract(
+    {
+        params: [
+            {descriptor: Contracts.string.notEmpty(), name: 'location'},
+            {descriptor: Contracts.number.between(1, 7), name: 'days', optional: true},
+        ],
+    },
+    function weather(location: string, days = 3) {
+        return `${location}:${days}`;
+    },
+);
+toolSchemaForFunction(weather, {description: 'Look up a weather forecast.'}).required; // ['location']
+```
 
 ### Exact objects
 

@@ -6,6 +6,61 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Added
+
+- **Declared parameter names** (DEC-123). `@Name('location')` on a parameter, and `name` on a `contract()` slot
+  (`{descriptor, name: 'location', optional?}`), declare the name callers and projections use. A declared name
+  keys the tool schema, the contract snapshot and the OpenTelemetry attribute, and labels violation messages, facts
+  and documents; it survives minification. It matches `/^[A-Za-z_][A-Za-z0-9_]*$/`, is at most 64 characters, is not
+  `__proto__`, and is unique within a signature, all checked at declaration or install. `parameterNameOf` (on
+  `adorn/introspection`) resolves a position's name and says whether it is `'declared'` or `'parsed'` (read from the
+  source text: a label only).
+- **Names in the snapshot and the diff** (DEC-125). `ParamSnapshot.name` records a declared name; `contractDiff`
+  gains the `'name'` band (`name[i]`): renaming or dropping a declared name is `breaking` (`renamed-input`, witness
+  `{name: {before, after}}`), adding one is `compatible`, and `{calls: 'positional'}` reads names as labels.
+- **`toolSchemaForFunction`** (`adorn/schema`, DEC-126): the tool schema of a `contract()` function or a
+  `ContractSpec`, keyed by its slots' names, `required` from the slots that are not optional.
+- A parameter decorator on a rest parameter gets a development diagnostic: it types only the first argument the rest
+  parameter collects.
+
+### Changed (breaking)
+
+- **`toolSchemaForMethod` keys each property by the declared `@Name`, and throws for a projected parameter without
+  one** (DEC-124), naming each position and the fix. A name read from the source was renamed by a minifier (to
+  different letters per build), and `arg{i}` keys are gone. A position known only from the source text (an untyped
+  default or rest parameter) is no longer projected. **Migration:** add `@Name('<param>')` to every parameter of a
+  method you pass to `toolSchemaForMethod`, e.g. `@Name('location') @NotEmpty() location: string`.
+- **`toolSchemaFrom` validates its keys** (DEC-124): a key follows the `@Name` rule (an own `__proto__` key used to
+  produce an unsatisfiable schema), and a `ToolParamSpec` carrying `name` must be listed under it. **Migration:**
+  rename a key that is not an identifier (`'user-id'` to `'user_id'`); drop or correct a spec `name` that differs
+  from its key.
+- **The `@Telemetry` name argument is removed** (DEC-123): `@Telemetry.value(name)`, `@Telemetry.redact(strategy,
+  name)` and `@Telemetry.result(name)` throw. The value and redact names were a second spelling the privacy report
+  and the emitted event read in opposite orders; the result name was read by nothing. **Migration:**
+  `@Name('accountId') @Telemetry.value()`; drop the argument from `@Telemetry.result()` (the return is `return`).
+- **OpenTelemetry attributes key on declared names** (DEC-123): `adorn.param.<name>` uses the `@Name`, else the
+  parameter index (`adorn.param.0`); a name read from source no longer keys an attribute. `ObservedParameter` and
+  `EmittedValue` gain `nameSource`. **Migration:** add `@Name('<param>')` to every disclosed parameter whose
+  attribute a dashboard or query reads, or read `adorn.param.<index>`.
+- **`ParameterDoc.nameRecovered` is replaced by `nameSource`** (`'declared' | 'parsed' | 'none'`), which no longer
+  calls a minified letter recovered. **Migration:** read `nameSource !== 'none'` where you read `nameRecovered`, or
+  `nameSource === 'declared'` for a name that is stable across builds.
+- **`ParameterContract.name` means the declared name**; the name read from source moves to `parsedName`.
+  **Migration:** read names through `parameterNameOf(target, key, index)`, or read `parsedName` for the old value.
+- **A parameter list the parse cannot vouch for names nothing** (DEC-123): a method with a destructured parameter
+  now labels its positions `arg{i}` in messages and documents (they used to quote fragments such as `{a`), and its
+  facts carry no `parameterName`. **Migration:** declare `@Name` on such a method's parameters.
+
+### Fixed
+
+- Parameter names are read with a scanner instead of a regular expression, so a default value containing a comma or
+  a call (`limit = Math.max(10, 1)`) no longer shifts the names: the parameter after it was labelled `"1"`, and was
+  the tool-schema key `"1"` (DEC-123).
+- The privacy report (`adorn/privacy`) and the observation event name a parameter alike: both read one resolver, and
+  the report no longer needs a call to have been made to see the names (DEC-123).
+- `@Validate()` drops the pending "not annotated with @Contract()" warning when building the wrapper throws, as it
+  already did when planning the checks threw.
+
 ### Changed
 
 - **`adorn/test` generates the named formats, literal text and time values** (DEC-122). `Format(...)`'s named
