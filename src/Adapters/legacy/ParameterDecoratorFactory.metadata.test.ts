@@ -16,7 +16,7 @@
 
 import 'reflect-metadata';
 
-import {GreaterThanEqual, StringMinLength} from '../../ParameterDecorators/Constraints';
+import {Defined, GreaterThanEqual, StringMinLength} from '../../ParameterDecorators/Constraints';
 import {Contract} from './ContractInstaller';
 import {getContract} from '../../Core/ContractRegistry';
 import {documentClass} from '../../Projections/docs';
@@ -64,10 +64,10 @@ describe('parameter types reach the registry and the document', () => {
         );
     });
 
-    it('types an UNDECORATED position it named (Q-10)', () => {
+    it('types a position typed only as any value (@Defined) from design:paramtypes (Q-10)', () => {
         @Contract()
         class Report {
-            render(format: string, @GreaterThanEqual(1) pageSize: number) {
+            render(@Defined() format: string, @GreaterThanEqual(1) pageSize: number) {
                 return `${format}${pageSize}`;
             }
         }
@@ -87,7 +87,7 @@ describe('parameter types reach the registry and the document', () => {
 
         @Contract()
         class Runner {
-            run(@GreaterThanEqual(0) attempts: number, options: Options) {
+            run(@GreaterThanEqual(0) attempts: number, @Defined() options: Options) {
                 return attempts + (options ? 1 : 0);
             }
         }

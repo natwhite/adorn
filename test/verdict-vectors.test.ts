@@ -35,6 +35,8 @@ import {getObservationSink, RETURN_INDEX} from '../observe';
 import type {ObservationEvent, ViolationFacts} from '../observe';
 import {installContracts} from '../src/Adapters/legacy/ContractInstaller';
 import {ParameterDecoratorFactory} from '../src/Adapters/legacy/ParameterDecoratorFactory';
+import * as ValueContracts from '../src/Contracts/value';
+import {Optional} from '../src/Markers/Optional';
 import {resetConfiguration} from '../src/Core/Configuration';
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -233,9 +235,15 @@ function decoratedRun(spec: CaseSpec, body: (...args: unknown[]) => unknown) {
     const proto = Subject.prototype;
     Object.defineProperty(proto.run, 'length', {value: arity, configurable: true});
     const descriptor = Object.getOwnPropertyDescriptor(proto, 'run')!;
+    // A `null` slot (any value, `undefined` included) is `@Optional() @Defined()` on a decorated method, since every
+    // parameter of a contracted method is typed (DEC-119).
     (spec.params ?? []).forEach((p, i) => {
-        if (p !== null)
+        if (p !== null) {
             ParameterDecoratorFactory.CreateConstraintDecorator(constraintFromJSON(p))(proto, 'run', i);
+        } else {
+            ParameterDecoratorFactory.CreateConstraintDecorator(ValueContracts.Defined())(proto, 'run', i);
+            Optional()(proto, 'run', i);
+        }
     });
     for (const e of [...(spec.ensures ?? [])].reverse()) {
         const capture = captureOf(e.capture);

@@ -138,10 +138,10 @@ describe('wrapper identity', () => {
         expect(wrapper.toString()).toBe(original.toString());
     });
 
-    it('does NOT restore arity — that is P1.6', () => {
+    it('restores arity: the wrapper reports the length of the original (DEC-119)', () => {
         const wrapper = wrapMethod(original, {}, 'original', passthrough);
         expect(original.length).toBe(2);
-        expect(wrapper.length).toBe(0);
+        expect(wrapper.length).toBe(2);
     });
 
     it('copies own properties by descriptor, including non-enumerable and symbol keys', () => {

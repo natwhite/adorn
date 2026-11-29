@@ -13,7 +13,8 @@
  */
 
 import {Contract} from '../src/Adapters/legacy/ContractInstaller';
-import {GreaterThanEqual, NotEmpty} from '../src/ParameterDecorators/Constraints';
+import {Defined, GreaterThanEqual, NotEmpty} from '../src/ParameterDecorators/Constraints';
+import {Optional} from '../src/Markers/Optional';
 import {Describe} from '../src/Markers/Describe';
 import {Tool} from '../src/Markers/Tool';
 import {toolSchemaForMethod} from '../src/Projections/schema';
@@ -48,7 +49,10 @@ describe('S1: the tool schema unions the marker bands (not a pivot on the contra
     it('a @Describe on an UNCONSTRAINED parameter surfaces in properties (used to be dropped)', () => {
         @Contract()
         class Search {
-            find(@NotEmpty() query: string, @Describe('the city to look up') city: string): string {
+            find(
+                @NotEmpty() query: string,
+                @Describe('the city to look up') @Optional() @Defined() city?: string,
+            ): string {
                 return `${query}:${city}`;
             }
         }
@@ -58,7 +62,7 @@ describe('S1: the tool schema unions the marker bands (not a pivot on the contra
         expect((schema.properties as Record<string, JsonObject>).city).toEqual({
             description: 'the city to look up',
         });
-        // Unconstrained → not required; the constrained sibling still is.
+        // Typed as any value (@Defined) and @Optional → not required; the constrained sibling still is.
         expect(schema.required).toEqual(['query']);
     });
 });

@@ -71,15 +71,16 @@
 
 import {ConstraintDescriptor, localizeRejection} from '../../Core/Descriptor';
 import {
+    assertNotInstalled,
+    getAnnotatedParameterIndices,
     getContract,
     getEffectiveContract,
     getEffectiveParameterOptional,
-    getMarkedParameterCount,
     getParameterSensitivity,
+    getTypedParameterIndices,
     MethodContract,
     MethodKey,
     recordParameterConstraint,
-    recordParameterInstallFacts,
     setParameterMetadata,
 } from '../../Core/ContractRegistry';
 import {notePendingContract, reportDiagnostic} from './ContractDiagnostics';
@@ -289,8 +290,9 @@ export function hasParameterChecks(target: object, propertyKey: MethodKey): bool
 }
 
 /**
- * Compile everything recorded for `target[propertyKey]` into a single enforcement function, or
- * `undefined` if there is nothing to check: no parameter check and, with `extraArgs: 'allow'`, no signature.
+ * Compile everything recorded for `target[propertyKey]` into a single enforcement function (`enforce`, or
+ * `undefined` if there is nothing to check: no parameter check and, with `extraArgs: 'allow'`, no signature), and
+ * the parameter facts the installer records (`plan`). Refuses an untyped parameter (DEC-119).
  *
  * Everything expensive happens **here, once at install time** — parameter-name recovery (which
  * parses `Function.prototype.toString`), owner-name lookup, and ordering. The returned function
@@ -302,11 +304,11 @@ export function buildParameterEnforcement(
     propertyKey: MethodKey,
     original: Function,
     extraArgs: ExtraArgs = 'refuse',
-): ((context: InvocationContext) => void) | undefined {
-    const checks = planChecks(target, propertyKey, original, extraArgs);
-    if (checks.length === 0) return undefined;
+): ParameterEnforcement {
+    const {checks, plan} = planChecks(target, propertyKey, original, extraArgs);
+    if (checks.length === 0) return {enforce: undefined, plan};
 
-    return function enforceParameters(context: InvocationContext): void {
+    const enforce = function enforceParameters(context: InvocationContext): void {
         try {
             for (let i = 0; i < checks.length; i++) {
                 checks[i](context.args);
@@ -319,6 +321,26 @@ export function buildParameterEnforcement(
             throw error;
         }
     };
+    return {enforce, plan};
+}
+
+/** What {@link buildParameterEnforcement} planned: the per-call check, and the facts the installer records. */
+export interface ParameterEnforcement {
+    /** The per-call parameter and signature check, or `undefined` when there is nothing to check. */
+    readonly enforce: ((context: InvocationContext) => void) | undefined;
+    readonly plan: ParameterPlan;
+}
+
+/** The parameter facts of one installed method (DEC-113, DEC-115, DEC-119), recorded by the installer. */
+export interface ParameterPlan {
+    /** `Function.length` of the method wrapped: a typed position at or past it is skip-if-`undefined` (DEC-086). */
+    readonly arity: number;
+    readonly closureIndices: ReadonlyArray<number>;
+    /** One past the highest typed position (DEC-119). */
+    readonly signature: number;
+    readonly extraArgs: ExtraArgs;
+    /** The positions the plan skips for an `undefined` argument. */
+    readonly optionalIndices: ReadonlyArray<number>;
 }
 
 // ---------------------------------------------------------------------------
@@ -332,7 +354,7 @@ function planChecks(
     propertyKey: MethodKey,
     original: Function,
     extraArgs: ExtraArgs,
-): PlannedCheck[] {
+): {checks: PlannedCheck[]; plan: ParameterPlan} {
     // **Effective**, not own-scoped (DEC-022). `target` is the object the wrapper is being installed
     // on, so for a subclass that overrides a contracted method this resolves the override's own
     // constraints *and* every ancestor's — which is what makes an inherited precondition impossible
@@ -342,38 +364,53 @@ function planChecks(
     const stagedChecks = getEffectiveStagedChecks(target, propertyKey);
     const closureIndices = Array.from(new Set(stagedChecks.map(check => check.index)));
 
-    // The signature (DEC-115): the parameters `Function.length` counts (those before the first default or
-    // rest parameter, which the engine reports, not a source scan), and every position a parameter decorator
-    // marks (a constraint, a hand-written check, `@Optional`/`@Default`), inherited marks included. An
-    // override that declares fewer parameters keeps every position its ancestors constrain.
-    const signature = Math.max(
-        original.length,
-        getMarkedParameterCount(target, propertyKey),
-        ...closureIndices.map(index => index + 1),
+    const paramNames: string[] = DecoratorFactory.getParamNames(original);
+    const objectName: string = DecoratorFactory.getObjectName(target);
+    // A wrapper another library installed may be anonymous; the key still names the method.
+    const funcName: string = original.name || String(propertyKey);
+    const joinedNames = paramNames.join(', ');
+
+    // The signature (DEC-115, DEC-119): the typed positions. A position is typed when a parameter decorator
+    // states what it holds: a descriptor constraint (`@Defined()` for any value) or a hand-written check,
+    // inherited ones included. `@Optional`/`@Default` and the annotation markers do not type it. Every
+    // parameter must be typed, so the signature is one past the highest typed position; neither
+    // `Function.length` nor the parsed names ever set it (a wrapping decorator reports a `length` of its own).
+    const typed = new Set<number>([...getTypedParameterIndices(target, propertyKey), ...closureIndices]);
+    const signature = typed.size > 0 ? Math.max(...typed) + 1 : 0;
+    assertEveryParameterTyped(
+        target,
+        propertyKey,
+        objectName,
+        funcName,
+        paramNames,
+        typed,
+        signature,
+        original,
     );
 
-    // DEC-113, DEC-115: record what this plan reads but the registry does not hold, so a contract snapshot
-    // states what enforcement does: the arity that makes a defaulted position skip-if-undefined (below), the
-    // positions whose closure checks no descriptor states, and the signature with its mode.
-    recordParameterInstallFacts(target, propertyKey, {
+    // DEC-086: a typed position the method's own `length` does not count is a default parameter (or trails
+    // one), so it is skip-if-undefined like an `@Optional` one.
+    const optionalIndices: number[] = [];
+    for (let index = 0; index < signature; index++) {
+        if (getEffectiveParameterOptional(target, propertyKey, index) || index >= original.length)
+            optionalIndices.push(index);
+    }
+    const plan: ParameterPlan = {
         arity: original.length,
         closureIndices,
         signature,
         extraArgs,
-    });
-
-    const paramNames: string[] = DecoratorFactory.getParamNames(original);
-    const objectName: string = DecoratorFactory.getObjectName(target);
-    const funcName: string = original.name;
-    const joinedNames = paramNames.join(', ');
+        optionalIndices,
+    };
 
     const signatureCheck =
         extraArgs === 'refuse' ? planSignatureCheck(`${objectName}.${funcName}`, signature) : undefined;
-    if (extraArgs === 'refuse') warnUnmarkedParameters(objectName, funcName, paramNames, signature);
+    if (extraArgs === 'refuse')
+        warnUnmarkedParameters(objectName, funcName, paramNames, Math.max(signature, original.length));
 
     const hasDescriptors = !!contract && contract.params.length > 0;
     const hasStaged = stagedChecks.length > 0;
-    if (!hasDescriptors && !hasStaged) return signatureCheck ? [signatureCheck] : [];
+    if (!hasDescriptors && !hasStaged) return {checks: signatureCheck ? [signatureCheck] : [], plan};
 
     // BUG-14. The names just recovered are about to be baked into every violation message for this
     // method; record them so the registry — and therefore every projection — says the same thing.
@@ -427,7 +464,7 @@ function planChecks(
     stagedChecks.forEach(check => indices.add(check.index));
 
     const ordered = Array.from(indices).sort((a, b) => a - b);
-    const plan: PlannedCheck[] = [];
+    const checks: PlannedCheck[] = [];
 
     for (const index of ordered) {
         // `@Optional` (DEC-051), resolved once at install time from the SAME effective read the tool
@@ -445,12 +482,13 @@ function planChecks(
         // default) and is skip-if-undefined too: an omitted argument gets its default in JS, and a caller
         // who passes `undefined` explicitly gets the default as well, so accepting `undefined` matches the
         // language exactly (the guard still only skips on `undefined` — a present value is always checked).
-        // `original` is the raw method (the same source `getParamNames` parses for the names above), so its
-        // `.length` is the declared arity. Caveat: a REQUIRED parameter placed AFTER a defaulted one
+        // `original` is the method being wrapped; adorn's own wrappers (`@Time`, `@Observe`, `@Log`) report the
+        // method's `length` (DEC-119), so its `.length` is the declared arity. A third-party `(...args)` wrapper
+        // reports 0, which makes every position skip-if-undefined; that is recorded in the install facts, so the
+        // snapshot states it (computed above, as `optionalIndices`). Caveat: a REQUIRED parameter placed AFTER a defaulted one
         // (`f(a, b = 1, c)` → length 1) — a pathological signature TS lint discourages — would be skipped
         // only if a caller passes it `undefined` explicitly; see the README `@Default`/`@Optional` note.
-        const optional =
-            getEffectiveParameterOptional(target, propertyKey, index) || index >= original.length;
+        const optional = optionalIndices.indexOf(index) !== -1;
         const guard: (check: PlannedCheck) => PlannedCheck = optional
             ? check => (args: any[]) => {
                   if (args[index] === undefined) return; // absent ⇒ satisfied
@@ -470,7 +508,7 @@ function planChecks(
             const reflected = paramTypes && paramTypes[index];
             const typeName = typeof reflected === 'function' ? reflected.name : undefined;
             for (const constraint of parameter.constraints) {
-                plan.push(
+                checks.push(
                     guard(descriptorCheck(constraint, index, signatureFor, paramNames, sensitive, typeName)),
                 );
             }
@@ -478,14 +516,62 @@ function planChecks(
 
         const atIndex = stagedChecks.filter(check => check.index === index);
         for (const check of atIndex) {
-            plan.push(guard(args => check.decorator(paramObjectFor(index, args))));
+            checks.push(guard(args => check.decorator(paramObjectFor(index, args))));
         }
     }
 
     // The signature last, as the check of the first position past it (DEC-115), so a refused argument inside
     // the signature is reported before a surplus one, on every path.
-    if (signatureCheck) plan.push(signatureCheck);
-    return plan;
+    if (signatureCheck) checks.push(signatureCheck);
+    return {checks, plan};
+}
+
+/**
+ * Refuse, at install, a contracted method with an untyped parameter (DEC-119). Every parameter of a contracted
+ * method carries a type-bearing parameter decorator, so the signature (the typed positions) is the method's whole
+ * parameter list. An untyped parameter is found three ways, each from data rather than a source scan:
+ *
+ * - a position below the signature that nothing types (a hole between typed parameters);
+ * - a position a marker names (`@Optional`, `@Default`, `@Sensitive`, `@Telemetry`, `@Describe`) that nothing
+ *   types: those say a parameter exists, not what it holds;
+ * - a position the method's own `Function.length` counts past the signature: the engine's count of the required
+ *   parameters, which a wrapper can only lower (to 0 for `(...args)`), never raise.
+ *
+ * A defaulted or rest parameter `Function.length` does not count and no decorator names is invisible as data; the
+ * name parse reports it as a development diagnostic only ({@link warnUnmarkedParameters}).
+ */
+function assertEveryParameterTyped(
+    target: object,
+    propertyKey: MethodKey,
+    objectName: string,
+    funcName: string,
+    paramNames: string[],
+    typed: ReadonlySet<number>,
+    signature: number,
+    original: Function,
+): void {
+    const annotated = getAnnotatedParameterIndices(target, propertyKey);
+    const untyped = new Set<number>();
+    for (let index = 0; index < Math.max(signature, original.length); index++)
+        if (!typed.has(index)) untyped.add(index);
+    for (const index of annotated) if (!typed.has(index)) untyped.add(index);
+    if (untyped.size === 0) return;
+
+    const name = (index: number) =>
+        typeof paramNames[index] === 'string' && PLAIN_IDENTIFIER.test(paramNames[index])
+            ? `'${paramNames[index]}' (index ${index})`
+            : `#${index}`;
+    const list = Array.from(untyped)
+        .sort((a, b) => a - b)
+        .map(index => `${name(index)}${annotated.indexOf(index) !== -1 ? ' (marked, but not typed)' : ''}`)
+        .join(', ');
+    throw new TypeError(
+        `adorn: ${objectName}.${funcName} has an untyped parameter: ${list}. Every parameter of a contracted method ` +
+            'is typed (DEC-119): give it a constraint that states its type (such as @NotEmpty(), @Between(0, 10), ' +
+            '@Shape(Dto) or @ArrayOf(...)), or @Defined() for a value adorn cannot type (any value except ' +
+            'undefined). Add @Optional() as well if it may be absent. @Optional(), @Default(), @Sensitive(), ' +
+            '@Describe() and @Telemetry mark a parameter without typing it.',
+    );
 }
 
 /**
@@ -501,27 +587,22 @@ function planSignatureCheck(name: string, max: number): PlannedCheck {
 }
 
 /**
- * A development diagnostic (DEC-115): the method's parameter list, as the name parse reads it, has more
+ * A development diagnostic (DEC-115, DEC-119): the method's parameter list, as the name parse reads it, has more
  * parameters than the signature, so a call that passes the extra ones is refused. That is a parameter with a
- * default (or a rest parameter) and no parameter decorator. The parse is advisory here only: it never sets
- * the signature, it only says where the signature and the source may disagree.
+ * default (or a rest parameter) and no type: `Function.length` does not count it and no decorator names it, so
+ * the install-time refusal of an untyped parameter cannot see it. The parse is advisory here only: it never sets
+ * the signature and never refuses, it only says where the signature and the source may disagree.
  */
-function warnUnmarkedParameters(
-    objectName: string,
-    funcName: string,
-    paramNames: string[],
-    signature: number,
-) {
-    if (!isTrustworthySignature(paramNames) || paramNames.length <= signature) return;
+function warnUnmarkedParameters(objectName: string, funcName: string, paramNames: string[], counted: number) {
+    if (!isTrustworthySignature(paramNames) || paramNames.length <= counted) return;
     const unmarked = paramNames
-        .slice(signature)
+        .slice(counted)
         .map(name => `'${name}'`)
         .join(', ');
     reportDiagnostic(
-        `[adorn] ${objectName}.${funcName}: parameter ${unmarked} is past the method's signature ` +
-            `(${signature}: the parameters Function.length counts and those a parameter decorator marks), so a ` +
-            'call that passes it is refused (DEC-115).\n' +
-            "  Fix — mark it (@Optional(), @Default(value), or a constraint), or opt out with @Contract({extraArgs: 'allow'}).\n" +
+        `[adorn] ${objectName}.${funcName}: parameter ${unmarked} has no type, so it is past the method's ` +
+            'signature (its typed parameters) and a call that passes it is refused (DEC-115, DEC-119).\n' +
+            "  Fix — type it (a constraint, or @Defined() for any value; with @Optional() if it may be absent), or opt out with @Contract({extraArgs: 'allow'}).\n" +
             '  (adorn development-mode diagnostic; silenced in production / setContractDiagnosticsEnabled(false).)',
     );
 }
@@ -723,6 +804,7 @@ function stageCheck(target: object, propertyKey: MethodKey, index: number, decor
             `CreateSimpleDecorator: parameter index must be a non-negative integer, received ${String(index)}`,
         );
     }
+    assertNotInstalled(target, propertyKey, 'a hand-written parameter check');
 
     let staged = stagedByTarget.get(target);
     if (!staged) {

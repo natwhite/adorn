@@ -47,30 +47,30 @@ describe('relational postconditions as the fuzz oracle', () => {
         expect(result.passed).toBe(true);
     });
 
-    it('declines a relation-only method for its unknown arity, not a narrow precondition (REVIEW-098 finding 4)', () => {
-        // A relation gives its method a registry entry, so fuzzClass now visits a method a closure left out. With
-        // no parameter descriptors its arity is unknown, which is why no tuple passes; the reason says so.
+    it('fuzzes a relation-only method over its typed parameters (REVIEW-098 finding 4, DEC-119)', () => {
+        // A relation gives its method a registry entry, so fuzzClass now visits a method a closure left out. Every
+        // parameter is typed (DEC-119), so its arity is the typed positions and the relation filters the tuples.
         @Contract()
         class Rel {
             @Requires(LessThan(Arg(0), Arg(1)))
-            span(start: number, end: number): number {
+            span(@Between(-100, 100) start: number, @Between(-100, 100) end: number): number {
                 return end - start;
             }
         }
 
         const span = fuzzClass(Rel, {subject: () => new Rel(), numRuns: 50}).find(r => r.method === 'span');
 
-        expect(span?.declined).toBe(true);
-        expect(span?.reason).toMatch(/no per-position constraint, so its argument arity cannot be recovered/);
+        expect(span?.declined).toBe(false);
+        expect(span?.passed).toBe(true);
     });
 
-    it('declines an @Ensures-only relation method rather than reporting a violation on zero arguments', () => {
+    it('fuzzes an @Ensures-only relation method over its typed parameter, never with zero arguments', () => {
         // RELEASE-REVIEW finding 2: the decline checked preconditions only, so this method was fuzzed with `[]`,
         // `Math.abs(undefined)` is NaN, and the run blamed the callee with counterexample [].
         @Contract()
         class Reified {
             @Ensures(GreaterThanEqual(Result(), 0))
-            abs(a: number): number {
+            abs(@Between(-100, 100) a: number): number {
                 return Math.abs(a);
             }
         }
@@ -79,8 +79,9 @@ describe('relational postconditions as the fuzz oracle', () => {
             r => r.method === 'abs',
         );
 
-        expect(abs?.declined).toBe(true);
+        // Typed (DEC-119), so it is fuzzed over real arguments and never with `[]`.
+        expect(abs?.declined).toBe(false);
         expect(abs?.finding).toBeUndefined();
-        expect(abs?.reason).toMatch(/no per-position constraint, so its argument arity cannot be recovered/);
+        expect(abs?.passed).toBe(true);
     });
 });

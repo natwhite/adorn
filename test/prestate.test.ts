@@ -8,7 +8,7 @@
  * loud-failure on a non-cloneable capture.
  */
 
-import {contract, Contract, Ensures} from '../index';
+import {contract, Contract, Defined, Ensures} from '../index';
 import type {ContractVerdict} from '../index';
 
 // A clamp that ALSO mutates its input to the clamped value — the masking body from axiform's example.
@@ -131,7 +131,7 @@ describe('@Ensures capturing form (decorator path)', () => {
             predicate: (result: number, old: {raw: number}) => result === old.raw,
             description: 'result equals the original raw',
         })
-        clamp(box: {raw: number}): number {
+        clamp(@Defined() box: {raw: number}): number {
             return clampMutating(box);
         }
     }
@@ -148,7 +148,7 @@ describe('@Ensures capturing form (decorator path)', () => {
         @Contract()
         class Plain {
             @Ensures((result: number) => result >= 0, 'non-negative')
-            abs(n: number): number {
+            abs(@Defined() n: number): number {
                 return Math.abs(n);
             }
         }

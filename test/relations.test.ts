@@ -13,6 +13,7 @@ import {
     constraintFromJSON,
     Contract,
     Contracts,
+    Defined,
     defineConstraint,
     Ensures,
     NumberContracts,
@@ -434,7 +435,7 @@ describe('@Requires and @Ensures', () => {
         class Booking {
             @Requires(R.LessThan(R.Arg(0), R.Arg(1)))
             @Ensures(R.Equal(R.Result(), R.Arg(1)))
-            reserve(start: number, end: number): number {
+            reserve(@Defined() start: number, @Defined() end: number): number {
                 return start === 0 ? start : end;
             }
         }
@@ -469,7 +470,7 @@ describe('@Requires and @Ensures', () => {
         @Contract()
         class Signed {
             @Ensures(NumberContracts.GreaterThan(0))
-            value(n: number): number {
+            value(@Defined() n: number): number {
                 return n;
             }
         }
@@ -497,7 +498,7 @@ describe('@Requires and @Ensures', () => {
         @Contract()
         class Spaced {
             @Requires({relation: before({gap: 2})})
-            span(start: number, end: number): number {
+            span(@Defined() start: number, @Defined() end: number): number {
                 return end - start;
             }
         }
@@ -515,7 +516,7 @@ describe('@Requires and @Ensures', () => {
                 capture: (box: {n: number}) => ({n: box.n}),
                 description: 'returns the count it was given',
             })
-            take(box: {n: number}): number {
+            take(@Defined() box: {n: number}): number {
                 const n = box.n;
                 box.n = 0;
                 return n;
@@ -533,7 +534,7 @@ describe('the docs projection', () => {
             @Requires(R.LessThanEqual(R.Arg(1), R.Arg(0, 'balance')))
             @Requires((a: unknown) => a !== null, 'an account is given')
             @Ensures(R.Equal(R.Result(), R.Arg(0, 'balance')), 'the balance is unchanged on a dry run')
-            dryRun(account: {balance: number}, amount: number): number {
+            dryRun(@Defined() account: {balance: number}, @Defined() amount: number): number {
                 return account.balance + 0 * amount;
             }
         }
@@ -555,7 +556,7 @@ describe('the docs projection', () => {
     it('lists a relation-only method that was never installed, and says it is not enforced', () => {
         class Forgot {
             @Requires(R.LessThan(R.Arg(0), R.Arg(1)))
-            span(start: number, end: number): number {
+            span(@Defined() start: number, @Defined() end: number): number {
                 return end - start;
             }
         }

@@ -13,6 +13,7 @@ import {
     Contract,
     contract,
     defineConstraint,
+    Defined,
     EnabledWhen,
     Ensures,
     GreaterThanEqual,
@@ -499,7 +500,7 @@ describe('the signature (DEC-115): what an old caller passes is what the old enf
         class One {
             @Requires(R.GreaterThan(R.Arg(0), 0))
             @Returns(N.GreaterThan(0))
-            run(n: number) {
+            run(@Defined() n: number) {
                 return n;
             }
         }
@@ -507,7 +508,7 @@ describe('the signature (DEC-115): what an old caller passes is what the old enf
         class Two {
             @Requires(R.GreaterThan(R.Arg(0), 0))
             @Returns(N.GreaterThan(0))
-            run(n: number, @Optional() @NotEmpty() tag?: string) {
+            run(@Defined() n: number, @Optional() @NotEmpty() tag?: string) {
                 return n + (tag ?? '').length;
             }
         }
@@ -555,21 +556,21 @@ describe('the signature (DEC-115): what an old caller passes is what the old enf
             @Contract()
             class V1 {
                 @Requires(R.GreaterThan(R.Arg(1), 0))
-                run(a: number) {
+                run(@Defined() a: number) {
                     return a;
                 }
             }
             @Contract()
             class V2 {
                 @Requires(R.GreaterThan(R.Arg(1), 100))
-                run(a: number) {
+                run(@Defined() a: number) {
                     return a;
                 }
             }
             @Contract({extraArgs: 'allow'})
             class V1Open {
                 @Requires(R.GreaterThan(R.Arg(1), 0))
-                run(a: number) {
+                run(@Defined() a: number) {
                     return a;
                 }
             }
@@ -613,20 +614,20 @@ describe('the signature (DEC-115): what an old caller passes is what the old enf
             @Contract()
             class Old {
                 @Requires((_a: number, b: number) => b > 0)
-                run(a: number) {
+                run(@Defined() a: number) {
                     return a;
                 }
             }
             @Contract({extraArgs: 'allow'})
             class OldOpen {
                 @Requires((_a: number, b: number) => b > 0)
-                run(a: number) {
+                run(@Defined() a: number) {
                     return a;
                 }
             }
             @Contract()
             class New {
-                run(a: number, @Optional() @GreaterThanEqual(10) b?: number) {
+                run(@Defined() a: number, @Optional() @GreaterThanEqual(10) b?: number) {
                     return [a, b];
                 }
             }
@@ -670,14 +671,14 @@ describe('the signature (DEC-115): what an old caller passes is what the old enf
         @Contract()
         class Guarded {
             @EnabledWhen((_self: unknown, _a: unknown, b: unknown) => b === 'ok')
-            run(a: unknown) {
+            run(@Defined() a: unknown) {
                 return a;
             }
         }
         const Finite = () => ParameterDecoratorFactory.CreateConstraintDecorator(N.Finite());
         @Contract()
         class Next {
-            run(a: unknown, @Optional() @Finite() b?: number) {
+            run(@Defined() a: unknown, @Optional() @Finite() b?: number) {
                 return [a, b];
             }
         }

@@ -24,7 +24,7 @@
  * degradation is honest rather than incidental: names must flow with or without it.
  */
 
-import {GreaterThan, GreaterThanEqual, StringMinLength} from '../../ParameterDecorators/Constraints';
+import {Defined, GreaterThan, GreaterThanEqual, StringMinLength} from '../../ParameterDecorators/Constraints';
 import {ParameterDecoratorFactory} from './ParameterDecoratorFactory';
 import {Contract, Validate} from './ContractInstaller';
 import {getContract} from '../../Core/ContractRegistry';
@@ -141,16 +141,15 @@ describe('types — present when the toolchain emits them, absent when it does n
 });
 
 describe('Q-10 — how much of the arity problem the name recovery solves', () => {
-    it('names an UNDECORATED leading parameter instead of rendering arg0', () => {
+    it('names a parameter typed only as any value (@Defined) instead of rendering arg0', () => {
         @Contract()
         class Report {
-            render(format: string, @GreaterThanEqual(1) pageSize: number) {
+            render(@Defined() format: string, @GreaterThanEqual(1) pageSize: number) {
                 return `${format}${pageSize}`;
             }
         }
 
-        // Position 0 carries no constraint, so before this it had no registry entry at all and the
-        // signature was rebuilt as `arg0`. The name parse sees the whole declaration.
+        // Position 0 carries only the any-value type; the name parse names it from the declaration.
         expect(documentClass(Report).methods[0].signature).toBe('Report.render(format, pageSize)');
         expect(getContract(Report.prototype, 'render')!.params.map(p => p.index)).toEqual([0, 1]);
     });
@@ -158,28 +157,29 @@ describe('Q-10 — how much of the arity problem the name recovery solves', () =
     it('keeps a TRAILING undecorated parameter visible instead of dropping it', () => {
         @Contract()
         class Report {
-            render(@StringMinLength(1) format: string, verbose: boolean) {
+            render(@StringMinLength(1) format: string, verbose = false) {
                 return `${format}${verbose}`;
             }
         }
 
-        // The signature used to be rebuilt as `0..maxContractedIndex`, so a trailing undecorated
-        // parameter vanished entirely — a document describing a narrower method than the code has.
+        // A trailing untyped default parameter (refused when passed, with a diagnostic: DEC-119) is still
+        // named. The signature used to be rebuilt as `0..maxContractedIndex`, so it vanished entirely — a document describing a narrower method than the code has.
         expect(documentClass(Report).methods[0].signature).toBe('Report.render(format, verbose)');
     });
 
     it('adds no constraint rows for the positions it merely names', () => {
         @Contract()
         class Report {
-            render(format: string, @GreaterThanEqual(1) pageSize: number) {
+            render(@GreaterThanEqual(1) pageSize: number, format = 'pdf') {
                 return `${format}${pageSize}`;
             }
         }
 
         const parameters = documentClass(Report).methods[0].parameters;
 
-        expect(parameters[0].constraints).toEqual([]);
-        expect(parameters[1].constraints).toHaveLength(1);
+        expect(parameters[0].constraints).toHaveLength(1);
+        expect(parameters[1].name).toBe('format');
+        expect(parameters[1].constraints).toEqual([]);
     });
 
     it('does NOT invent positions when the name parse cannot be trusted', () => {
@@ -190,14 +190,14 @@ describe('Q-10 — how much of the arity problem the name recovery solves', () =
         // runtime would ever contradict.
         @Contract()
         class Odd {
-            run({a, b}: {a: number; b: number}, @GreaterThan(0) n: number) {
+            run(@Defined() {a, b}: {a: number; b: number}, @GreaterThan(0) n: number) {
                 return a + b + n;
             }
         }
 
         const indices = getContract(Odd.prototype, 'run')!.params.map(p => p.index);
 
-        expect(indices).toEqual([1]);
+        expect(indices).toEqual([0, 1]);
         expect(indices).not.toContain(2);
     });
 

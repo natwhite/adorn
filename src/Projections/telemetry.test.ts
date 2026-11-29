@@ -10,7 +10,7 @@
 import 'reflect-metadata';
 
 import {Contract} from '../Adapters/legacy/ContractInstaller';
-import {GreaterThan, StringMinLength} from '../ParameterDecorators/Constraints';
+import {Defined, GreaterThan, StringMinLength} from '../ParameterDecorators/Constraints';
 import {Telemetry} from '../Telemetry/Telemetry';
 import {Sensitive} from '../Sensitive/Sensitive';
 import {resetRegistry} from '../Core/ContractRegistry';
@@ -48,7 +48,7 @@ describe('the model reports the disclosure each position carries', () => {
         class Accounts {
             transfer(
                 @Telemetry.value() @GreaterThan(0) amount: number,
-                @Telemetry.redact('type') account: object,
+                @Telemetry.redact('type') @Defined() account: object,
                 @StringMinLength(1) memo: string,
             ): number {
                 return amount;
@@ -66,9 +66,9 @@ describe('the model reports the disclosure each position carries', () => {
     it('reports a telemetry-only parameter that carries no constraint (the DEC-016 asymmetry closed)', () => {
         @Contract()
         class Accounts {
-            // `token` has ONLY a @Telemetry opt-in (no constraint) — it must still appear, or a value
+            // `token` has a @Telemetry opt-in and only the any-value type — it must still appear, or a value
             // could leave the process without showing up in the "what leaves" table.
-            issue(@Telemetry.value('token') token: string, @GreaterThan(0) ttl: number): string {
+            issue(@Telemetry.value('token') @Defined() token: string, @GreaterThan(0) ttl: number): string {
                 return token;
             }
         }

@@ -8,7 +8,7 @@
  * empty tool schema, exactly as `@Ensures` emits nothing.
  */
 
-import {Requires, GreaterThanEqual, Contract} from '../index';
+import {Requires, GreaterThanEqual, Contract, Defined} from '../index';
 import {toolSchemaForMethod} from '../schema';
 import {evaluatePreconditions, getEffectivePreconditions} from '../introspection';
 
@@ -16,7 +16,7 @@ describe('@Requires — cross-parameter enforcement (DEC-057)', () => {
     @Contract()
     class Booking {
         @Requires((start: number, end: number) => start < end, 'start is before end')
-        reserve(start: number, end: number): [number, number] {
+        reserve(@Defined() start: number, @Defined() end: number): [number, number] {
             return [start, end];
         }
     }
@@ -33,7 +33,7 @@ describe('@Requires — cross-parameter enforcement (DEC-057)', () => {
         @Contract()
         class Range {
             @Requires((lo: number, hi: number) => lo <= hi, 'lo <= hi')
-            make(lo: number, hi: number) {
+            make(@Defined() lo: number, @Defined() hi: number) {
                 return {lo, hi};
             }
         }
@@ -45,7 +45,7 @@ describe('@Requires — cross-parameter enforcement (DEC-057)', () => {
         @Contract()
         class Span {
             @Requires((lo: number, hi: number) => lo < hi, 'lo < hi')
-            of(@GreaterThanEqual(0) lo: number, hi: number) {
+            of(@GreaterThanEqual(0) lo: number, @Defined() hi: number) {
                 return [lo, hi];
             }
         }
@@ -60,7 +60,7 @@ describe('@Requires — cross-parameter enforcement (DEC-057)', () => {
         @Contract()
         class Deref {
             @Requires((x: {nested?: {deep?: boolean}}) => !!x.nested!.deep, 'x.nested.deep is set')
-            run(x: unknown) {
+            run(@Defined() x: unknown) {
                 return x;
             }
         }
@@ -73,7 +73,7 @@ describe('@Requires — the shared oracle and no-drift (DEC-057)', () => {
     @Contract()
     class Booking {
         @Requires((start: number, end: number) => start < end, 'start is before end')
-        reserve(start: number, end: number) {
+        reserve(@Defined() start: number, @Defined() end: number) {
             return [start, end];
         }
     }
@@ -104,7 +104,7 @@ describe('@Requires — inheritance and unprojectability (DEC-057)', () => {
         @Contract()
         class Base {
             @Requires((n: number) => n > 0, 'n positive')
-            m(n: number) {
+            m(@Defined() n: number) {
                 return n;
             }
         }
@@ -122,13 +122,20 @@ describe('@Requires — inheritance and unprojectability (DEC-057)', () => {
         @Contract()
         class Range {
             @Requires((lo: number, hi: number) => lo <= hi, 'lo <= hi')
-            make(lo: number, hi: number) {
+            make(@Defined() lo: number, @Defined() hi: number) {
                 return {lo, hi};
             }
         }
-        const schema = toolSchemaForMethod(Range, 'make');
-        // The precondition contributes nothing — no properties, nothing required (like @Ensures).
-        expect(schema.properties).toEqual({});
-        expect(schema.required).toEqual([]);
+        @Contract()
+        class Plain {
+            make(@Defined() lo: number, @Defined() hi: number) {
+                return {lo, hi};
+            }
+        }
+        // The precondition contributes nothing (like @Ensures): the schema is the typed parameters' alone.
+        expect({...toolSchemaForMethod(Range, 'make'), title: ''}).toEqual({
+            ...toolSchemaForMethod(Plain, 'make'),
+            title: '',
+        });
     });
 });

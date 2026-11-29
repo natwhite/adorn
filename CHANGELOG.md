@@ -87,6 +87,30 @@ All notable changes to this project are documented here. The format is based on
   parameter of a decorated method with `@Default(value)` or `@Optional()`, and pass `extraArgs: 'allow'` (or
   `@Contract({extraArgs: 'allow'})`) where a function is handed extra arguments on purpose, such as a callback
   given to `Array.prototype.map`.
+- **Every parameter of a contracted method is typed** (DEC-119). A position is typed by a parameter decorator that
+  states what it holds: a constraint, a `CreateSimpleDecorator` check, or the new `@Defined()` (any value except
+  `undefined`, for a callback, a class instance or a framework object). `@Optional()`, `@Default()`, `@Sensitive()`,
+  `@Describe()` and `@Telemetry` mark a parameter without typing it. The signature of an installed method is now one
+  past its highest typed position, never `Function.length`, so a wrapping decorator (`@Validate()` over `@Time()`,
+  or a third-party `(...args)` wrapper) no longer changes it. Installation throws a `TypeError` naming the parameter
+  when a position below the signature is untyped, when a marker names an untyped position, or when the method's own
+  `Function.length` counts an untyped parameter; a defaulted untyped parameter gets the development diagnostic. A
+  `@Requires`-, `@Ensures`-, `@Returns`- or `@EnabledWhen`-only method with parameters must now type them, which
+  also lets `fuzzMethod` fuzz it. adorn's own method wrappers now report the original's `length` (they reported
+  `0`). **Migration:** give every parameter of a method that `@Contract()` or `@Validate()` installs a constraint
+  for its type, or `@Defined()`; add `@Optional()` (with the type) where it may be absent.
+- **A method snapshot states what was installed, and the diff reads it so** (DEC-120). A decorated method's
+  `contractSnapshot` is read from what its installer recorded when it built the wrapper (stacks, optional
+  positions, clauses, guards, signature), never from the registry's later state, and carries `trust: {input,
+  output}`. A method that was never installed, an uninstalled override of an installed one included, has
+  `extraArgs: 'unknown'` and is read as checking nothing. A clause recorded after its method was installed (an
+  `@Requires`, `@Ensures`, `@Returns`, `@EnabledWhen` or parameter decorator written above `@Validate()`) now
+  throws at declaration instead of being stated and never enforced. `contractDiff` never proves a clause with a
+  `capture` by its words, and gains `trust.input` / `trust.output` positions (band `'trust'`): a change from
+  `'assert'` input checks to enforced ones, or from enforced output checks to `'assert'` ones, is breaking or
+  unknown. `disableGuardEnforcement()` and the `'warn'` policy are process configuration, outside the diff.
+  **Migration:** move every method decorator below `@Validate()` (or use `@Contract()` on the class), install a
+  class before snapshotting it, and regenerate stored method snapshots.
 
 ### Changed
 

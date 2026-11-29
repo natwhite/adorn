@@ -17,6 +17,7 @@ import {
     constraintFromJSON,
     contract,
     Contracts,
+    Defined,
     RelationContracts as R,
     StringContracts,
     TimeContracts as T,
@@ -329,7 +330,7 @@ describe('comparing two time values in a clause (DEC-104)', () => {
         class Slot {
             @Requires(T.LessThan('timestamp', R.Arg(0), R.Arg(1)))
             @Ensures(T.Equal('timestamp', R.Result(), R.Arg(1)))
-            end(start: string, end: string): string {
+            end(@Defined() start: string, @Defined() end: string): string {
                 return start.startsWith('2025') ? start : end;
             }
         }

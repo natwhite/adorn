@@ -69,17 +69,30 @@ A build-time linter that cross-checks the two is a plausible future, but is not 
   `@Default()` explicitly if you must write it. `@Default(x)` is still worth reaching for — after this, its job
   is publishing the default into the generated **schema** (a TS default is invisible to projections), not
   enforcement, which a plain TS default now handles on its own.
+- **Every parameter of a contracted method is typed** (DEC-119). A parameter is typed by a decorator that states
+  what it holds: a constraint (`@NotEmpty()`, `@Between(0, 10)`, `@Shape(Dto)`, ...), a `CreateSimpleDecorator`
+  check, or `@Defined()` (any value except `undefined`) for one adorn cannot type more precisely, such as a
+  callback or a class instance. `@Optional()`, `@Default()`, `@Sensitive()`, `@Describe()` and `@Telemetry` mark a
+  parameter without typing it, so `@Optional() @Defined() tag?: string` is the spelling of "any value, or absent".
+  This holds for a method that carries only `@Requires`, `@Ensures`, `@Returns` or `@EnabledWhen` too. Installing a
+  method throws, naming the parameter, when a position between typed ones is untyped, when a marker names an
+  untyped position, or when the method's own `Function.length` counts an untyped parameter.
 - **A call may not pass more arguments than the signature declares** (DEC-115). An installed method's signature
-  is the parameters `Function.length` counts (those before the first default or rest parameter) plus every
-  position a parameter decorator marks (a constraint, a hand-written check, `@Optional()`, `@Default()`), inherited
-  marks included. A call past it is refused before the body, caller-blamed, with the facts
-  `{constraint: 'signature.arity', params: {max}}`; a trailing `undefined` is not counted. So a default parameter
-  with no decorator, `detect(@GreaterThanEqual(0) page: number, timeoutMs = 30_000)`, is past the signature:
-  `detect(1)` works and `detect(1, 5_000)` is refused, and installing it reports a development diagnostic naming
-  `timeoutMs`. Mark the parameter (`@Default(30_000)` or `@Optional()`), or opt out for the class with
-  `@Contract({extraArgs: 'allow'})` (or one method with `@Validate({extraArgs: 'allow'})`), which lets extra
-  arguments through unchecked, as a method passed as a callback to `Array.prototype.map` needs. A method with no
-  contract at all is not installed, and nothing is enforced on it.
+  is its typed positions: one past the highest, inherited types included. `Function.length` never sets it, so a
+  wrapping decorator (`@Validate()` over `@Time()`, or another library's `(...args)` wrapper) does not change it;
+  adorn's own wrappers report the original's `length`. A call past it is refused before the body, caller-blamed,
+  with the facts `{constraint: 'signature.arity', params: {max}}`; a trailing `undefined` is not counted. So an
+  untyped default parameter, `detect(@GreaterThanEqual(0) page: number, timeoutMs = 30_000)`, is past the
+  signature: `detect(1)` works and `detect(1, 5_000)` is refused, and installing it reports a development
+  diagnostic naming `timeoutMs`. Type the parameter (with `@Default(30_000)` or `@Optional()` beside the type), or
+  opt out for the class with `@Contract({extraArgs: 'allow'})` (or one method with
+  `@Validate({extraArgs: 'allow'})`), which lets extra arguments through unchecked, as a method passed as a
+  callback to `Array.prototype.map` needs. A method with no contract at all is not installed, and nothing is
+  enforced on it.
+- **`@Validate()` installs where it stands** (DEC-120). Decorators apply bottom-up, so a method decorator written
+  above `@Validate()` runs after it has installed the method; a clause it records would be stated and never
+  enforced, so it throws at declaration. Put `@Requires`, `@Ensures`, `@Returns` and `@EnabledWhen` below
+  `@Validate()`, or use `@Contract()` on the class.
 - **adorn's parameter decorators don't apply to constructor parameters yet** — an adorn limitation, not a
   TypeScript one. Legacy TypeScript *does* allow constructor-parameter decorators; a constructor parameter's
   `propertyKey` is simply `undefined`. adorn's decorator signature types that key as `string | symbol` (and its
@@ -95,7 +108,8 @@ A build-time linter that cross-checks the two is a plausible future, but is not 
 
 Numeric: `GreaterThan` · `GreaterThanEqual` · `LessThan` · `LessThanEqual` · `Between` · `Integer` ·
 `MultipleOf`. String length and pattern: `StringMinLength` · `MinLength` · `MaxLength` · `NotEmpty` ·
-`Matches` · `Email` · `Url`. Every predicate is **total** (a `null`/`NaN`/wrong-type argument reports a contract
+`Matches` · `Email` · `Url`. Any value: `Defined` (every value except `undefined`, for a parameter adorn cannot
+type more precisely, DEC-119). Every predicate is **total** (a `null`/`NaN`/wrong-type argument reports a contract
 violation, never a bare `TypeError`) — which matters because a fuzzer feeds it those first and a schema claims a
 `type` on the strength of it.
 
@@ -260,7 +274,7 @@ band, same order, same blame), and because it is data it also shows up in messag
 generated docs.
 
 ```ts
-import {Contract, Requires, Ensures, RelationContracts as R} from 'adorn';
+import {Contract, Defined, Requires, Ensures, RelationContracts as R} from 'adorn';
 
 interface Account {
     balance: number;
@@ -275,7 +289,8 @@ class Ledger {
         capture: (account: Account) => ({balance: account.balance}),
         description: 'the balance went down',
     })
-    withdraw(account: Account, amount: number): number {
+    // Every parameter is typed (DEC-119); the relations state what the types alone cannot.
+    withdraw(@Defined() account: Account, @Defined() amount: number): number {
         account.balance -= amount;
         return account.balance;
     }
@@ -326,14 +341,14 @@ The vocabulary is `RelationContracts`, also reachable as `Contracts.relation` wi
 timestamps or durations and compare the instants or lengths. Pass one as `{relation: d}`, or inside `R.All`:
 
 ```ts
-import {Contract, Requires, Ensures, RelationContracts as R, TimeContracts as T} from 'adorn';
+import {Contract, NotEmpty, Requires, Ensures, RelationContracts as R, TimeContracts as T} from 'adorn';
 
 @Contract()
 class Calendar {
     @Requires(R.Satisfies(R.Arg(0), T.Timestamp()))
     @Requires(R.Satisfies(R.Arg(1), T.Duration({min: 'PT15M', max: 'PT8H'})))
     @Ensures({relation: T.GreaterThan('timestamp', R.Result(), R.Arg(0)), description: 'ends after it starts'})
-    endOf(start: string, length: string): string {
+    endOf(@NotEmpty() start: string, @NotEmpty() length: string): string {
         const at = T.parseTimestamp(start);
         const len = T.parseDuration(length);
         if (!at.ok || !len.ok) throw new Error('checked by the preconditions');

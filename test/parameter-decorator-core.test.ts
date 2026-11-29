@@ -340,15 +340,11 @@ describe('wrapper transparency', () => {
         expect(Undecorated.prototype.test.name).toBe(Task.prototype.test.name);
     });
 
-    it('does NOT preserve arity', () => {
-        // CHARACTERIZATION: still-open defect, owned by P1.6 and deliberately
-        // NOT fixed by P1.2-P1.4. The wrapper reads its arguments out of
-        // `arguments` rather than a rest parameter, so `length` is now ours to
-        // set — but setting it is a behavioural change that belongs with the rest
-        // of P1.6's wrapper-correctness work.
-        //
-        // Intended behaviour after P1.6: 2.
-        expect(Task.prototype.test.length).toBe(0);
+    it('preserves arity (DEC-119)', () => {
+        // The wrapper reads its arguments out of `arguments` rather than a rest parameter, so `length`
+        // is ours to set, and `adoptIdentity` sets it to the original's: a decorator stacked over this
+        // wrapper, or any caller, reads the method's own parameter count.
+        expect(Task.prototype.test.length).toBe(2);
 
         class Undecorated {
             test(message: string, someNumber: number) {
@@ -467,10 +463,9 @@ describe('__decorate / Object.defineProperty interaction (DEC-005)', () => {
 
         const installed = Object.getOwnPropertyDescriptor(Task.prototype, 'test')!.value;
 
-        // Structural evidence the wrapper (not the original) is installed: it
-        // still reports the original's source through the overridden toString,
-        // while its own arity is 0.
-        expect(installed.length).toBe(0);
+        // The wrapper reports the original's source through the overridden toString and the
+        // original's arity (DEC-119); the behavioural evidence below is what tells them apart.
+        expect(installed.length).toBe(1);
         expect(installed.toString()).toContain('test(message)');
 
         // Behavioural evidence: constraints actually fire. If __decorate had

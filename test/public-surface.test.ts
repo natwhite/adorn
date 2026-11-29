@@ -236,7 +236,10 @@ describe('Q-6: the whole value-export surface is pinned', () => {
     // 70 → 71: time-valued contracts (DEC-103/104) add ONE value export — the `TimeContracts` namespace (dates,
     // timestamps, durations, and the time comparison clauses). The `Contracts.time` facade group rides the
     // existing `Contracts` object; `TimeType`/`TimeRead`/`TimeBounds` are type-only.
-    const PINNED_VALUE_EXPORT_COUNT = 71;
+    //
+    // 71 → 72: the `@Defined()` parameter decorator (DEC-119), the type of a parameter adorn cannot type more
+    // precisely, since every parameter of a contracted method is typed.
+    const PINNED_VALUE_EXPORT_COUNT = 72;
 
     it('the root index exposes exactly the frozen number of value exports', () => {
         expect(Object.keys(adorn)).toHaveLength(PINNED_VALUE_EXPORT_COUNT);

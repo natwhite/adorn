@@ -38,10 +38,10 @@ describe('Log — wrapper identity (BUG-13)', () => {
         expect(Identified.prototype.computeThing.toString()).toContain('computeThing');
     });
 
-    it('still reports arity 0, which belongs to the factory (P1.6), not to this decorator', () => {
-        // Pinned rather than endorsed. Moving onto MethodDecoratorFactory buys `.name` and
-        // `toString`; `length` is deliberately not restored there yet, so it is unchanged here.
-        expect(Identified.prototype.computeThing.length).toBe(0);
+    it('reports the arity of the original, from the factory (DEC-119)', () => {
+        // MethodDecoratorFactory restores `.name`, `toString` and `length`, so a decorator stacked over
+        // this one (`@Validate()` over `@Log()`) reads the method's own parameter count.
+        expect(Identified.prototype.computeThing.length).toBe(2);
     });
 });
 
