@@ -68,6 +68,10 @@
     // `@swc/core`/`./types.cts`, unresolvable under this project's `node16` resolution) and must never reach
     // `dist/` or be type-checked by the library build — the same rule as `spike`/`tools`/`examples`.
     "tsup.config.ts",
+    // `adorn/eslint`'s rule tests: the typed RuleTester program (`fixtures/`) and its shared tester (which imports
+    // the dev-only `@typescript-eslint/rule-tester`). Test support, never shipped; tsconfig.test.json still checks them.
+    "addons/eslint/fixtures",
+    "addons/eslint/tester.ts",
     "**/*.test.ts"
   ]
 }

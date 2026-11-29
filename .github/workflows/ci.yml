@@ -77,6 +77,16 @@ jobs:
       - name: Build
         run: npm run build
 
+      # The typed contract lint (DEC-134, owner decision T7): `adorn/eslint`'s strict preset, loaded through the
+      # built `adorn/eslint` subpath, so it runs after Build. examples/ first (they teach style and pass with no
+      # opt-outs), then test/ (each deliberate violation carries a reason). Only these two folders are type-checked
+      # by a lint; `npm run lint` above stays non-typed (GAP-5).
+      - name: Contract lint (examples, typed strict)
+        run: npm run lint:contracts:examples
+
+      - name: Contract lint (test, typed strict)
+        run: npm run lint:contracts:test
+
       - name: Test
         run: npm test
 
