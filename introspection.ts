@@ -58,4 +58,5 @@ import './src/Contracts/object';
 import './src/Contracts/relation';
 import './src/Contracts/string';
 import './src/Contracts/time';
+import './src/Contracts/value';
 export type {ClauseLike} from './src/Contracts/normalise';
