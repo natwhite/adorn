@@ -109,7 +109,10 @@ export interface SequenceOptions {
     readonly numRuns?: number;
     /** Fix the seed to reproduce a run exactly. Omitted, fast-check picks one and it is reported. */
     readonly seed?: number;
-    /** The arbitrary for undecorated argument positions. Defaults to `fc.anything()` (broad by design, §8). */
+    /**
+     * The arbitrary for undecorated argument positions, and (without `undefined`) for a position whose only
+     * constraint is `@Defined()`. Defaults to `fc.anything()` (broad by design, §8).
+     */
     readonly gapFill?: Arbitrary<unknown>;
     /** Override the oracle for every command. Default is auto per command (postcondition when it has one). */
     readonly oracle?: OracleMode;
@@ -364,7 +367,7 @@ function buildCommand(
     // `length` and gap-fill each position (the `prepareFunctionRun` precedent for enabledness-only methods).
     let coverage: ParameterArbitrary[];
     if (entry) {
-        coverage = buildCoverage(entry);
+        coverage = buildCoverage(entry, gapFill);
     } else {
         const fn = proto ? (proto as Record<string | symbol, unknown>)[key] : undefined;
         const arity = typeof fn === 'function' ? fn.length : 0;

@@ -228,6 +228,23 @@ describe('a contract() around a contract() function is composed (F2c)', () => {
         expect(contractSnapshot(both)).toMatchObject({arity: 2, extraArgs: 'allow'});
     });
 
+    it('refuses a composition whose signature drops a required slot (FINAL2-A F1)', () => {
+        // Inner exact on two required slots, outer exact on one: argument 1 is always absent, and the inner wrapper
+        // refuses an absent one, so no call is accepted. The composed contract must not claim one.
+        const innerTwo = contract({params: [N.Finite(), N.Finite()]}, (a: number, b = 0) => a + b);
+        expect(() => contract({params: [N.Finite()]}, innerTwo)).toThrow(
+            /inner contract requires argument 1, but the composed signature takes at most 1 argument/,
+        );
+        // Outer allowing, on two required slots, around an inner exact one: the same, on the outer side.
+        const innerOne = contract({params: [N.Finite()]}, (a: number) => a);
+        expect(() => contract({params: [N.Finite(), N.Finite()], extraArgs: 'allow'}, innerOne)).toThrow(
+            /outer contract requires argument 1/,
+        );
+        // A dropped slot that absence satisfies (optional, or a stack accepting undefined) is still dropped.
+        const absentOk = contract({params: [N.Finite(), {descriptor: N.Finite(), optional: true}]}, innerOne);
+        expect(contractSnapshot(absentOk)).toMatchObject({arity: 1, extraArgs: 'refuse'});
+    });
+
     it('a position is optional only when undefined passes both sides', () => {
         const absentOk = defineConstraint({
             kind: 'generic',

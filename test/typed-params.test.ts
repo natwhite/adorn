@@ -17,6 +17,8 @@ import {
     Requires,
     Sensitive,
     setContractDiagnosticsEnabled,
+    setContractDiagnosticsSink,
+    flushContractDiagnostics,
     Time,
     Validate,
 } from '../index';
@@ -208,5 +210,72 @@ describe('the signature is the typed positions, never Function.length (DEC-119)'
         expect(new Svc().run('x', 2)).toBe('x2');
         expect(() => call(new Svc(), 'run', 'x', 2, 3)).toThrow(/Svc\.run takes at most 2 arguments/);
         expect(getParameterInstallFacts(Svc.prototype, 'run')).toMatchObject({signature: 2, arity: 0});
+    });
+});
+
+describe('install diagnostics (FINAL2-B F4, F5)', () => {
+    const withDiagnostics = (body: () => void): string[] => {
+        const messages: string[] = [];
+        setContractDiagnosticsEnabled(true);
+        setContractDiagnosticsSink(m => messages.push(m));
+        try {
+            body();
+            flushContractDiagnostics();
+        } finally {
+            setContractDiagnosticsSink(null);
+            setContractDiagnosticsEnabled(false);
+        }
+        return messages;
+    };
+
+    it('an untyped rest parameter past the signature is reported, naming it', () => {
+        const messages = withDiagnostics(() => {
+            @Contract()
+            class Svc {
+                run(@NotEmpty() a: string, ...rest: number[]) {
+                    return a + rest.length;
+                }
+            }
+            expect(new Svc().run('x')).toBe('x0');
+            expect(() => call(new Svc(), 'run', 'x', 1)).toThrow(/Svc\.run takes at most 1 argument/);
+        });
+        expect(messages.join('\n')).toMatch(/Svc\.run: rest parameter '\.\.\.rest' has no type/);
+    });
+
+    it('a typed rest position is not reported', () => {
+        const messages = withDiagnostics(() => {
+            @Contract()
+            class Svc {
+                run(@NotEmpty() a: string, @Defined() ...rest: unknown[]) {
+                    return a + rest.length;
+                }
+            }
+            expect(new Svc().run('x', 1)).toBe('x1');
+        });
+        expect(messages.join('\n')).not.toMatch(/rest parameter/);
+    });
+
+    it('an install error leaves no "not annotated with @Contract()" warning behind', () => {
+        const messages = withDiagnostics(() => {
+            expect(() => {
+                @Contract()
+                class Broken {
+                    run(@NotEmpty() a: string, b: number) {
+                        return a + b;
+                    }
+                }
+                return Broken;
+            }).toThrow(/untyped parameter/);
+            expect(() => {
+                class BrokenToo {
+                    @Validate()
+                    run(@NotEmpty() a: string, b: number) {
+                        return a + b;
+                    }
+                }
+                return BrokenToo;
+            }).toThrow(/untyped parameter/);
+        });
+        expect(messages.join('\n')).not.toMatch(/NOT being enforced/);
     });
 });

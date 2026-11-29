@@ -24,7 +24,7 @@ import {
     ValueContracts,
 } from '../index';
 import {contractDiff, contractSnapshot} from '../introspection';
-import {recordPrecondition} from '../src/Core/ContractRegistry';
+import {getParameterInstallFacts, recordPrecondition} from '../src/Core/ContractRegistry';
 
 const ok = (f: () => unknown): boolean => {
     try {
@@ -170,7 +170,8 @@ describe('what was installed, not what the registry holds later (DEC-120, F2b)',
             }
             return Svc;
         }).toThrow(
-            /a return constraint \(@Returns\) was recorded for Svc\.m after its contract was installed/,
+            // Nothing was installed (a nullary method with no other clause): sealed, so the message says when.
+            /a return constraint \(@Returns\) was recorded for Svc\.m after @Validate\(\) ran,/,
         );
         // Below @Validate() it is enforced.
         class Below {
@@ -181,6 +182,19 @@ describe('what was installed, not what the registry holds later (DEC-120, F2b)',
             }
         }
         expect(ok(() => new Below().m(1))).toBe(false);
+    });
+
+    it('an install that throws records no install facts (FINAL2-A F2)', () => {
+        class Locked {
+            m(@GreaterThan(0) a: number) {
+                return a;
+            }
+        }
+        Object.defineProperty(Locked.prototype, 'm', {configurable: false});
+        expect(() => Contract()(Locked)).toThrow(/non-configurable/);
+        // Nothing was installed, so nothing may claim it was: the snapshot reads the method as never installed.
+        expect(getParameterInstallFacts(Locked.prototype, 'm')).toBeUndefined();
+        expect(contractSnapshot(Locked.prototype, 'm')).toMatchObject({extraArgs: 'unknown'});
     });
 
     it('a clause recorded on a subclass that inherits an installed method is not in its snapshot', () => {

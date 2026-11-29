@@ -130,6 +130,18 @@ describe('a TypeScript default value is implicitly optional (job-agent 2.1)', ()
         expect(a.detect('x')).toBe('x@30000'); // defaulted timeout still optional
     });
 
+    it('the tool schema leaves an inferred-optional position out of `required` (FINAL2-B F3)', () => {
+        @Contract()
+        class D {
+            n(@GreaterThanEqual(0) a: number, @GreaterThanEqual(0) b = 3): number {
+                return a + b;
+            }
+        }
+        // Enforcement skips an `undefined` `b` (DEC-086), so the schema must not require it (DEC-029).
+        expect(new D().n(1)).toBe(4);
+        expect(toolSchemaForMethod(D, 'n').required).toEqual(['a']);
+    });
+
     it('a required argument passed `undefined` still throws — and the message says so (2.1 + 2.4)', () => {
         @Contract()
         class Svc {

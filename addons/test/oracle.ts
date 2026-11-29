@@ -244,7 +244,10 @@ export interface FuzzOptions {
     readonly numRuns?: number;
     /** Fix the seed to reproduce a run exactly. Omitted, fast-check picks one and it is reported. */
     readonly seed?: number;
-    /** The arbitrary for undecorated positions. Defaults to `fc.anything()` — broad by design (§8). */
+    /**
+     * The arbitrary for undecorated positions, and (without `undefined`) for a position whose only constraint is
+     * `@Defined()`. Defaults to `fc.anything()` — broad by design (§8).
+     */
     readonly gapFill?: Arbitrary<unknown>;
     /**
      * Override the oracle. Default is **auto**: `'postcondition'` when the method has any effective
@@ -481,7 +484,7 @@ function prepareRun(options: FuzzOptions): PreparedRun {
                 className,
                 methodName,
                 isStatic,
-                buildCoverage(entry),
+                buildCoverage(entry, gapFill),
                 `${className}.${methodName} is an instance method — pass \`subject: () => new ${className}(...)\``,
                 [],
                 'weak-invariant',
@@ -489,7 +492,7 @@ function prepareRun(options: FuzzOptions): PreparedRun {
         };
     }
 
-    const coverage = buildCoverage(entry);
+    const coverage = buildCoverage(entry, gapFill);
 
     // A declined position means we cannot produce precondition-valid inputs for the whole tuple.
     const declinedPosition = coverage.find(plan => plan.declined);
@@ -644,15 +647,7 @@ function prepareFunctionRun(fn: Function, options: FuzzFunctionOptions): Prepare
             coverage.push(arbitraryForParameter([], index));
             continue;
         }
-        const untyped = slot.stack.every(d => d.constraint === 'defined');
-        const plan: ParameterArbitrary = untyped
-            ? {
-                  ...arbitraryForParameter([], index),
-                  arbitrary: gapFill.filter(v => v !== undefined),
-                  constraints: slot.stack.map(d => d.constraint),
-                  note: 'Defined(): gap-filled, undefined excluded',
-              }
-            : arbitraryForParameter(slot.stack, index);
+        const plan = planForPosition(slot.stack, index, gapFill);
         coverage.push(slot.optional ? makeOptional(plan) : plan);
     }
 
@@ -1282,9 +1277,10 @@ export async function withPostconditionProbeAsync<T>(active: boolean, run: () =>
 /**
  * Build the per-position coverage plan for a method. `entry.contract.params` describes every position
  * the registry knows — including undecorated ones the adapter named (BUG-14/Q-10) — so a position with
- * no constraints becomes a `gap-fill`, and one the registry never saw at all is filled positionally.
+ * no constraints becomes a `gap-fill`, and one the registry never saw at all is filled positionally. A
+ * position whose stack is only `@Defined()` takes `gapFill` without `undefined` ({@link planForPosition}).
  */
-export function buildCoverage(entry: ClassMethodContract): ParameterArbitrary[] {
+export function buildCoverage(entry: ClassMethodContract, gapFill: Arbitrary<unknown>): ParameterArbitrary[] {
     const params = entry.contract.params;
     let highest = -1;
     params.forEach(p => {
@@ -1299,7 +1295,7 @@ export function buildCoverage(entry: ClassMethodContract): ParameterArbitrary[] 
     for (let index = 0; index <= highest; index++) {
         const match = params.filter(p => p.index === index)[0];
         const constraints: ReadonlyArray<ConstraintDescriptor> = match ? match.constraints : [];
-        const plan = arbitraryForParameter(constraints, index, match ? match.name : undefined);
+        const plan = planForPosition(constraints, index, gapFill, match ? match.name : undefined);
         // `@Optional` (DEC-051): an effective-optional position is satisfied by an ABSENT (`undefined`)
         // argument, so the generator must sometimes produce absence to exercise the optional path — and
         // the installed wrapper's guard (which this run's real method carries) simply skips an absent
@@ -1311,6 +1307,27 @@ export function buildCoverage(entry: ClassMethodContract): ParameterArbitrary[] 
         );
     }
     return coverage;
+}
+
+/**
+ * One position's generation plan, the same on the method, sequence and function paths. A non-empty stack that
+ * is only `Defined()` (a value adorn cannot type) takes `gapFill`, without `undefined`: the caller says what
+ * such a value looks like. Any other stack generates from its descriptors.
+ */
+export function planForPosition(
+    stack: ReadonlyArray<ConstraintDescriptor>,
+    index: number,
+    gapFill: Arbitrary<unknown>,
+    name?: string,
+): ParameterArbitrary {
+    const definedOnly = stack.length > 0 && stack.every(d => d.constraint === 'defined');
+    if (!definedOnly) return arbitraryForParameter(stack, index, name);
+    return {
+        ...arbitraryForParameter([], index, name),
+        arbitrary: gapFill.filter(v => v !== undefined),
+        constraints: stack.map(d => d.constraint),
+        note: 'Defined(): gap-filled, undefined excluded',
+    };
 }
 
 /**

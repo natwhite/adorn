@@ -2291,14 +2291,17 @@ export function sealMethod(target: ContractTarget, key: MethodKey): void {
  * never enforced. With `@Validate()` that is a method decorator written ABOVE it, which runs after it.
  */
 export function assertNotInstalled(target: ContractTarget, key: MethodKey, what: string): void {
-    if (!isMethodInstalled(target, key) && sealedByTarget.get(target)?.has(key) !== true) return;
+    const installed = isMethodInstalled(target, key);
+    if (!installed && sealedByTarget.get(target)?.has(key) !== true) return;
+    // A sealed method has no contract installed: `@Validate()` found nothing and installed nothing (FINAL2-B F6).
+    const when = installed ? 'after its contract was installed' : 'after @Validate() ran';
     const owner =
         typeof target === 'function'
             ? (target as Function).name
             : ((target as {constructor?: Function}).constructor?.name ?? '');
     const member = typeof key === 'symbol' ? key.toString() : String(key);
     throw new TypeError(
-        `adorn: ${what} was recorded for ${owner ? `${owner}.` : ''}${member} after its contract was installed, ` +
+        `adorn: ${what} was recorded for ${owner ? `${owner}.` : ''}${member} ${when}, ` +
             'so it would be stated and never enforced (DEC-120).\n' +
             '  A method decorator written ABOVE @Validate() runs after it: move it below @Validate(), or drop ' +
             '@Validate() and put @Contract() on the class, which installs after every member decorator.',

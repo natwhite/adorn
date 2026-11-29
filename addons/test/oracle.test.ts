@@ -8,7 +8,14 @@
  */
 
 import {Contract} from '../../src/Adapters/legacy/ContractInstaller';
-import {Between, GreaterThanEqual, Integer, NotEmpty} from '../../src/ParameterDecorators/Constraints';
+import * as fc from 'fast-check';
+import {
+    Between,
+    Defined,
+    GreaterThanEqual,
+    Integer,
+    NotEmpty,
+} from '../../src/ParameterDecorators/Constraints';
 import {Enforce} from '../../src/FieldDecorators/Enforce';
 import {resetConfiguration} from '../../src/Core/Configuration';
 import {fuzzClass, fuzzMethod} from './oracle';
@@ -240,5 +247,31 @@ describe('fuzzClass fuzzes both bands of a class', () => {
 
         const withSubject = fuzzClass(Mixed, {subject: () => new Mixed()});
         expect(withSubject.every(r => !r.declined)).toBe(true);
+    });
+});
+
+describe('gapFill — a @Defined() position takes it, without undefined (FINAL2-B F1)', () => {
+    it('a Defined() parameter takes gapFill on the method path, as on the function path', () => {
+        const seen: unknown[] = [];
+        @Contract()
+        class Sized {
+            size(@Defined() m: Map<unknown, unknown>): number {
+                seen.push(m);
+                return m.size;
+            }
+        }
+
+        const result = fuzzMethod({
+            target: Sized,
+            method: 'size',
+            subject: () => new Sized(),
+            numRuns: 20,
+            gapFill: fc.oneof(fc.constant(new Map()), fc.constant(undefined)),
+        });
+
+        expect(result.passed).toBe(true);
+        expect(seen.length).toBeGreaterThan(0);
+        expect(seen.every(v => v instanceof Map)).toBe(true);
+        expect(result.coverage[0].constraints).toEqual(['defined']);
     });
 });

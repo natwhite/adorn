@@ -264,7 +264,7 @@ describe('the @Validate() + @Ensures() ordering caveat (plan B §5, characteriza
                 }
             }
             return ReversedBare;
-        }).toThrow(/after its contract was installed/);
+        }).toThrow(/after @Validate\(\) ran/); // nothing was installed, so the message does not say it was
     });
 });
 

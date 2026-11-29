@@ -83,7 +83,10 @@ A build-time linter that cross-checks the two is a plausible future, but is not 
 - **A call may not pass more arguments than the signature declares** (DEC-115). An installed method's signature
   is its typed positions: one past the highest, inherited types included. `Function.length` never sets it, so a
   wrapping decorator (`@Validate()` over `@Time()`, or another library's `(...args)` wrapper) does not change it;
-  adorn's own wrappers report the original's `length`. A call past it is refused before the body, caller-blamed,
+  adorn's own wrappers report the original's `length`. One thing such a wrapper does change: a typed position at
+  or past the wrapped function's `length` reads as a default parameter (DEC-086), and a `(...args)` wrapper
+  reports `0`, so under one every typed position accepts `undefined` (and the tool schema's `required` drops
+  it, to match); the snapshot records those positions as optional. A call past the signature is refused before the body, caller-blamed,
   with the facts `{constraint: 'signature.arity', params: {max}}`; a trailing `undefined` is not counted. So an
   untyped default parameter, `detect(@GreaterThanEqual(0) page: number, timeoutMs = 30_000)`, is past the
   signature: `detect(1)` works and `detect(1, 5_000)` is refused, and installing it reports a development
