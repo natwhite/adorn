@@ -130,7 +130,7 @@ export default tseslint.config(
     {
         // Tests and the demo legitimately do things production code should not: reach into
         // internals to characterize them, log to the console, declare throwaway shapes.
-        files: ['**/*.test.ts', 'test/**/*.ts', 'examples/**/*.ts'],
+        files: ['**/*.test.ts', 'test/**/*.ts', 'examples/**/*.ts', 'scripts/**/*.ts'],
         rules: {
             '@typescript-eslint/no-explicit-any': 'off',
             '@typescript-eslint/no-empty-function': 'off',

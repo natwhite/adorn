@@ -53,6 +53,9 @@
     // NOT library code and must never reach `dist/` or the runtime export surface — same rule as
     // `spike/` and `examples/`. It is typechecked by tsconfig.test.json and tested by jest.
     "tools",
+    // `scripts/` holds repo tooling (the docs check, the soundness harness run through ts-node), never library
+    // code: it must not reach `dist/`. tsconfig.test.json typechecks it.
+    "scripts",
     // `addons/otel` and `addons/test` are now BUILT into `dist/` as opt-in SUBPATH exports (`adorn/otel`,
     // `adorn/test`) — DEC-073 / voice-agent L7. They were formerly excluded. The isolation guarantee is
     // UNCHANGED in substance: `@opentelemetry/*` and `fast-check` stay optional PEER deps and never enter the

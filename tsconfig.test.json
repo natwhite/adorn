@@ -21,7 +21,10 @@
     "tools/**/*.ts",
     // `addons/` (the `@adorn/test` fuzzing add-on) is excluded from the library build but must
     // typecheck. Its tests run under jest; this keeps `npm run typecheck` covering it too.
-    "addons/**/*.ts"
+    "addons/**/*.ts",
+    // `scripts/soundness/` (the contractDiff / fragmentImplies soundness harness) runs through ts-node and is
+    // never built, but must typecheck; a slice of it runs under jest (`test/soundness-smoke.test.ts`).
+    "scripts/**/*.ts"
   ],
   "exclude": ["node_modules", "dist"]
 }

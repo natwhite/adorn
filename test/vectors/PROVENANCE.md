@@ -6,7 +6,7 @@ Two kinds of file live here: files adorn owns, and files copied byte for byte fr
 
 | File             | What it pins                                                                                              |
 | ---------------- | --------------------------------------------------------------------------------------------------------- |
-| `verdict.json`   | The verdict a call gets from a contract: band order, the body arm, blame, facts, `capture`/`old` (DEC-111) |
+| `verdict.json`   | The verdict a call gets from a contract: band order, the body arm, blame, facts, `capture`/`old` (DEC-111), the signature (DEC-115), optional slots (DEC-118), object exactness (DEC-114/116) |
 | `relations.json` | Relation semantics: structural `Equal`, `NaN`, ordering, missing paths, connectives (DEC-098, DEC-111)    |
 
 adorn owns these files and changes them with its own DECs; each carries a `format` and a `version`. Another

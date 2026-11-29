@@ -549,12 +549,23 @@ function runAllPaths(c: VerdictCase): Partial<Record<PathName, Observed>> {
             }
             if (once.facts) {
                 // Facts are value-free whatever the disclosure (DEC-035): opting in to values in messages
-                // must not change them.
+                // must not change them. The one exception is a caller-supplied key on the path (DEC-121): it is
+                // `[REDACTED]` by default and disclosed under 'all', so those segments are compared masked.
                 const previous = getValueDisclosure();
                 setValueDisclosure('all');
                 try {
                     const where = `${c.id} checked facts under disclosure`;
-                    expect({where, facts: runChecked(c, 'first').facts}).toEqual({where, facts: once.facts});
+                    const disclosed = runChecked(c, 'first').facts;
+                    const masked =
+                        disclosed?.path && once.facts.path
+                            ? {
+                                  ...disclosed,
+                                  path: disclosed.path.map((segment, i) =>
+                                      once.facts?.path?.[i] === '[REDACTED]' ? '[REDACTED]' : segment,
+                                  ),
+                              }
+                            : disclosed;
+                    expect({where, facts: masked}).toEqual({where, facts: once.facts});
                 } finally {
                     setValueDisclosure(previous);
                 }

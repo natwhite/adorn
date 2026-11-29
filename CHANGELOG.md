@@ -6,6 +6,39 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Added
+
+- **Verdict vectors: an `exactness` group** (`test/vectors/verdict.json`, DEC-114/116). Five additive cases, run on
+  all three paths: an exact `Fields` (and so a `@Shape`, stored as the same descriptor) refusing an undeclared key at
+  that key, with the key's name `[REDACTED]` in the facts (DEC-121); a declared field's failure reported before an
+  undeclared key; an absent optional key not counted as extra; `extra: 'allow'` passing; and an open outer object
+  over an exact nested one. Existing case ids and the file's version are unchanged.
+- **A soundness harness for `contractDiff` and `fragmentImplies`** (`scripts/soundness/`, `npm run soundness`;
+  repo tooling, not shipped). The 0.4.0 release review's fuzzers, made deterministic and given one runner: seven
+  fuzzers generate contract pairs (every extraArgs mode, `contract()`, specs, decorated and inherited methods,
+  nesting, `Fields`/`@Shape`, `trust: 'assert'`) and descriptor stacks, and hold every `compatible` and `implies`
+  against the real enforcing wrappers and predicates. Seeds are arguments, a summary table is printed, repro lines go
+  to `scripts/soundness/findings/`, and the run exits 1 on any false `compatible` or false `implies`. A seeded
+  slice runs in jest (`test/soundness-smoke.test.ts`).
+
+### Fixed
+
+- **`fuzzMethod`/`fuzzClass`/`fuzzSequence` honour `@Optional()` fields in the invariant re-check** (`adorn/test`).
+  An optional field left `undefined` after a call was reported as an `invariant-violation`, though the field
+  accessor admits `undefined` there (DEC-116). The re-check now reads the same required-wins rule the accessor does.
+- **Fuzz reports name a `@Defined()` position as typed** (`adorn/test`). `formatFuzzReport` and
+  `formatSequenceReport` described a position typed only `Defined()` as gap-filled and "undecorated"; it now reads
+  `typed Defined() (any value except undefined) — drawn from gapFill, undefined excluded`. Generation is unchanged.
+
+### Documentation
+
+- **0.4.0 note on forwarding wrappers** (DEC-115, DEC-119). The 0.4.0 entries say a trailing `undefined` is not
+  counted against the signature; precisely, the whole trailing run of explicit `undefined` arguments is left out.
+  So an `(...args)` wrapper that forwards `inner(a, undefined, undefined)` to a one-parameter method or `contract()`
+  passes the signature check, as `inner(a)` would. A body that reads `arguments.length` still sees the difference.
+- `docs/TESTING-EXTENSIONS.md` no longer says a validating subclass avoids the static-`#private` trap: neither a
+  subclass nor a Proxy does (`docs/research/ctor-design.md` §2.1).
+
 ### Changed
 
 - **`adorn/test` generates the named formats, literal text and time values** (DEC-122). `Format(...)`'s named

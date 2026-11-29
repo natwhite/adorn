@@ -287,7 +287,8 @@ function renderCoverage(coverage: ReadonlyArray<ParameterArbitrary>, indent: str
  * Phrase a position's strategy, including the Q-3 caveat for gap-filled positions: an undecorated
  * position and one guarded only by a hand-written `CreateSimpleDecorator` closure are indistinguishable
  * to the registry (SMELL-14), so both surface here as "gap-filled", and the report says so rather than
- * pretending the closure case was covered.
+ * pretending the closure case was covered. A position typed only `Defined()` also draws from `gapFill`, but
+ * it is declared, so it is named as typed.
  */
 function describeStrategy(plan: ParameterArbitrary): string {
     switch (plan.strategy) {
@@ -305,6 +306,11 @@ function describeStrategy(plan: ParameterArbitrary): string {
                     : '')
             );
         case 'gap-fill':
+            // A position typed only `Defined()` (DEC-117/118) is declared, not undecorated: adorn cannot type
+            // its value, so it draws from `gapFill` with `undefined` excluded, and the report says that.
+            if (plan.constraints.length > 0) {
+                return 'typed Defined() (any value except undefined) — drawn from gapFill, undefined excluded';
+            }
             return (
                 'gap-filled with a broad arbitrary — NOT contract-generated (undecorated, or a ' +
                 'hand-written closure invisible to the registry — the Q-3 floor)'
