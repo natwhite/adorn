@@ -30,6 +30,7 @@ import {
     defineConstraint,
     JsonObject,
     JsonValue,
+    nestLocation,
     Predicate,
     SerializedConstraint,
 } from '../Core/Descriptor';
@@ -79,14 +80,8 @@ export const dictionaryConstraint = defineConstraint<DictionaryParams>({
             if (!isPlainObjectValue(value)) return undefined; // container gate → root, no sub-path
             for (const key of Object.keys(value)) {
                 if (!pred(value[key])) {
-                    const sub = deeper ? deeper(value[key]) : undefined;
-                    return sub
-                        ? {
-                              path: [key, ...(sub.path ?? [])],
-                              expected: sub.expected ?? inner.describe(),
-                              ...(sub.rejectedBy ? {rejectedBy: sub.rejectedBy} : {}),
-                          }
-                        : {path: [key], expected: inner.describe(), rejectedBy: inner.toJSON()};
+                    // A dictionary key is the caller's, not the schema's: an input key (DEC-121).
+                    return nestLocation(key, true, inner, deeper ? deeper(value[key]) : undefined);
                 }
             }
             return undefined;
@@ -314,29 +309,23 @@ export const fieldsConstraint = defineConstraint<FieldsParams>({
                 }
                 for (const descriptor of descriptors) {
                     if (!descriptor.predicate(value[name])) {
+                        // A declared field name is schema, not caller data: never an input key (DEC-121).
                         const sub = descriptor.locate ? descriptor.locate(value[name]) : undefined;
-                        return sub
-                            ? {
-                                  path: [name, ...(sub.path ?? [])],
-                                  expected: sub.expected ?? descriptor.describe(),
-                                  ...(sub.rejectedBy ? {rejectedBy: sub.rejectedBy} : {}),
-                              }
-                            : {
-                                  path: [name],
-                                  expected: descriptor.describe(),
-                                  rejectedBy: descriptor.toJSON(),
-                              };
+                        return nestLocation(name, false, descriptor, sub);
                     }
                 }
             }
             // Every declared field holds; an exact object's first extra key, in own-key order, is the refusal.
-            // `rejectedBy` is this descriptor itself (its toJSON): the rule that refused is the exactness.
+            // `rejectedBy` is this descriptor itself (its toJSON): the rule that refused is the exactness. The
+            // key's NAME is the caller's (DEC-121), so it is an input key: emissions redact it (`expected`
+            // names it for the local `Verify.check` result only; no value-free record carries `expected`).
             const extra = exact ? firstExtraKey(value, declared) : undefined;
             if (extra !== undefined) {
                 return {
                     path: [extra],
                     expected: `no field '${extra}' (${exactPhrase})`,
                     rejectedBy: {kind: 'generic', constraint: 'fields', params},
+                    inputKeys: [0],
                 };
             }
             return undefined;
@@ -492,7 +481,8 @@ function normalizeFieldSpec(name: string, spec: FieldSpec): SerializedField {
  * (DEC-007 ordering: decorate `FieldClass` first, earlier in module order) and builds the same data a
  * `Fields({...})` literal over those fields would, so the two are one stored form, one schema and one
  * implication reading. The key set is the class's *declared* fields: every instance field that carries a
- * field constraint (`@Enforce.*`, `@CreateFieldDecorator(...)`), base classes' first (DEC-021). A field with
+ * field constraint (`@Enforce.*`, `@CreateFieldDecorator(...)`), inherited ones included (DEC-021), in
+ * `getFieldContractsForClass` order: the class's own fields first, then each base class's. A field with
  * no decorator leaves no data and is not part of the shape; declare it with a type, e.g.
  * `@CreateFieldDecorator(Contracts.string.str())`. A field also marked `@Optional()` may be absent.
  *

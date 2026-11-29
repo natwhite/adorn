@@ -80,12 +80,12 @@ import {
     registerContractedClass,
     sealMethod,
 } from '../../Core/ContractRegistry';
-import {ConstraintDescriptor, localizeRejection} from '../../Core/Descriptor';
+import {ConstraintDescriptor, localizeRejection, redactInputKeys} from '../../Core/Descriptor';
 import {detectUnsatisfiableStack} from '../../Core/unsatisfiable';
 import {shouldDiscloseValue} from '../../Core/redaction';
 import {evaluatePostconditions, postconditionMessage} from '../../Core/Postconditions';
 import {captureOldState} from '../../Core/prestate';
-import {clauseIdentity} from '../../Core/relations';
+import {argumentsReferenced, clauseIdentity} from '../../Core/relations';
 import {evaluatePreconditions, preconditionMessage} from '../../Core/Preconditions';
 import {evaluateEnabledness, enablednessMessage} from '../../Core/Enabledness';
 import {
@@ -409,6 +409,7 @@ function recordInstalled(
     returns: ReadonlyArray<ConstraintDescriptor>,
     trust: ContractTrust,
 ): void {
+    refuseReadsPastSignature(host, key, plan, pres, posts);
     const contract = getEffectiveContract(host, key);
     recordParameterInstallFacts(host, key, {
         arity: plan.arity,
@@ -426,6 +427,41 @@ function recordInstalled(
             outputTrust: POSTCONDITION_TRUST,
         },
     });
+}
+
+/**
+ * Refuse, at install, a reified `@Requires`/`@Ensures` relation that reads an argument past an exact signature
+ * (DEC-119, mirroring DEC-118's rule for `contract()`). Under `extraArgs: 'refuse'` such an argument is `undefined`
+ * in every accepted call, so the clause is decided by absence alone. A closure clause cannot be read, and a
+ * consumer's relation reports no references, so only the built-in vocabulary is checked.
+ */
+function refuseReadsPastSignature(
+    host: object,
+    key: MethodKey,
+    plan: ParameterPlan,
+    pres: ReadonlyArray<Precondition>,
+    posts: ReadonlyArray<Postcondition>,
+): void {
+    if (plan.extraArgs !== 'refuse') return;
+    const max = plan.signature;
+    const bands: ReadonlyArray<[string, ReadonlyArray<Precondition | Postcondition>]> = [
+        ['@Requires', pres],
+        ['@Ensures', posts],
+    ];
+    for (const [band, clauses] of bands) {
+        for (const clause of clauses) {
+            if (!clause.relation) continue;
+            const past = argumentsReferenced(clause.relation).find(i => i >= max);
+            if (past === undefined) continue;
+            const member = typeof key === 'symbol' ? key.toString() : String(key);
+            throw new TypeError(
+                `adorn: a ${band} clause on ${ownerNameOf(host)}.${member} reads Arg(${past}), but the method's signature ` +
+                    `has ${max} typed parameter${max === 1 ? '' : 's'} and refuses extra arguments, so that argument is ` +
+                    `undefined in every call it accepts (DEC-115, DEC-119). Type parameter ${past}, or opt out with ` +
+                    "@Contract({extraArgs: 'allow'}).",
+            );
+        }
+    }
 }
 
 /**
@@ -694,14 +730,15 @@ function checkReturnConstraints(
         // groupable as a precondition's — the O1b payoff. Emitted before the policy, as a side-channel.
         if (observe) {
             // Where a compositional return refused, and which inner rule refused there (DEC-060, DEC-099).
-            const {path, rejectedBy} = localizeRejection(descriptor, result);
+            // A caller-supplied key on the path is redacted under the same switch as the value (DEC-121).
+            const {path, rejectedBy, inputKeys} = localizeRejection(descriptor, result);
             observe(
                 {
                     constraint: descriptor.constraint,
                     kind: descriptor.kind,
                     params: descriptor.params,
                     expectation: descriptor.describe(),
-                    ...(path ? {path} : {}),
+                    ...(path ? {path: redactInputKeys(path, inputKeys, shouldDiscloseValue(false))} : {}),
                     ...(path && rejectedBy ? {rejectedBy} : {}),
                     parameterName: 'return value',
                     parameterIndex: RETURN_INDEX,

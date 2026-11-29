@@ -76,7 +76,10 @@ A build-time linter that cross-checks the two is a plausible future, but is not 
   parameter without typing it, so `@Optional() @Defined() tag?: string` is the spelling of "any value, or absent".
   This holds for a method that carries only `@Requires`, `@Ensures`, `@Returns` or `@EnabledWhen` too. Installing a
   method throws, naming the parameter, when a position between typed ones is untyped, when a marker names an
-  untyped position, or when the method's own `Function.length` counts an untyped parameter.
+  untyped position, or when the method's own `Function.length` counts an untyped parameter. As for `contract()`
+  (DEC-118), it also refuses a required parameter after an optional one (a caller can omit only trailing
+  arguments), and, unless the class opts out with `extraArgs: 'allow'`, a `@Requires`/`@Ensures` relation that
+  reads `Arg(i)` past the typed parameters.
 - **A call may not pass more arguments than the signature declares** (DEC-115). An installed method's signature
   is its typed positions: one past the highest, inherited types included. `Function.length` never sets it, so a
   wrapping decorator (`@Validate()` over `@Time()`, or another library's `(...args)` wrapper) does not change it;

@@ -285,6 +285,22 @@ export function arbitraryForConstraint(descriptor: ConstraintDescriptor, depth =
                 'the single literal',
             );
 
+        // --- any value but undefined, and a function (DEC-117) ------------------
+        case 'defined':
+            return {
+                strategy: 'parametric',
+                arbitrary: fc.anything().filter(descriptor.predicate),
+                constraint,
+                note: 'fc.anything() without undefined',
+            };
+        case 'function':
+            return {
+                strategy: 'parametric',
+                arbitrary: fc.func(fc.anything()).filter(descriptor.predicate),
+                constraint,
+                note: 'fc.func over fc.anything() results',
+            };
+
         // --- composition, recursive: null and objects (DEC-050/055/056) --------
         case 'nullable': {
             if (depth >= MAX_COMPOSITE_DEPTH) return declinedDepth(constraint);

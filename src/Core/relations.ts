@@ -52,45 +52,65 @@ type JsonRecord = {readonly [key: string]: JsonValue};
 const asRecord = (value: JsonValue | undefined): JsonRecord | undefined =>
     value !== null && typeof value === 'object' && !Array.isArray(value) ? (value as JsonRecord) : undefined;
 
-/** The root of an operand position, when it holds a reference `{ref: [root, ...]}`; a `{value}` holds none. */
-function operandRoot(operand: JsonValue | undefined, found: Set<string>): void {
+/** The reference an operand position holds (`{ref: [root, ...]}`); a `{value}` holds none. */
+function operandRef(operand: JsonValue | undefined, onRef: (ref: ReadonlyArray<JsonValue>) => void): void {
     const ref = asRecord(operand)?.ref;
-    if (Array.isArray(ref) && typeof ref[0] === 'string') found.add(ref[0]);
+    if (Array.isArray(ref)) onRef(ref);
 }
 
 /**
- * The binding roots a serialised clause refers to. Only the operand and child-clause positions of the
- * built-in constraints are walked (`relation.compare` and `relation.time` left/right, `relation.satisfies` operand,
+ * Every reference a serialised clause holds. Only the operand and child-clause positions of the built-in
+ * constraints are walked (`relation.compare` and `relation.time` left/right, `relation.satisfies` operand,
  * `relation.all`/`any` clauses, `relation.not` clause, `relation.implies` if/then), recursing through
  * serialised children. A `{value}` literal is data, never a reference, and a constraint adorn does not own
  * (a consumer's, or the value descriptor inside `Satisfies`) reports none: its params are its own.
  */
-function rootsReferenced(clause: JsonValue | undefined, found: Set<string>): Set<string> {
+function walkRefs(clause: JsonValue | undefined, onRef: (ref: ReadonlyArray<JsonValue>) => void): void {
     const node = asRecord(clause);
     const params = asRecord(node?.params);
-    if (!node || !params) return found;
+    if (!node || !params) return;
     switch (node.constraint) {
         case 'relation.compare':
         case 'relation.time':
-            operandRoot(params.left, found);
-            operandRoot(params.right, found);
+            operandRef(params.left, onRef);
+            operandRef(params.right, onRef);
             break;
         case 'relation.satisfies':
-            operandRoot(params.operand, found);
+            operandRef(params.operand, onRef);
             break;
         case 'relation.all':
         case 'relation.any':
-            if (Array.isArray(params.clauses)) params.clauses.forEach(c => rootsReferenced(c, found));
+            if (Array.isArray(params.clauses)) params.clauses.forEach(c => walkRefs(c, onRef));
             break;
         case 'relation.not':
-            rootsReferenced(params.clause, found);
+            walkRefs(params.clause, onRef);
             break;
         case 'relation.implies':
-            rootsReferenced(params.if, found);
-            rootsReferenced(params.then, found);
+            walkRefs(params.if, onRef);
+            walkRefs(params.then, onRef);
             break;
     }
+}
+
+/** The binding roots a serialised clause refers to. */
+function rootsReferenced(clause: JsonValue | undefined, found: Set<string>): Set<string> {
+    walkRefs(clause, ref => {
+        if (typeof ref[0] === 'string') found.add(ref[0]);
+    });
     return found;
+}
+
+/**
+ * The argument positions a reified clause reads (`Arg(i)`, at any depth of the built-in vocabulary), ascending.
+ * A consumer's relation reports none: its params are its own, so what it reads is not data adorn can see.
+ */
+export function argumentsReferenced(relation: ConstraintDescriptor<ConstraintParams, unknown>): number[] {
+    const found = new Set<number>();
+    const {constraint, params} = relation.toJSON();
+    walkRefs({constraint, params}, ref => {
+        if (ref[0] === 'args' && typeof ref[1] === 'number') found.add(ref[1]);
+    });
+    return [...found].sort((a, b) => a - b);
 }
 
 function checkRoots(

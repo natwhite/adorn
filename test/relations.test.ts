@@ -13,7 +13,7 @@ import {
     constraintFromJSON,
     Contract,
     Contracts,
-    Defined,
+    Defined as DefinedParam,
     defineConstraint,
     Ensures,
     NumberContracts,
@@ -27,6 +27,7 @@ import {documentClass, renderMarkdown} from '../schema';
 import {getObservationSink} from '../observe';
 import type {ObservationEvent} from '../observe';
 import {resetConfiguration} from '../src/Core/Configuration';
+import {Defined} from '../src/Contracts/value';
 
 beforeEach(resetConfiguration);
 
@@ -249,7 +250,7 @@ describe('contract() and contract.checked', () => {
     it('enforces a relational precondition, with its id and its relation as the verdict facts', () => {
         const checked = contract.checked(
             {
-                params: [null, null],
+                params: [Defined(), Defined()],
                 requires: [{relation: R.LessThanEqual(R.Arg(1), R.Arg(0, 'balance')), id: 'covers'}],
             },
             transfer,
@@ -269,7 +270,7 @@ describe('contract() and contract.checked', () => {
 
     it('enforces a bare relational postcondition and throws its description', () => {
         const wrong = contract(
-            {params: [null], ensures: [R.LessThan(R.Result(), R.Arg(0, 'balance'))]},
+            {params: [Defined()], ensures: [R.LessThan(R.Result(), R.Arg(0, 'balance'))]},
             (a: {balance: number}) => a.balance + 1,
         );
         expect(() => wrong({balance: 1})).toThrow('Postcondition not met (result < args[0].balance)');
@@ -281,7 +282,7 @@ describe('contract() and contract.checked', () => {
             return box.raw;
         };
         const spec = {
-            params: [null],
+            params: [Defined()],
             ensures: [
                 {
                     relation: R.Implies(
@@ -318,7 +319,7 @@ describe('contract() and contract.checked', () => {
             describe: ({factor}) => `the result is ${factor} times the input`,
         });
         const f = contract.checked(
-            {params: [null], ensures: [{relation: doubled({factor: 2})}]},
+            {params: [Defined()], ensures: [{relation: doubled({factor: 2})}]},
             (n: number) => n * 3,
         );
         const v = sync(f(2));
@@ -330,7 +331,7 @@ describe('contract() and contract.checked', () => {
         expect(
             sync(
                 contract.checked(
-                    {params: [null], ensures: [{relation: doubled({factor: 3})}]},
+                    {params: [Defined()], ensures: [{relation: doubled({factor: 3})}]},
                     (n: number) => n * 3,
                 )(2),
             ).ok,
@@ -344,8 +345,8 @@ describe('contract() and contract.checked', () => {
         const positive = NumberContracts.GreaterThan(0);
         expect(contract({ensures: [positive]}, () => 5)()).toBe(5);
         expect(() => contract({ensures: [positive]}, () => -5)()).toThrow(/Postcondition not met/);
-        expect(contract({params: [null], requires: [positive]}, (n: number) => n)(5)).toBe(5);
-        expect(() => contract({params: [null], requires: [positive]}, (n: number) => n)(-1)).toThrow(
+        expect(contract({params: [Defined()], requires: [positive]}, (n: number) => n)(5)).toBe(5);
+        expect(() => contract({params: [Defined()], requires: [positive]}, (n: number) => n)(-1)).toThrow(
             /Precondition not met/,
         );
         const v = sync(contract.checked({ensures: [positive]}, () => -5)());
@@ -374,7 +375,7 @@ describe('contract() and contract.checked', () => {
 
     it('does not read a Value literal or a foreign constraint as a reference (REVIEW-098 finding 3)', () => {
         const echo = contract(
-            {params: [null], requires: [R.Equal(R.Arg(0), R.Value({ref: ['result']}))]},
+            {params: [Defined()], requires: [R.Equal(R.Arg(0), R.Value({ref: ['result']}))]},
             (x: unknown) => x,
         );
         expect(echo({ref: ['result']})).toEqual({ref: ['result']});
@@ -393,7 +394,10 @@ describe('contract() and contract.checked', () => {
             contract({requires: [{relation: selfRef({ref: ['self', 'x']})}]}, () => 1),
         ).not.toThrow();
         expect(() =>
-            contract({requires: [R.All(R.Equal(R.Arg(0), 1), selfRef({ref: ['self']}))]}, () => 1),
+            contract(
+                {params: [Defined()], requires: [R.All(R.Equal(R.Arg(0), 1), selfRef({ref: ['self']}))]},
+                (_x: unknown) => 1,
+            ),
         ).not.toThrow();
     });
 
@@ -414,7 +418,7 @@ describe('contract() and contract.checked', () => {
         expect(() => Requires({relation: between})).toThrow(/@Requires: "between" checks a single number/);
         // The recipe holds where the refused form never did.
         const f = contract.checked(
-            {params: [null], requires: [R.Satisfies(R.Arg(0), between)]},
+            {params: [Defined()], requires: [R.Satisfies(R.Arg(0), between)]},
             (n: number) => n,
         );
         expect(sync(f(5)).ok).toBe(true);
@@ -435,7 +439,7 @@ describe('@Requires and @Ensures', () => {
         class Booking {
             @Requires(R.LessThan(R.Arg(0), R.Arg(1)))
             @Ensures(R.Equal(R.Result(), R.Arg(1)))
-            reserve(@Defined() start: number, @Defined() end: number): number {
+            reserve(@DefinedParam() start: number, @DefinedParam() end: number): number {
                 return start === 0 ? start : end;
             }
         }
@@ -470,7 +474,7 @@ describe('@Requires and @Ensures', () => {
         @Contract()
         class Signed {
             @Ensures(NumberContracts.GreaterThan(0))
-            value(@Defined() n: number): number {
+            value(@DefinedParam() n: number): number {
                 return n;
             }
         }
@@ -498,7 +502,7 @@ describe('@Requires and @Ensures', () => {
         @Contract()
         class Spaced {
             @Requires({relation: before({gap: 2})})
-            span(@Defined() start: number, @Defined() end: number): number {
+            span(@DefinedParam() start: number, @DefinedParam() end: number): number {
                 return end - start;
             }
         }
@@ -516,7 +520,7 @@ describe('@Requires and @Ensures', () => {
                 capture: (box: {n: number}) => ({n: box.n}),
                 description: 'returns the count it was given',
             })
-            take(@Defined() box: {n: number}): number {
+            take(@DefinedParam() box: {n: number}): number {
                 const n = box.n;
                 box.n = 0;
                 return n;
@@ -534,7 +538,7 @@ describe('the docs projection', () => {
             @Requires(R.LessThanEqual(R.Arg(1), R.Arg(0, 'balance')))
             @Requires((a: unknown) => a !== null, 'an account is given')
             @Ensures(R.Equal(R.Result(), R.Arg(0, 'balance')), 'the balance is unchanged on a dry run')
-            dryRun(@Defined() account: {balance: number}, @Defined() amount: number): number {
+            dryRun(@DefinedParam() account: {balance: number}, @DefinedParam() amount: number): number {
                 return account.balance + 0 * amount;
             }
         }
@@ -556,7 +560,7 @@ describe('the docs projection', () => {
     it('lists a relation-only method that was never installed, and says it is not enforced', () => {
         class Forgot {
             @Requires(R.LessThan(R.Arg(0), R.Arg(1)))
-            span(@Defined() start: number, @Defined() end: number): number {
+            span(@DefinedParam() start: number, @DefinedParam() end: number): number {
                 return end - start;
             }
         }

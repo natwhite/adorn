@@ -69,7 +69,7 @@
  * place, and `__decorate`'s ordering stays known only to this adapter, exactly as DEC-015 requires.
  */
 
-import {ConstraintDescriptor, localizeRejection} from '../../Core/Descriptor';
+import {ConstraintDescriptor, localizeRejection, redactInputKeys} from '../../Core/Descriptor';
 import {
     assertNotInstalled,
     getAnnotatedParameterIndices,
@@ -395,6 +395,23 @@ function planChecks(
         if (getEffectiveParameterOptional(target, propertyKey, index) || index >= original.length)
             optionalIndices.push(index);
     }
+    // DEC-119, mirroring DEC-118's rule for contract(): a caller can omit only trailing arguments, so a required
+    // typed position after an optional one could only ever be reached by passing `undefined` explicitly.
+    const firstOptional = optionalIndices.length > 0 ? optionalIndices[0] : -1;
+    if (firstOptional >= 0) {
+        for (let index = firstOptional + 1; index < signature; index++) {
+            if (optionalIndices.indexOf(index) !== -1) continue;
+            const named = (i: number) =>
+                typeof paramNames[i] === 'string' && PLAIN_IDENTIFIER.test(paramNames[i])
+                    ? `'${paramNames[i]}' (index ${i})`
+                    : `#${i}`;
+            throw new TypeError(
+                `adorn: ${objectName}.${funcName} parameter ${named(index)} is required but follows the optional ` +
+                    `parameter ${named(firstOptional)}. A caller can omit only trailing arguments: move it before ` +
+                    'the optional one, or mark it @Optional() as well (DEC-118, DEC-119).',
+            );
+        }
+    }
     const plan: ParameterPlan = {
         arity: original.length,
         closureIndices,
@@ -644,7 +661,7 @@ function descriptorCheck(
                 // Read live so a later disclosure change takes effect without reinstalling.
                 disclose: shouldDiscloseValue(sensitive),
             }),
-            withLocation(facts, constraint, value),
+            withLocation(facts, constraint, value, shouldDiscloseValue(sensitive)),
         );
     };
 }
@@ -653,12 +670,22 @@ function descriptorCheck(
  * The fixed facts plus where a compositional descriptor refused (DEC-060) and which inner rule refused there
  * (DEC-099), computed only on the failure path — the same localization `Verify.check` reports, so a decorated
  * `@ArrayOf(Between(0, 10))` failure carries the `path`/`rejectedBy` a functional one does. `expectation` stays
- * the outer `describe()`; only the two location fields are added, and only when there is a sub-path.
+ * the outer `describe()`; only the two location fields are added, and only when there is a sub-path. A path
+ * segment that is a caller-supplied key is redacted unless `disclose` (DEC-121).
  */
-function withLocation(facts: ViolationFactsSource, constraint: ConstraintDescriptor, value: unknown) {
-    const {path, rejectedBy} = localizeRejection(constraint, value);
+function withLocation(
+    facts: ViolationFactsSource,
+    constraint: ConstraintDescriptor,
+    value: unknown,
+    disclose: boolean,
+) {
+    const {path, rejectedBy, inputKeys} = localizeRejection(constraint, value);
     if (!path) return facts;
-    return {...facts, path, ...(rejectedBy ? {rejectedBy} : {})};
+    return {
+        ...facts,
+        path: redactInputKeys(path, inputKeys, disclose),
+        ...(rejectedBy ? {rejectedBy} : {}),
+    };
 }
 
 /**

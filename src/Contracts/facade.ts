@@ -1,7 +1,7 @@
 /**
  * `Contracts` — the fluent facade over the descriptor namespaces (DEC-094).
  *
- * The seven `*Contracts` module namespaces (`NumberContracts.Between`, `NullableContracts.Nullable`, …) are the
+ * The `*Contracts` module namespaces (`NumberContracts.Between`, `NullableContracts.Nullable`, …) are the
  * canonical descriptor factories. This is a thin, **additive** re-grouping of exactly those functions under one
  * entry object with lowercase, type-grouped names. Nothing new is constructed here — every member is a direct
  * reference to an existing factory, so the facade cannot drift from the namespaces: there is no second
@@ -20,6 +20,7 @@ import * as ObjectContracts from './object';
 import * as NullableContracts from './nullable';
 import * as RelationContracts from './relation';
 import * as TimeContracts from './time';
+import * as ValueContracts from './value';
 
 /**
  * One fluent entry point onto the descriptor factories — the same descriptors the `*Contracts` namespaces
@@ -71,6 +72,10 @@ export const Contracts = {
     enum: EnumContracts.OneOf,
     /** Single-literal constant — {@link EnumContracts.Const}. */
     const: EnumContracts.Const,
+    /** Any value except `undefined`, for a value adorn cannot type further — {@link ValueContracts.Defined} (DEC-117). */
+    defined: ValueContracts.Defined,
+    /** A function — {@link ValueContracts.Func} (DEC-117). */
+    func: ValueContracts.Func,
     /** Array whose elements satisfy an inner descriptor — {@link ArrayContracts.ArrayOf}. */
     array: ArrayContracts.ArrayOf,
     /** Null-widening combinator over an inner descriptor — {@link NullableContracts.Nullable}. */

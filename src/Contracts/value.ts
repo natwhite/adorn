@@ -1,23 +1,46 @@
 /**
- * Value descriptors that type a value adorn cannot otherwise type (DEC-117).
+ * Value descriptors that state a type no other namespace covers (DEC-117): any value except `undefined`, and a
+ * function.
  *
- * LOCAL STUB (lane TYPED-PARAMS): lane SLOTS adds this module with `Defined()` and `Func()`, their implication
- * readers, generators and facade entries. This file carries only `Defined()`, with the identity, params and
- * predicate that design states (`{kind: 'generic', constraint: 'defined', params: {}}`, `v !== undefined`), so the
- * `@Defined()` parameter decorator (DEC-119) can be built on it. At merge, SLOTS' module replaces this one.
+ * `Defined()` is the declared type of a parameter adorn cannot type further: a store, a framework object, a
+ * pass-through payload, a value of a union adorn has no descriptor for. It is a descriptor, so it is stored,
+ * diffed, rehydrated, generated and greppable, and it refuses an absent argument: "may be absent" is said by the
+ * slot (`{descriptor, optional: true}`, DEC-118), never by the value. Prefer a real type where one exists.
+ *
+ * `Func()` is a function, the commonest parameter adorn could not type before (a callback).
+ *
+ * `kind` is `'generic'` for both (`ConstraintKind` has no function or top domain). Both predicates are derived
+ * from their (empty) params, so they round-trip through `toJSON()`/`constraintFromJSON` like every built-in. Both
+ * schema fragments are exact over JSON instances (DEC-029): every JSON value is defined, so `Defined()` projects
+ * to `{}`; no JSON value is a function, so `Func()` projects to `{not: {}}`, which accepts none.
  */
 
 import {defineConstraint, JsonObject} from '../Core/Descriptor';
 
-export const definedConstraint = defineConstraint<JsonObject, unknown>({
+export const definedConstraint = defineConstraint<JsonObject, NonNullable<unknown> | null>({
     kind: 'generic',
     constraint: 'defined',
     derive: () => (value: unknown) => value !== undefined,
     describe: () => 'any value except undefined',
+    // Exact over JSON instances: every JSON value is defined.
     schema: () => ({}),
 });
 
-/** Accepts every value except `undefined`: the type of a value adorn cannot state more precisely. */
+/** Any value except `undefined` (DEC-117): the declared type of a value adorn cannot type further. */
 export function Defined() {
     return definedConstraint({});
+}
+
+export const functionConstraint = defineConstraint<JsonObject, (...args: never[]) => unknown>({
+    kind: 'generic',
+    constraint: 'function',
+    derive: () => (value: unknown) => typeof value === 'function',
+    describe: () => 'a function',
+    // Exact over JSON instances: no JSON value is a function, so the fragment accepts none.
+    schema: () => ({not: {}}),
+});
+
+/** A function (DEC-117): `typeof value === 'function'`, a class included. */
+export function Func() {
+    return functionConstraint({});
 }

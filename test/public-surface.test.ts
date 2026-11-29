@@ -237,9 +237,11 @@ describe('Q-6: the whole value-export surface is pinned', () => {
     // timestamps, durations, and the time comparison clauses). The `Contracts.time` facade group rides the
     // existing `Contracts` object; `TimeType`/`TimeRead`/`TimeBounds` are type-only.
     //
-    // 71 → 72: the `@Defined()` parameter decorator (DEC-119), the type of a parameter adorn cannot type more
-    // precisely, since every parameter of a contracted method is typed.
-    const PINNED_VALUE_EXPORT_COUNT = 72;
+    // 71 → 72: `Defined()` and `Func()` (DEC-117) add ONE value export — the `ValueContracts` namespace. The
+    // `Contracts.defined` / `Contracts.func` facade members ride the existing `Contracts` object.
+    // 72 → 73: the `@Defined()` parameter decorator (DEC-119), the decorator form of `ValueContracts.Defined()`, since
+    // every parameter of a contracted method is typed.
+    const PINNED_VALUE_EXPORT_COUNT = 73;
 
     it('the root index exposes exactly the frozen number of value exports', () => {
         expect(Object.keys(adorn)).toHaveLength(PINNED_VALUE_EXPORT_COUNT);
@@ -298,6 +300,8 @@ describe('the fluent facade adds exactly its intended public export (DEC-094)', 
         expect(api.Contracts.dictionary).toBe(adorn.ObjectContracts.Dictionary);
         expect(api.Contracts.object).toBe(adorn.ObjectContracts.Fields);
         expect(api.Contracts.shape).toBe(adorn.ObjectContracts.Shape);
+        expect(api.Contracts.defined).toBe(adorn.ValueContracts.Defined);
+        expect(api.Contracts.func).toBe(adorn.ValueContracts.Func);
     });
     it('produces working descriptors identical to the namespace factories', () => {
         const viaFacade = api.Contracts.number.between(1, 7);
@@ -330,7 +334,7 @@ describe('voice-agent Round 3 adds exactly its intended functional-surface expor
             contractSpecOf: (fn: unknown) => unknown;
         };
         expect(typeof contractSpecOf).toBe('function');
-        const spec = {params: [null]};
+        const spec = {params: [adorn.ValueContracts.Defined()]};
         const wrapped = contract(spec, (x: unknown) => x);
         expect(contractSpecOf(wrapped)).toBe(spec); // the exact spec, read back off the wrapper
         expect(contractSpecOf((x: unknown) => x)).toBeUndefined(); // a plain function has none

@@ -53,6 +53,7 @@ import {
     constraintFromJSON,
     defineConstraint,
     JsonObject,
+    nestLocation,
     Predicate,
     SerializedConstraint,
 } from '../Core/Descriptor';
@@ -129,14 +130,8 @@ export const arrayOfConstraint = defineConstraint<ArrayOfParams>({
             if (maxItems !== undefined && value.length > maxItems) return undefined;
             for (let index = 0; index < value.length; index++) {
                 if (!pred(value[index])) {
-                    const sub = deeper ? deeper(value[index]) : undefined;
-                    return sub
-                        ? {
-                              path: [index, ...(sub.path ?? [])],
-                              expected: sub.expected ?? inner.describe(),
-                              ...(sub.rejectedBy ? {rejectedBy: sub.rejectedBy} : {}),
-                          }
-                        : {path: [index], expected: inner.describe(), rejectedBy: inner.toJSON()};
+                    // An index is a position, not caller data: never an input key (DEC-121).
+                    return nestLocation(index, false, inner, deeper ? deeper(value[index]) : undefined);
                 }
             }
             return undefined;

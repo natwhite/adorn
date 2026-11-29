@@ -24,6 +24,7 @@ import {
     constraintFromJSON,
     Ensures,
     getValueDisclosure,
+    Optional,
     Requires,
     Returns,
     setContractDiagnosticsEnabled,
@@ -35,8 +36,6 @@ import {getObservationSink, RETURN_INDEX} from '../observe';
 import type {ObservationEvent, ViolationFacts} from '../observe';
 import {installContracts} from '../src/Adapters/legacy/ContractInstaller';
 import {ParameterDecoratorFactory} from '../src/Adapters/legacy/ParameterDecoratorFactory';
-import * as ValueContracts from '../src/Contracts/value';
-import {Optional} from '../src/Markers/Optional';
 import {resetConfiguration} from '../src/Core/Configuration';
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -53,8 +52,11 @@ interface ClauseSpec {
     id?: string;
     capture?: 'args';
 }
+/** A slot (DEC-118): a serialised descriptor, or `{descriptor, optional?}` whose descriptor may be a stack. */
+type SlotSpec =
+    SerializedConstraint | {descriptor: SerializedConstraint | SerializedConstraint[]; optional?: boolean};
 interface CaseSpec {
-    params?: Array<SerializedConstraint | null>;
+    params?: SlotSpec[];
     requires?: ClauseSpec[];
     returns?: SerializedConstraint;
     ensures?: ClauseSpec[];
@@ -115,6 +117,18 @@ interface RelationFile {
     version: number;
     owner: string;
     groups: Array<Group<RelationCase>>;
+}
+
+const DEFINED: SerializedConstraint = {kind: 'generic', constraint: 'defined', params: {}};
+
+/** The highest argument index a serialised clause reads (`{ref: ['args', i, ...]}` anywhere in it), or -1. */
+function argumentsRead(json: Json): number {
+    if (Array.isArray(json)) return Math.max(-1, ...json.map(argumentsRead));
+    if (json === null || typeof json !== 'object') return -1;
+    const record = json as Record<string, Json>;
+    const ref = record.ref;
+    const own = Array.isArray(ref) && ref[0] === 'args' && typeof ref[1] === 'number' ? ref[1] : -1;
+    return Math.max(own, ...Object.values(record).map(argumentsRead));
 }
 
 const read = <T>(name: string): T => JSON.parse(readFileSync(join(__dirname, 'vectors', name), 'utf8')) as T;
@@ -187,10 +201,27 @@ const captureOf = (capture: ClauseSpec['capture']) => {
     throw new Error(`unknown capture ${String(capture)}`);
 };
 
+/** A slot read as its stack and optionality. */
+function slotOf(slot: SlotSpec): {stack: SerializedConstraint[]; optional: boolean} {
+    if ('descriptor' in slot) {
+        const stack = Array.isArray(slot.descriptor) ? slot.descriptor : [slot.descriptor];
+        return {stack, optional: slot.optional === true};
+    }
+    return {stack: [slot], optional: false};
+}
+
 /** The case's spec, rehydrated with `constraintFromJSON`, in `contract()`'s shape. */
 function functionalSpec(spec: CaseSpec): ContractSpec {
     return {
-        ...(spec.params ? {params: spec.params.map(p => (p === null ? null : constraintFromJSON(p)))} : {}),
+        ...(spec.params
+            ? {
+                  params: spec.params.map(p => {
+                      if (!('descriptor' in p)) return constraintFromJSON(p);
+                      const {stack, optional} = slotOf(p);
+                      return {descriptor: stack.map(s => constraintFromJSON(s)), optional};
+                  }),
+              }
+            : {}),
         ...(spec.requires
             ? {
                   requires: spec.requires.map(r => ({
@@ -235,15 +266,12 @@ function decoratedRun(spec: CaseSpec, body: (...args: unknown[]) => unknown) {
     const proto = Subject.prototype;
     Object.defineProperty(proto.run, 'length', {value: arity, configurable: true});
     const descriptor = Object.getOwnPropertyDescriptor(proto, 'run')!;
-    // A `null` slot (any value, `undefined` included) is `@Optional() @Defined()` on a decorated method, since every
-    // parameter of a contracted method is typed (DEC-119).
     (spec.params ?? []).forEach((p, i) => {
-        if (p !== null) {
-            ParameterDecoratorFactory.CreateConstraintDecorator(constraintFromJSON(p))(proto, 'run', i);
-        } else {
-            ParameterDecoratorFactory.CreateConstraintDecorator(ValueContracts.Defined())(proto, 'run', i);
-            Optional()(proto, 'run', i);
+        const {stack, optional} = slotOf(p);
+        for (const s of stack) {
+            ParameterDecoratorFactory.CreateConstraintDecorator(constraintFromJSON(s))(proto, 'run', i);
         }
+        if (optional) Optional()(proto, 'run', i);
     });
     for (const e of [...(spec.ensures ?? [])].reverse()) {
         const capture = captureOf(e.capture);
@@ -328,7 +356,7 @@ function slots(
 ): Array<{band: Band; index: number; id?: string; identity: SerializedConstraint}> {
     return [
         ...(spec.params ?? []).flatMap((p, index) =>
-            p ? [{band: 'params' as const, index, identity: p}] : [],
+            slotOf(p).stack.map(identity => ({band: 'params' as const, index, identity})),
         ),
         ...(spec.requires ?? []).map((r, index) => ({
             band: 'requires' as const,
@@ -559,7 +587,8 @@ function runAllPaths(c: VerdictCase): Partial<Record<PathName, Observed>> {
 
 describe('the vector files', () => {
     it('name their format, version and owner', () => {
-        expect(verdictFile).toMatchObject({format: 'adorn.verdict-vectors', version: 1, owner: 'adorn'});
+        // Version 2 (DEC-118): a slot is a descriptor or {descriptor, optional}; a version-1 reader accepts null.
+        expect(verdictFile).toMatchObject({format: 'adorn.verdict-vectors', version: 2, owner: 'adorn'});
         expect(relationFile).toMatchObject({format: 'adorn.relation-vectors', version: 1, owner: 'adorn'});
     });
 
@@ -605,8 +634,16 @@ describe('relation vectors, as a clause on every enforcement path', () => {
                     const c: VerdictCase = {
                         id: r.id,
                         why: r.why,
-                        // One untyped parameter per bound argument: the signature the bindings call (DEC-115).
-                        spec: {params: r.bindings.args.map(() => null), [band]: [{relation: r.clause}]},
+                        // One parameter per bound argument and per argument the clause reads, the signature the
+                        // bindings call (DEC-115; a clause may not read past it, DEC-118): any value, `undefined`
+                        // included (a binding may hold one, or be missing), so an optional Defined() slot.
+                        spec: {
+                            params: Array.from(
+                                {length: Math.max(r.bindings.args.length, argumentsRead(r.clause) + 1)},
+                                () => ({descriptor: DEFINED, optional: true}),
+                            ),
+                            [band]: [{relation: r.clause}],
+                        },
                         args: r.bindings.args,
                         body: {returns: post ? r.bindings.result : 0},
                         expect: {

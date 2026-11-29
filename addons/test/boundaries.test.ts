@@ -14,6 +14,7 @@ import {Requires} from '../../src/MethodDecorators/Requires';
 import {Between} from '../../src/ParameterDecorators/Constraints';
 import {Arg, Equal, GreaterThanEqual, Implies, LessThan, Result} from '../../src/Contracts/relation';
 import {resetConfiguration} from '../../src/Core/Configuration';
+import {Defined} from '../../src/Contracts/value';
 import {relationalPrecondition} from '../../src/Core/relations';
 import {arbitraryForParameter} from './arbitraries';
 import {planBoundaries} from './boundaries';
@@ -70,7 +71,7 @@ describe('boundary candidates from relation literals (DEC-110)', () => {
     it('reads a string literal, so an Equal(mode) premise is exercised', () => {
         const run = contract(
             {
-                params: [null],
+                params: [Defined()],
                 ensures: [Implies(Equal(Arg(0), 'strict'), Equal(Result(), true))],
             },
             function run(mode: unknown): boolean {

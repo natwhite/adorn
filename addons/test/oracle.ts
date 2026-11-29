@@ -275,11 +275,12 @@ export interface FuzzFunctionOptions {
     readonly seed?: number;
     /**
      * The arbitrary for unconstrained positions. Defaults to `fc.anything()` — broad by design (§8). For a
-     * `contract()` function, positions are **declared** (`spec.params`, using `null` for an unconstrained
-     * one) or **inferred from the function's arity** (`Function.length`) — they are NOT discovered the way
-     * the method path discovers undecorated parameters. A position within the arity that the spec does not
-     * describe is filled with this arbitrary; a rest-parameter function whose true arity `length` cannot
-     * see should declare `params` explicitly (voice-agent L22).
+     * `contract()` function, positions are **declared** (`spec.params`) or **inferred from the function's arity**
+     * (`Function.length`, under `extraArgs: 'allow'`) — they are NOT discovered the way the method path discovers
+     * undecorated parameters. A slot typed only `Contracts.defined()` (a value adorn cannot type, DEC-118) and a
+     * position within the arity that the spec does not describe are filled with this arbitrary (`undefined`
+     * excluded for the first); a rest-parameter function whose true arity `length` cannot see should declare
+     * `params` explicitly (voice-agent L22).
      */
     readonly gapFill?: Arbitrary<unknown>;
     /** Override the oracle. Default is auto: `'postcondition'` when the spec has a `returns` or any
@@ -621,8 +622,6 @@ function prepareFunctionRun(fn: Function, options: FuzzFunctionOptions): Prepare
         return {declined: declinedResult(name, '', false, [], reason, [], 'weak-invariant', true)};
     }
 
-    const spec = meta.spec;
-
     // How many positions to generate. `spec.params` is OPTIONAL (every `ContractSpec` field is), so a spec
     // that declares only `ensures`/`returns` — the first thing a consumer writes — describes no positions,
     // yet the function still takes arguments. Deriving the count from `spec.params` alone would then
@@ -632,12 +631,29 @@ function prepareFunctionRun(fn: Function, options: FuzzFunctionOptions): Prepare
     // the arity gap-fills, exactly as the method path gap-fills an undecorated position (`buildCoverage`).
     // (A `length` of 0 with no `params` is a genuinely nullary function — run it with no arguments; a
     // rest-parameter function whose real arity `length` cannot see should declare `params`, per `gapFill`.)
-    const declared = spec.params || [];
+    //
+    // The slots are read as `contract()` normalised them (DEC-118). A slot whose stack is only `Defined()` (a value
+    // adorn cannot type) takes `gapFill`, without `undefined`: the caller says what such a value looks like. An
+    // optional slot sometimes generates absence, as an `@Optional` position does on the method path.
+    const declared = meta.slots;
     const arity = Math.max(declared.length, meta.target.length);
     const coverage: ParameterArbitrary[] = [];
     for (let index = 0; index < arity; index++) {
-        const descriptor = declared[index] ?? null;
-        coverage.push(arbitraryForParameter(descriptor ? [descriptor] : [], index));
+        const slot = declared[index];
+        if (!slot) {
+            coverage.push(arbitraryForParameter([], index));
+            continue;
+        }
+        const untyped = slot.stack.every(d => d.constraint === 'defined');
+        const plan: ParameterArbitrary = untyped
+            ? {
+                  ...arbitraryForParameter([], index),
+                  arbitrary: gapFill.filter(v => v !== undefined),
+                  constraints: slot.stack.map(d => d.constraint),
+                  note: 'Defined(): gap-filled, undefined excluded',
+              }
+            : arbitraryForParameter(slot.stack, index);
+        coverage.push(slot.optional ? makeOptional(plan) : plan);
     }
 
     const declinedPosition = coverage.find(plan => plan.declined);
@@ -660,7 +676,7 @@ function prepareFunctionRun(fn: Function, options: FuzzFunctionOptions): Prepare
 
     // Both postcondition bands, exactly as the wrapper enforces them: the reified `returns` descriptor and
     // the normalised `ensures` closures the meta already carries (no re-derivation, no drift).
-    const returns = spec.returns ? [spec.returns] : [];
+    const returns = meta.returns;
     const posts = meta.posts;
     const mode: OracleMode =
         oracle ?? (posts.length > 0 || returns.length > 0 ? 'postcondition' : 'weak-invariant');
@@ -671,7 +687,7 @@ function prepareFunctionRun(fn: Function, options: FuzzFunctionOptions): Prepare
     const boundaries = planBoundaries(
         meta.pres,
         posts,
-        coverage.map((_, index) => (declared[index] ? [declared[index]!] : [])),
+        coverage.map((_, index) => declared[index]?.stack ?? []),
     );
     const baseArgs = buildArgsArbitrary(coverage, gapFill, boundaries);
     const gate = preconditionGate(baseArgs, meta.pres);

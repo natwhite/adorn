@@ -9,9 +9,11 @@ import {
     Contract,
     Defined,
     Describe,
+    Ensures,
     GreaterThanEqual,
     NotEmpty,
     Optional,
+    RelationContracts as R,
     Requires,
     Sensitive,
     setContractDiagnosticsEnabled,
@@ -101,6 +103,64 @@ describe('an untyped parameter is refused at install (DEC-119)', () => {
         expect(new Svc().tagged('x')).toBe('x');
         expect(() => call(new Svc(), 'run', 'x', undefined)).toThrow(/any value except undefined/);
         expect(() => call(new Svc(), 'run', 'x', 2, 3)).toThrow(/takes at most 2 arguments/);
+    });
+});
+
+describe('the decorator twins of the DEC-118 declaration rules (DEC-119)', () => {
+    it('a required typed parameter after an optional one is refused at install', () => {
+        expect(() => {
+            @Contract()
+            class Svc {
+                run(@Optional() @NotEmpty() a: string | undefined, @NotEmpty() b: string) {
+                    return `${a}${b}`;
+                }
+            }
+            return Svc;
+        }).toThrow(
+            /Svc\.run parameter 'b' \(index 1\) is required but follows the optional parameter 'a' \(index 0\)/,
+        );
+        @Contract()
+        class Trailing {
+            run(@NotEmpty() a: string, @Optional() @NotEmpty() b?: string) {
+                return `${a}${b ?? ''}`;
+            }
+        }
+        expect(new Trailing().run('x')).toBe('x');
+    });
+
+    it('a relation reading Arg(i) past an exact signature is refused at install', () => {
+        expect(() => {
+            @Contract()
+            class Svc {
+                @Requires(R.GreaterThan(R.Arg(1), 0))
+                run(@Defined() a: number) {
+                    return a;
+                }
+            }
+            return Svc;
+        }).toThrow(
+            /a @Requires clause on Svc\.run reads Arg\(1\), but the method's signature has 1 typed parameter/,
+        );
+        expect(() => {
+            class Svc {
+                @Validate()
+                @Ensures(R.GreaterThan(R.Result(), R.Arg(2)))
+                run(@Defined() a: number) {
+                    return a;
+                }
+            }
+            return Svc;
+        }).toThrow(/a @Ensures clause on Svc\.run reads Arg\(2\)/);
+        // Opted out, an extra argument is passed through, so the clause reads a real argument.
+        @Contract({extraArgs: 'allow'})
+        class Open {
+            @Requires(R.GreaterThan(R.Arg(1), 0))
+            run(@Defined() a: number) {
+                return a;
+            }
+        }
+        expect(call(new Open(), 'run', 1, 5)).toBe(1);
+        expect(() => call(new Open(), 'run', 1, -5)).toThrow(/Precondition failed|did not satisfy/);
     });
 });
 

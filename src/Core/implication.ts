@@ -329,6 +329,12 @@ export function readDescriptor(s: SerializedConstraint): Dom {
             if (dom) return dom;
             break;
         }
+        case 'defined':
+            // Any value except `undefined` (DEC-117).
+            return DEFINED;
+        case 'function':
+            // A function (DEC-117): an atom on the kind functions belong to, decided by its own predicate.
+            return {other: [makeAtom(s)]};
         default:
             break;
     }

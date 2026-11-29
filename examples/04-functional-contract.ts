@@ -7,7 +7,14 @@
  *
  *   Run:  npx ts-node examples/04-functional-contract.ts
  */
-import {contract, NumberContracts, StringContracts, ObjectContracts, ArrayContracts} from '../index';
+import {
+    contract,
+    Contracts,
+    NumberContracts,
+    StringContracts,
+    ObjectContracts,
+    ArrayContracts,
+} from '../index';
 
 interface Move {
     readonly from: string;
@@ -16,10 +23,12 @@ interface Move {
 
 const reschedule = contract(
     {
-        // Positional descriptors, and the signature: one slot per parameter, `null` for one with no descriptor.
-        // A call passing more arguments than this is refused (DEC-115; opt out with `extraArgs: 'allow'`).
+        // Positional descriptors, and the signature: one typed slot per parameter (DEC-118). The store is a value
+        // adorn cannot type, so its slot is `Contracts.defined()` (any value except undefined); a slot that may be
+        // omitted is `{descriptor, optional: true}`. A call passing more arguments than this is refused (DEC-115;
+        // opt out with `extraArgs: 'allow'`).
         params: [
-            null,
+            Contracts.defined(),
             ObjectContracts.Fields({
                 moves: ArrayContracts.ArrayOf(
                     ObjectContracts.Fields({

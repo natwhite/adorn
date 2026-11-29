@@ -145,10 +145,12 @@ function introspectionOnly(intro, json) {
 function withObserve(root, observe) {
     const {RelationContracts: R, TimeContracts: T, StringContracts: S, NumberContracts: N, contract} = root;
     const {ObjectContracts: O, ArrayContracts: A} = root;
-    // A spec without params declares an untyped slot per argument: params is the signature (DEC-115).
+    // A spec without params declares an any-value slot per argument: params is the signature (DEC-115), and every
+    // slot is typed (DEC-118); optional, since a relation binding may hold undefined.
+    const anyValue = {descriptor: root.ValueContracts.Defined(), optional: true};
     const facts = (spec, ...args) => {
         const verdict = contract.checked(
-            {...spec, params: spec.params ?? args.map(() => null)},
+            {...spec, params: spec.params ?? args.map(() => anyValue)},
             x => x,
         )(...args);
         if (verdict.ok) throw new Error('expected a refusal');

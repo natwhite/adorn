@@ -180,7 +180,8 @@ describe('Fields — exact refusals through contract() verdicts', () => {
         expect(v.band).toBe('params');
         expect(v.index).toBe(0);
         expect(v.facts.blame).toBe('caller');
-        expect(v.facts.path).toEqual([0, 'debug']);
+        // The undeclared key's name is caller data: redacted in the facts (DEC-121).
+        expect(v.facts.path).toEqual([0, '[REDACTED]']);
         expect(v.facts.rejectedBy).toEqual(Item.toJSON());
         expect(numericBoundOf(v.facts)).toBeUndefined();
     });
@@ -193,7 +194,7 @@ describe('Fields — exact refusals through contract() verdicts', () => {
         expect(v.band).toBe('returns');
         expect(v.index).toBe(RETURN_INDEX);
         expect(v.facts.blame).toBe('callee');
-        expect(v.facts.path).toEqual(['debug']);
+        expect(v.facts.path).toEqual(['[REDACTED]']);
         expect(numericBoundOf(v.facts)).toBeUndefined();
     });
 

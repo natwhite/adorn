@@ -21,6 +21,7 @@ import {
     setContractDiagnosticsEnabled,
     setEnforcementMode,
     Validate,
+    ValueContracts,
 } from '../index';
 import {contractDiff, contractSnapshot} from '../introspection';
 import {recordPrecondition} from '../src/Core/ContractRegistry';
@@ -51,11 +52,17 @@ describe('a capturing clause is never proved by its words (DEC-120, FINAL-REVIEW
 
     it('on contract(): live and stored', () => {
         const before = contract(
-            {params: [null], ensures: [{relation: ResultIsOld, capture: (a: {x: number}) => a.x}]},
+            {
+                params: [ValueContracts.Defined()],
+                ensures: [{relation: ResultIsOld, capture: (a: {x: number}) => a.x}],
+            },
             (a: {x: number; y: number}) => a.x,
         );
         const after = contract(
-            {params: [null], ensures: [{relation: ResultIsOld, capture: (a: {y: number}) => a.y}]},
+            {
+                params: [ValueContracts.Defined()],
+                ensures: [{relation: ResultIsOld, capture: (a: {y: number}) => a.y}],
+            },
             (a: {x: number; y: number}) => a.y,
         );
         // The old guarantee (result === arg.x) does not hold for the new version.

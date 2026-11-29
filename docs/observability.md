@@ -112,6 +112,15 @@ grouping key, the event's `error.type`), and `rejectedBy` names the innermost ru
 absent when no single rule refused, such as a missing required field. Decorated composite parameters and
 `@Returns` report `path` and `rejectedBy` the same way as `contract()` and `Verify.check`.
 
+A `path` segment is either schema or position (a declared field name, an array index) or a key the caller chose:
+the undeclared key an exact `Fields` or `Shape` refused, or a `Dictionary` key. A key the caller chose is data
+(`{id: 1, 'alice@example.com': 'secret'}` is a valid input), so the facts, and everything built from them such as
+the `adorn.violation.path` attribute, carry it as `[REDACTED]` (DEC-121): that object's facts read
+`path: ['[REDACTED]']`, and a refusal inside `Dictionary(Fields({n: ...}))` reads `['[REDACTED]', 'n']`. One fixed
+placeholder keeps the attribute's cardinality bounded. `setValueDisclosure('all')` discloses the key, under the
+same switch as values, and a `@Sensitive` parameter keeps it redacted even then. The local `Verify.check` result
+keeps the key in `path` and lists its position in `inputKeys`.
+
 ## `@Sensitive` / `@Telemetry` and safe-by-default redaction
 
 `Sensitive()` marks a field, parameter, or class as holding sensitive data (record-only). The **redaction
