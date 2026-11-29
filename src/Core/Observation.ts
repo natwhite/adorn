@@ -204,7 +204,8 @@ export interface ErrorFacts {
  * The structured, VALUE-FREE facts of a contract violation (DEC-035). Assembled from constraint
  * identity + params + `describe()` + parameter identity, with `trust`/`blame` added at the enforcement
  * site. It carries NO received value and NO rendered message string — that is the whole point (the
- * rendered message can embed the value under disclosure; these facts must be safe unconditionally).
+ * rendered message can embed the value under disclosure; these facts must be safe by default). The one
+ * input-derived datum, a caller-supplied key on `path`, is redacted under the same switch as values (DEC-121).
  *
  * For a reified constraint (`@GreaterThan`, `@Returns(<descriptor>)`) every field is real and groupable, and
  * so is it for a reified pre/postcondition (a relation in `@Requires`/`@Ensures` or `contract({requires,
@@ -223,6 +224,9 @@ export interface ViolationFacts {
      * `['tags', 2]` for a bad array element. Present only when the failing descriptor localized the failure
      * (axiform feedback 2026-10-18 §4); absent for a primitive/container-gate failure and for a `@Ensures`
      * closure (which has no descriptor to localize). Lets a sink say *which field* of a `Fields` argument failed.
+     * A segment that is a key the CALLER chose (an undeclared key an exact `Fields`/`Shape` refused, a
+     * `Dictionary` key) is `'[REDACTED]'` unless `setValueDisclosure('all')` and the site is not `@Sensitive`
+     * (DEC-121): a key name is input data, like the value. Declared field names and array indices are kept.
      */
     readonly path?: ReadonlyArray<string | number>;
     /**

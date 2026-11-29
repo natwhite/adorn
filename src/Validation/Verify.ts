@@ -72,6 +72,7 @@ import {
     ConstraintKind,
     ConstraintParams,
     localizeRejection,
+    redactInputKeys,
     SerializedConstraint,
 } from '../Core/Descriptor';
 import {GreaterThanEqual, LessThanEqual} from '../Contracts/number';
@@ -119,8 +120,9 @@ export type CheckResult<T> =
            * The `describe()` of the INNERMOST descriptor that actually rejected at `path` (DEC-060, round-4
            * §2.2) — e.g. `one of "alice", "bob"` for a bad `ArrayOf(OneOf([...]))` element, so a caller composes
            * `subjects[1]: expected one of "alice", "bob"` rather than the container-level `message` (which would
-           * wrongly say "expected an array"). Present iff `path` is. A pure function of the constraint's params,
-           * so it never leaks the received value (DEC-030).
+           * wrongly say "expected an array"). Present iff `path` is. It never holds the received value (DEC-030);
+           * for an undeclared key an exact `Fields`/`Shape` refused it names that key (`no field 'debug' (...)`),
+           * which is fine for this local result: no value-free record or emission carries `expected` (DEC-121).
            */
           readonly expected?: string;
           /**
@@ -130,6 +132,13 @@ export type CheckResult<T> =
            * required field).
            */
           readonly rejectedBy?: SerializedConstraint;
+          /**
+           * The positions in `path` that hold a key the caller supplied, not one the schema declares (DEC-121):
+           * an undeclared key an exact `Fields`/`Shape` refused, or a `Dictionary` key. This result keeps the key
+           * itself in `path` (it is local, and the caller holds the value anyway); {@link violationFromCheck}
+           * redacts those segments to `[REDACTED]` unless `setValueDisclosure('all')`. Present only with `path`.
+           */
+          readonly inputKeys?: ReadonlyArray<number>;
       };
 
 /**
@@ -268,6 +277,8 @@ export type CheckFailure = Extract<CheckResult<unknown>, {ok: false}>;
  * grouping key; the inner rule is `rejectedBy`). It was once the localized `expected`, or else the rendered
  * `message`, which holds the value under `setValueDisclosure('all')`; facts never carry a message (DEC-035,
  * DEC-111). A hand-built failure without `expectation` gets `''`. Feeds `adorn/otel`'s `violationAttributes`.
+ * A `path` segment at an `inputKeys` position (a caller-supplied key, DEC-121) is `[REDACTED]` in the facts
+ * unless `setValueDisclosure('all')`, read when this is called: an imperative check has no `@Sensitive` site.
  */
 export function violationFromCheck(
     result: CheckFailure,
@@ -283,7 +294,9 @@ export function violationFromCheck(
         kind: result.kind,
         params: result.params ?? {},
         expectation: result.expectation ?? '',
-        ...(result.path && result.path.length > 0 ? {path: result.path} : {}),
+        ...(result.path && result.path.length > 0
+            ? {path: redactInputKeys(result.path, result.inputKeys, shouldDiscloseValue(false))}
+            : {}),
         ...(result.path && result.path.length > 0 && result.rejectedBy
             ? {rejectedBy: result.rejectedBy}
             : {}),

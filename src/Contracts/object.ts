@@ -30,6 +30,7 @@ import {
     defineConstraint,
     JsonObject,
     JsonValue,
+    nestLocation,
     Predicate,
     SerializedConstraint,
 } from '../Core/Descriptor';
@@ -79,14 +80,8 @@ export const dictionaryConstraint = defineConstraint<DictionaryParams>({
             if (!isPlainObjectValue(value)) return undefined; // container gate → root, no sub-path
             for (const key of Object.keys(value)) {
                 if (!pred(value[key])) {
-                    const sub = deeper ? deeper(value[key]) : undefined;
-                    return sub
-                        ? {
-                              path: [key, ...(sub.path ?? [])],
-                              expected: sub.expected ?? inner.describe(),
-                              ...(sub.rejectedBy ? {rejectedBy: sub.rejectedBy} : {}),
-                          }
-                        : {path: [key], expected: inner.describe(), rejectedBy: inner.toJSON()};
+                    // A dictionary key is the caller's, not the schema's: an input key (DEC-121).
+                    return nestLocation(key, true, inner, deeper ? deeper(value[key]) : undefined);
                 }
             }
             return undefined;
@@ -314,29 +309,23 @@ export const fieldsConstraint = defineConstraint<FieldsParams>({
                 }
                 for (const descriptor of descriptors) {
                     if (!descriptor.predicate(value[name])) {
+                        // A declared field name is schema, not caller data: never an input key (DEC-121).
                         const sub = descriptor.locate ? descriptor.locate(value[name]) : undefined;
-                        return sub
-                            ? {
-                                  path: [name, ...(sub.path ?? [])],
-                                  expected: sub.expected ?? descriptor.describe(),
-                                  ...(sub.rejectedBy ? {rejectedBy: sub.rejectedBy} : {}),
-                              }
-                            : {
-                                  path: [name],
-                                  expected: descriptor.describe(),
-                                  rejectedBy: descriptor.toJSON(),
-                              };
+                        return nestLocation(name, false, descriptor, sub);
                     }
                 }
             }
             // Every declared field holds; an exact object's first extra key, in own-key order, is the refusal.
-            // `rejectedBy` is this descriptor itself (its toJSON): the rule that refused is the exactness.
+            // `rejectedBy` is this descriptor itself (its toJSON): the rule that refused is the exactness. The
+            // key's NAME is the caller's (DEC-121), so it is an input key: emissions redact it (`expected`
+            // names it for the local `Verify.check` result only; no value-free record carries `expected`).
             const extra = exact ? firstExtraKey(value, declared) : undefined;
             if (extra !== undefined) {
                 return {
                     path: [extra],
                     expected: `no field '${extra}' (${exactPhrase})`,
                     rejectedBy: {kind: 'generic', constraint: 'fields', params},
+                    inputKeys: [0],
                 };
             }
             return undefined;

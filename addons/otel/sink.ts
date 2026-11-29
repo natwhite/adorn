@@ -515,7 +515,11 @@ function renderingToAttribute(rendering: string | number | boolean | null): Otel
     return rendering === null ? 'null' : rendering;
 }
 
-/** The value-free `ViolationFacts` as span-event/counter attributes — safe unconditionally (DEC-035). */
+/**
+ * The value-free `ViolationFacts` as span-event/counter attributes (DEC-035). Every attribute is schema or
+ * position, except a caller-supplied key on `path`, which the facts already carry as `[REDACTED]` unless
+ * `setValueDisclosure('all')` was opted into (DEC-121); this mapping adds nothing of the call's data.
+ */
 export function violationAttributes(facts: ViolationFacts, prefix = 'adorn'): OtelAttributes {
     const attributes: OtelAttributes = {
         [`${prefix}.violation.constraint`]: facts.constraint,
@@ -531,7 +535,8 @@ export function violationAttributes(facts: ViolationFacts, prefix = 'adorn'): Ot
         attributes[`${prefix}.violation.parameterType`] = facts.parameterType;
     // The localized sub-path for a compositional descriptor (axiform feedback 2026-10-18 §4), joined to a
     // dotted string since a span attribute is scalar — `'slotInput.when'`, `'tags.2'`. Absent for a
-    // primitive/container-gate failure and for an `@Ensures` closure (no descriptor to localize).
+    // primitive/container-gate failure and for an `@Ensures` closure (no descriptor to localize). An undeclared
+    // or `Dictionary` key arrives redacted (`'[REDACTED]'`, one value, so cardinality stays bounded; DEC-121).
     if (facts.path !== undefined && facts.path.length > 0)
         attributes[`${prefix}.violation.path`] = facts.path.join('.');
     return attributes;
