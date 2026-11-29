@@ -45,6 +45,7 @@
 
 import {
     MethodKey,
+    parameterSite,
     recordParameterTelemetry,
     recordReturnTelemetry,
     TelemetryMarking,
@@ -61,9 +62,6 @@ const DEFERRED_STRATEGIES = ['hash', 'first', 'last', 'domain'];
 
 export type RedactStrategy = (typeof SHIPPED_STRATEGIES)[number];
 
-/** The constructor-parameter key, mirroring `@Sensitive` — a constructor parameter arrives with no key. */
-const CONSTRUCTOR_PARAMETERS: unique symbol = Symbol('adorn.telemetry.constructor');
-
 function recordParameter(marking: TelemetryMarking) {
     return function (target: object, propertyKey: MethodKey | undefined, parameterIndex?: number): void {
         if (typeof parameterIndex !== 'number') {
@@ -72,8 +70,8 @@ function recordParameter(marking: TelemetryMarking) {
                     '@Telemetry.result().',
             );
         }
-        const key: MethodKey = propertyKey ?? CONSTRUCTOR_PARAMETERS;
-        recordParameterTelemetry(target, key, parameterIndex, marking);
+        const site = parameterSite(target, propertyKey);
+        recordParameterTelemetry(site.target, site.key, parameterIndex, marking);
     };
 }
 

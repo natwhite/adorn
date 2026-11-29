@@ -8,6 +8,9 @@
  *
  * Type-bearing is read from adorn's declared type (`AdornParameterDecoratorFn`), so markers (`@Optional()`,
  * `@Default()`, `@Sensitive()`, `@Describe()`, `@Telemetry`) never count, by their own types, not by a name table.
+ *
+ * A contracted constructor (DEC-128: a constructor parameter constraint or a class-level `@Requires`/`@Ensures`
+ * under `@Contract()`) is checked the same way. Its contract is own-scoped, so no inherited type counts.
  */
 
 import type {TSESTree} from '@typescript-eslint/utils';
@@ -16,6 +19,7 @@ import {
     createRule,
     inheritedParameterTyped,
     installerOf,
+    isContractedConstructor,
     isContractedMethod,
     isRest,
     isTypeBearing,
@@ -56,7 +60,8 @@ export const typedParameters = createRule({
             setsLiteral(d.expression.arguments[0], 'extraArgs', 'allow');
         return {
             MethodDefinition(m) {
-                if (!isContractedMethod(t, m)) return;
+                const constructor = isContractedConstructor(t, m);
+                if (!constructor && !isContractedMethod(t, m)) return;
                 const method = methodName(m);
                 const allowed =
                     allows(installerOf(t, m, 'Validate')) || allows(installerOf(t, classOf(m), 'Contract'));
@@ -67,7 +72,7 @@ export const typedParameters = createRule({
                         return;
                     }
                     if (paramDecorators(p).some(d => isTypeBearing(t, d))) return;
-                    if (inheritedParameterTyped(t, m, index)) return;
+                    if (!constructor && inheritedParameterTyped(t, m, index)) return;
                     context.report({node: p, messageId: 'untyped', data: {name: paramName(p), method}});
                 });
             },

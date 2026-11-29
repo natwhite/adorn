@@ -48,6 +48,7 @@
  */
 
 import {
+    parameterSite,
     recordClassSensitivity,
     recordFieldSensitivity,
     recordParameterSensitivity,
@@ -67,13 +68,6 @@ export interface SensitiveOptions {
 }
 
 /**
- * The method key a constructor parameter's marking is recorded under. Constructor-parameter decorators
- * receive `propertyKey === undefined`; a dedicated symbol keeps such markings from colliding with a
- * real method literally named `'constructor'`.
- */
-const CONSTRUCTOR_PARAMETERS: unique symbol = Symbol('adorn.sensitive.constructor');
-
-/**
  * Mark a field, parameter, or class as holding sensitive data (record-only).
  *
  * @param options forward-compatible marking options; today only the default `level: 'sensitive'`
@@ -88,8 +82,8 @@ export function Sensitive(
         // Parameter decorator: (target, propertyKey, index). A constructor parameter arrives with
         // propertyKey === undefined, so key off the numeric index rather than the presence of a key.
         if (typeof parameterIndex === 'number') {
-            const key: string | symbol = propertyKey ?? CONSTRUCTOR_PARAMETERS;
-            recordParameterSensitivity(target, key, parameterIndex, marking);
+            const site = parameterSite(target, propertyKey);
+            recordParameterSensitivity(site.target, site.key, parameterIndex, marking);
             return;
         }
 

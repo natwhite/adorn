@@ -32,7 +32,14 @@
  */
 
 import {ConstraintDescriptor, ConstraintParams} from '../Core/Descriptor';
-import {MethodKey, Precondition, PreconditionPredicate, recordPrecondition} from '../Core/ContractRegistry';
+import {
+    CONSTRUCTOR_KEY,
+    constructorClauseHost,
+    MethodKey,
+    Precondition,
+    PreconditionPredicate,
+    recordPrecondition,
+} from '../Core/ContractRegistry';
 import {isBuiltInRelation, isDescriptor, relationalPrecondition} from '../Core/relations';
 import {notePendingContract} from '../Adapters/legacy/ContractDiagnostics';
 
@@ -59,7 +66,7 @@ export interface RequiresRelationOptions {
 export function Requires(
     predicate: PreconditionPredicate | Relation | RequiresRelationOptions,
     description?: string,
-): MethodDecorator {
+): MethodDecorator & ClassDecorator {
     let clause: Precondition;
     if (typeof predicate === 'function') {
         clause = {predicate, description};
@@ -88,16 +95,26 @@ export function Requires(
         );
     }
 
-    return function (target: object, propertyKey: MethodKey, descriptor: PropertyDescriptor) {
+    return function (target: object, propertyKey?: MethodKey, descriptor?: PropertyDescriptor) {
+        // On a class (DEC-128): a construction precondition over the constructor's arguments. `@Contract()`, written
+        // above it, installs it; one written below it would run after the install, and is refused.
+        if (propertyKey === undefined && descriptor === undefined && typeof target === 'function') {
+            const host = constructorClauseHost(target, '@Requires');
+            recordPrecondition(host, CONSTRUCTOR_KEY, clause, 'prepend');
+            notePendingContract(host, CONSTRUCTOR_KEY);
+            return undefined;
+        }
         if (!descriptor || typeof descriptor.value !== 'function') {
-            throw new TypeError(`@Requires must be applied to a method; ${String(propertyKey)} is not one.`);
+            throw new TypeError(
+                `@Requires must be applied to a method or a class; ${String(propertyKey)} is not a method.`,
+            );
         }
 
         // 'prepend' — method decorators stack bottom-up under __decorate, so prepending lands multiple
         // @Requires on one method in declaration order (DEC-015/DEC-017), matching @Ensures.
-        recordPrecondition(target, propertyKey, clause, 'prepend');
-        notePendingContract(target, propertyKey);
+        recordPrecondition(target, propertyKey as MethodKey, clause, 'prepend');
+        notePendingContract(target, propertyKey as MethodKey);
 
         return descriptor; // unchanged — recording only, no wrapper installed here
-    } as MethodDecorator;
+    } as MethodDecorator & ClassDecorator;
 }

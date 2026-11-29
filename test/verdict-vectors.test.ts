@@ -13,6 +13,9 @@
  * Each path must match the file, and the paths must match each other: the facts a verdict carries are the
  * facts each enforcing path emits for the same failure (DEC-091's no-drift test, as data).
  *
+ * The `construction` key of verdict.json (DEC-127..129) runs on the constructor paths: constructor parameter
+ * decorators with class-level `@Requires`/`@Ensures`, the `@Contract({construction})` spec, and a plain subclass.
+ *
  * The `messages` group in verdict.json is current words, not a contract (DEC-039 freezes the registry reads,
  * not message templates). It is checked for shape and its drift is reported, never asserted.
  */
@@ -22,6 +25,7 @@ import {join} from 'path';
 import {
     contract,
     constraintFromJSON,
+    CreateFieldDecorator,
     Ensures,
     getValueDisclosure,
     Optional,
@@ -43,7 +47,7 @@ import {resetConfiguration} from '../src/Core/Configuration';
 // ---------------------------------------------------------------------------------------------------------------
 
 type Json = unknown;
-type Band = 'params' | 'requires' | 'returns' | 'ensures';
+type Band = 'params' | 'requires' | 'returns' | 'invariant' | 'ensures';
 type PathName = 'checked' | 'contract' | 'decorator';
 const PATHS: ReadonlyArray<PathName> = ['checked', 'contract', 'decorator'];
 
@@ -672,6 +676,144 @@ describe('relation vectors, as a clause on every enforcement path', () => {
                     };
                     runAllPaths(c);
                 });
+            }
+        });
+    }
+});
+
+// ---------------------------------------------------------------------------------------------------------------
+// Construction (DEC-127..129): the `construction` key of verdict.json, on the constructor paths
+// ---------------------------------------------------------------------------------------------------------------
+
+type ConstructionPath = 'decorator' | 'spec' | 'subclass';
+type FieldSpec = SerializedConstraint | {descriptor: SerializedConstraint; optional?: boolean};
+interface ConstructionCase {
+    id: string;
+    why: string;
+    spec: {params?: SlotSpec[]; requires?: ClauseSpec[]; ensures?: ClauseSpec[]; extraArgs?: 'allow'};
+    fields: Record<string, FieldSpec>;
+    args: Json[];
+    body: {assign?: Array<[string, Json]>; throws?: true};
+    expect:
+        | {ok: true; value: Json}
+        | {ok: false; band: 'body'}
+        | {
+              ok: false;
+              band: Band;
+              index?: number;
+              field?: string;
+              facts: ExpectedFacts;
+              blame: 'caller' | 'callee';
+          };
+}
+const construction = (verdictFile as unknown as {construction: {groups: Array<Group<ConstructionCase>>}})
+    .construction;
+
+/** A class built from a construction case, on one constructor path. */
+function constructionClass(c: ConstructionCase, path: ConstructionPath): new (...args: unknown[]) => object {
+    const body = c.body;
+    class Built {
+        constructor() {
+            if (body.throws) throw BODY_ERROR;
+            for (const [field, value] of body.assign ?? []) {
+                const v =
+                    value && typeof value === 'object' && 'arg' in (value as object)
+                        ? // eslint-disable-next-line prefer-rest-params
+                          arguments[(value as {arg: number}).arg]
+                        : decode(value);
+                (this as Record<string, unknown>)[field] = v;
+            }
+        }
+    }
+    Object.defineProperty(Built, 'length', {value: c.spec.params?.length ?? 0, configurable: true});
+    for (const [field, spec] of Object.entries(c.fields)) {
+        const {descriptor, optional} =
+            'descriptor' in spec ? spec : {descriptor: spec as SerializedConstraint, optional: false};
+        CreateFieldDecorator(constraintFromJSON(descriptor))(Built.prototype, field);
+        if (optional) Optional()(Built.prototype, field);
+    }
+    const options = c.spec.extraArgs ? {extraArgs: c.spec.extraArgs} : {};
+    if (path === 'spec') {
+        const spec = functionalSpec({
+            params: c.spec.params,
+            requires: c.spec.requires,
+            ensures: c.spec.ensures,
+        });
+        const hasContract = !!(c.spec.params?.length || c.spec.requires?.length || c.spec.ensures?.length);
+        return installContracts(Built, hasContract ? {...options, construction: spec} : options) as never;
+    }
+    (c.spec.params ?? []).forEach((p, i) => {
+        const {stack, optional} = slotOf(p);
+        for (const s of stack)
+            ParameterDecoratorFactory.CreateConstraintDecorator(constraintFromJSON(s))(Built, undefined, i);
+        if (optional) Optional()(Built, undefined, i);
+    });
+    for (const e of [...(c.spec.ensures ?? [])].reverse())
+        (Ensures({relation: constraintFromJSON(e.relation)}) as ClassDecorator)(Built);
+    for (const r of [...(c.spec.requires ?? [])].reverse())
+        (Requires({relation: constraintFromJSON(r.relation)}) as ClassDecorator)(Built);
+    const Wrapped = installContracts(Built, options) as unknown as new (...args: unknown[]) => object;
+    if (path === 'decorator') return Wrapped;
+    return class Sub extends Wrapped {};
+}
+
+/** Construct the case on one path and read the verdict back from what was thrown and emitted. */
+function construct(c: ConstructionCase, path: ConstructionPath): ConstructionCase['expect'] {
+    const C = constructionClass(c, path);
+    const events: ObservationEvent[] = [];
+    const previous = getObservationSink();
+    setObservationSink({record: e => events.push(e)});
+    let outcome: {threw: false; value: object} | {threw: true; error: unknown};
+    try {
+        outcome = {threw: false, value: new C(...c.args.map(decode))};
+    } catch (error) {
+        outcome = {threw: true, error};
+    } finally {
+        setObservationSink(previous ?? null);
+    }
+    const violations = events.flatMap(e => (e.kind === 'violation' ? [e.violation] : []));
+    if (!outcome.threw) {
+        expect(violations).toEqual([]);
+        return {ok: true, value: JSON.parse(JSON.stringify(outcome.value))};
+    }
+    if (outcome.error === BODY_ERROR) return {ok: false, band: 'body'};
+    expect(violations).toHaveLength(1);
+    const facts = violations[0];
+    const blame = facts.blame;
+    const pinned = pinnedFacts(facts);
+    if (facts.field !== undefined)
+        return {ok: false, band: 'invariant', field: facts.field, facts: pinned, blame};
+    if (blame === 'callee') {
+        const index = (c.spec.ensures ?? []).findIndex(e => sameIdentity(e.relation, facts));
+        return {ok: false, band: 'ensures', index, facts: pinned, blame};
+    }
+    if (facts.parameterIndex >= 0)
+        return {ok: false, band: 'params', index: facts.parameterIndex, facts: pinned, blame};
+    const index = (c.spec.requires ?? []).findIndex(r => sameIdentity(r.relation, facts));
+    return {ok: false, band: 'requires', index, facts: pinned, blame};
+}
+
+describe('construction vectors (DEC-127..129), on every constructor path', () => {
+    beforeEach(() => resetConfiguration());
+
+    it('are present', () => {
+        expect(construction.groups.flatMap(g => g.cases).length).toBeGreaterThan(10);
+    });
+
+    for (const group of construction.groups) {
+        describe(group.name, () => {
+            for (const c of group.cases) {
+                for (const path of ['decorator', 'spec', 'subclass'] as const) {
+                    it(`${c.id} (${path})`, () => {
+                        const expected = c.expect.ok
+                            ? {...c.expect, value: decode(c.expect.value)}
+                            : c.expect;
+                        expect({where: `${c.id} ${path}`, verdict: construct(c, path)}).toEqual({
+                            where: `${c.id} ${path}`,
+                            verdict: expected,
+                        });
+                    });
+                }
             }
         });
     }

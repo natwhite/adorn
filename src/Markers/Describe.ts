@@ -36,14 +36,7 @@
  * decorator named `@Describe` produced it.
  */
 
-import {MethodKey, recordParameterDescription} from '../Core/ContractRegistry';
-
-/**
- * The method key a constructor parameter's marking is recorded under — a constructor-parameter decorator
- * receives `propertyKey === undefined`; a dedicated symbol keeps such markings from colliding with a real
- * method literally named `'constructor'`, the same trick `@Sensitive`/`@Optional` use.
- */
-const CONSTRUCTOR_PARAMETERS: unique symbol = Symbol('adorn.describe.constructor');
+import {MethodKey, parameterSite, recordParameterDescription} from '../Core/ContractRegistry';
 
 /**
  * Attach a natural-language description to a parameter (record-only). Emitted as the parameter's
@@ -62,7 +55,7 @@ export function Describe(
         if (typeof parameterIndex !== 'number') {
             throw new TypeError('@Describe() must be applied to a parameter.');
         }
-        const key: MethodKey = propertyKey ?? CONSTRUCTOR_PARAMETERS;
-        recordParameterDescription(target, key, parameterIndex, text);
+        const site = parameterSite(target, propertyKey);
+        recordParameterDescription(site.target, site.key, parameterIndex, text);
     };
 }

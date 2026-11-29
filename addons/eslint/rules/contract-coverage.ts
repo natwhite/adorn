@@ -6,7 +6,8 @@
  * given files only. A function is covered when it is a `contract()`/`contract.checked()` call; a method when adorn
  * installs a contract on it (`@Contract()` on the class or `@Validate()` on the method, plus a typed parameter, a
  * marker or a clause). Functions and methods with no parameters take no input and are skipped, as are
- * constructors (the constructor band is not built), accessors, overload signatures, private and `#` members.
+ * constructors (a constructor contract is optional: `@Contract()` wraps a class whose constructor is uncontracted
+ * for its field invariant alone, DEC-127/128), accessors, overload signatures, private and `#` members.
  */
 
 import type {TSESTree} from '@typescript-eslint/utils';

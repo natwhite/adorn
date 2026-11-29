@@ -85,6 +85,8 @@ import {
     withUndefined,
 } from '../Core/implication';
 import {
+    CONSTRUCTOR_KEY,
+    constructorHostOf,
     getEffectiveContract,
     getEffectiveEnablednessGuards,
     getEffectiveParameterName,
@@ -427,12 +429,19 @@ function validated(v: ContractSnapshot): ContractSnapshot {
  * - `contractSnapshot(target, key)`: a decorated method, read from the registry as it is in force (inherited
  *   clauses included). Pass `Class.prototype` for an instance method, the class for a static one. Install the
  *   class (`@Contract()`) first: until then a default parameter's optionality is `'unknown'`.
+ * - `contractSnapshot(Class, 'constructor')`: the constructor contract (DEC-130), with `arity` the constructor's
+ *   signature, so adding a required constructor parameter diffs as breaking. The field invariant is not in it.
  * - `contractSnapshot(snapshot)`: a snapshot, or its parsed JSON, checked and returned.
  */
 export function contractSnapshot(source: unknown, key?: MethodKey): ContractSnapshot {
     if (key !== undefined) {
         if (!source || (typeof source !== 'object' && typeof source !== 'function')) {
             throw new TypeError('contractSnapshot: the target must be a prototype or a class');
+        }
+        // `(Class, 'constructor')` is the constructor band (DEC-128, DEC-130), read from the class's constructor
+        // host: what the construction wrapper was installed with. An uncontracted constructor checks nothing.
+        if (key === CONSTRUCTOR_KEY && typeof source === 'function') {
+            return snapshotOfMethod(constructorHostOf(source as Function), key);
         }
         return snapshotOfMethod(source as object, key);
     }

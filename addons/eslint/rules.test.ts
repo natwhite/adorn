@@ -39,8 +39,26 @@ ruleTester.run('typed-parameters (ADN0001)', typedParameters, {
         // Inherited types count (DEC-119, the DEC-021/022 union).
         code(`class Base { send(@NotEmpty() message: string) { return message; } }
             class Sub extends Base { @Validate() @Ensures(R.GreaterThan(R.Arg(0, 'length'), 0)) send(message: string) { return message; } }`),
+        // A constructor with no constructor contract imposes no signature (DEC-128).
+        code(`@Contract() class Svc { constructor(a: number, b: string) { void a; void b; } }`),
+        code(
+            `@Contract() class Acct { constructor(@GreaterThan(0) n: number, @Optional() @Defined() note?: string) { void n; void note; } }`,
+        ),
     ],
     invalid: [
+        {
+            // A contracted constructor types every parameter (DEC-128), by a parameter constraint or a class clause.
+            ...code(
+                `@Contract() class Acct { constructor(@GreaterThan(0) n: number, label: string) { void n; void label; } }`,
+            ),
+            errors: [{messageId: 'untyped', data: {name: 'label', method: 'constructor'}}],
+        },
+        {
+            ...code(
+                `@Contract() @Requires(R.GreaterThan(R.Arg(0), 0)) class Acct { constructor(n: number) { void n; } }`,
+            ),
+            errors: [{messageId: 'untyped', data: {name: 'n', method: 'constructor'}}],
+        },
         {
             ...code(
                 `@Contract() class A { run(@GreaterThan(0) n: number, label: string) { return [n, label]; } }`,
@@ -348,8 +366,21 @@ ruleTester.run('installer-present (ADN0503)', installerPresent, {
         code(`class B { @Validate() run(@GreaterThan(0) n: number) { return n; } }`),
         // Markers under @Observe() need no installer.
         code(`class C { @Observe() login(@Sensitive() @Telemetry.value() p: string) { return p; } }`),
+        code(`@Contract() class D { constructor(@GreaterThan(0) n: number) { void n; } }`),
+        code(`class E { constructor(@Sensitive() n: number) { void n; } }`),
     ],
     invalid: [
+        {
+            // A constructor contract is installed by @Contract() on the class (DEC-128).
+            ...code(`class D { constructor(@GreaterThan(0) n: number) { void n; } }`),
+            errors: [{messageId: 'missingConstructor', data: {cls: 'class D'}}],
+        },
+        {
+            ...code(
+                `@Requires(R.GreaterThan(R.Arg(0), 0)) class F { constructor(@GreaterThan(0) n: number) { void n; } }`,
+            ),
+            errors: [{messageId: 'missingConstructor', data: {cls: 'class F'}}],
+        },
         {
             ...code(`class A { run(@GreaterThan(0) n: number) { return n; } }`),
             errors: [

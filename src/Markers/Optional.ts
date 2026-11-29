@@ -37,14 +37,12 @@
  * learns the position *is optional*, never that a decorator named `@Optional` produced the marking.
  */
 
-import {MethodKey, recordFieldOptional, recordParameterOptional} from '../Core/ContractRegistry';
-
-/**
- * The method key a constructor parameter's marking is recorded under. Constructor-parameter decorators
- * receive `propertyKey === undefined`; a dedicated symbol keeps such markings from colliding with a
- * real method literally named `'constructor'` — the same trick `@Sensitive` uses.
- */
-const CONSTRUCTOR_PARAMETERS: unique symbol = Symbol('adorn.optional.constructor');
+import {
+    MethodKey,
+    parameterSite,
+    recordFieldOptional,
+    recordParameterOptional,
+} from '../Core/ContractRegistry';
 
 /**
  * Mark a parameter or a class field as optional (record-only). An absent (`undefined`) value then
@@ -59,8 +57,8 @@ const CONSTRUCTOR_PARAMETERS: unique symbol = Symbol('adorn.optional.constructor
 export function Optional(): (target: object, propertyKey?: MethodKey, parameterIndex?: number) => void {
     return function (target: object, propertyKey?: MethodKey, parameterIndex?: number): void {
         if (typeof parameterIndex === 'number') {
-            const key: MethodKey = propertyKey ?? CONSTRUCTOR_PARAMETERS;
-            recordParameterOptional(target, key, parameterIndex);
+            const site = parameterSite(target, propertyKey);
+            recordParameterOptional(site.target, site.key, parameterIndex);
             return;
         }
         // A legacy property decorator receives (target, key) and no third argument; a method or accessor

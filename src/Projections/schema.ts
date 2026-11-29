@@ -110,7 +110,10 @@ import {parseParameters} from '../Core/common';
 import {
     assertDistinctParameterNames,
     ClassMethodContract,
+    CONSTRUCTOR_KEY,
     ContractTarget,
+    findConstructorHost,
+    getEffectiveContract,
     getContractedClasses,
     getEffectiveParameterNames,
     getParsedParameterName,
@@ -291,6 +294,12 @@ export function schemaForClass(constructor: Function): ClassSchema {
     }
     if (hasKeys(methods)) document.methods = methods;
     if (hasKeys(staticMethods)) document.staticMethods = staticMethods;
+    // The constructor's argument tuple (DEC-130), an annotation keyword like `methods`: a validator ignores it when
+    // validating an instance, so the root stays an honest instance schema.
+    const construction = constructorEntry(constructor);
+    if (construction && construction.contract.params.some(p => p.constraints.length > 0)) {
+        document[CONSTRUCTOR_KEY] = methodSchema(name, construction);
+    }
 
     return canonicalize(document) as ClassSchema;
 }
@@ -388,7 +397,11 @@ export function toolSchemaForMethod(
     }
 
     const className = constructor.name || '(anonymous class)';
-    const entry = getContractsForClass(constructor).filter(candidate => candidate.key === method)[0];
+    // `'constructor'` is the constructor band (DEC-130): a "create" tool over its parameters.
+    const entry =
+        method === CONSTRUCTOR_KEY
+            ? constructorEntry(constructor)
+            : getContractsForClass(constructor).filter(candidate => candidate.key === method)[0];
 
     // S1: resolve the marker-read target from the class, unioning the description bands with the contract
     // band. A method may carry ONLY marker bands (@Tool / @Describe) and no constraint, in which case
@@ -677,6 +690,11 @@ function resolveMethodSite(
     entry: ClassMethodContract | undefined,
 ): MethodSite | undefined {
     if (entry) return {isStatic: entry.isStatic, target: entry.target, params: entry.contract.params};
+    if (method === CONSTRUCTOR_KEY) {
+        // A constructor carrying only markers (`@Describe`, `@Name`) projects from its host, as a method does.
+        const host = findConstructorHost(constructor);
+        return host ? {isStatic: true, target: host} : undefined;
+    }
     const marked = getDescriptionMethodKeysForClass(constructor).filter(m => m.key === method)[0];
     if (marked) return {isStatic: marked.isStatic, target: marked.target};
     return undefined;
@@ -689,6 +707,8 @@ function resolveMethodSite(
  * to distinguish an uncontracted-but-real method (empty tool schema) from a typo (throw).
  */
 function methodIsDeclared(constructor: Function, method: string | symbol): boolean {
+    // Every class has a constructor (DEC-130); an uncontracted one projects to an empty tool schema.
+    if (method === CONSTRUCTOR_KEY) return true;
     const owns = Object.prototype.hasOwnProperty;
     for (
         let proto: object | null = constructor.prototype;
@@ -784,6 +804,17 @@ function methodSchema(className: string, entry: ClassMethodContract): JsonObject
     }
 
     return schema;
+}
+
+/**
+ * The constructor band of `constructor` as a class entry (DEC-130), or `undefined` when nothing records it. Its
+ * target is the constructor host (DEC-128), which every marker and install-fact read takes as a method's target.
+ */
+function constructorEntry(constructor: Function): ClassMethodContract | undefined {
+    const host = findConstructorHost(constructor);
+    const contract = host ? getEffectiveContract(host, CONSTRUCTOR_KEY) : undefined;
+    if (!host || !contract) return undefined;
+    return {key: CONSTRUCTOR_KEY, contract, isStatic: true, target: host};
 }
 
 /**
@@ -1140,6 +1171,7 @@ const KEY_ORDER = [
     'methods',
     'staticMethods',
     'staticProperties',
+    'constructor',
 ];
 
 function compareKeys(a: string, b: string): number {

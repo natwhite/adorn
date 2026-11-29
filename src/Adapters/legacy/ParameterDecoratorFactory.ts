@@ -80,15 +80,22 @@ import {
     getEffectiveParameterOptional,
     getParameterSensitivity,
     getTypedParameterIndices,
+    classOfConstructorHost,
     MethodContract,
     MethodKey,
+    parameterSite,
     recordParameterConstraint,
     recordParsedParameterNames,
     setParameterMetadata,
 } from '../../Core/ContractRegistry';
 import {notePendingContract, reportDiagnostic} from './ContractDiagnostics';
 import {ExtraArgs, passedCount, signatureFacts, signatureMessage} from '../../Core/signature';
-import {DecoratorFactory, parseParameters, ParsedParameters} from '../../Core/common';
+import {
+    DecoratorFactory,
+    parseConstructorParameters,
+    parseParameters,
+    ParsedParameters,
+} from '../../Core/common';
 import {parameterNameOf} from '../../Core/parameterNames';
 import {InvocationContext} from './MethodDecoratorFactory';
 import {shouldDiscloseValue} from '../../Core/redaction';
@@ -109,8 +116,15 @@ export interface ParamObject<T> {
 /** A hand-written parameter check. Throws to signal a violation. */
 export type ParamDeco<T = any> = (params: ParamObject<T>) => void;
 
-/** The legacy-decorator signature, kept exactly as it was so existing call sites still type-check. */
-export type AdornParameterDecoratorFn = (target: any, propertyKey: string, parameterIndex: number) => void;
+/**
+ * The legacy parameter-decorator signature. `propertyKey` is `undefined` on a constructor parameter (DEC-128), so
+ * one decorator types a method parameter and a constructor parameter alike.
+ */
+export type AdornParameterDecoratorFn = (
+    target: any,
+    propertyKey: string | symbol | undefined,
+    parameterIndex: number,
+) => void;
 
 // ---------------------------------------------------------------------------
 // Adapter-local staging for hand-written closures
@@ -162,9 +176,11 @@ export class ParameterDecoratorFactory {
             throw new TypeError('CreateSimpleDecorator: expected a (params: ParamObject) => void function');
         }
 
-        return function (target: any, propertyKey: string, parameterIndex: number) {
-            stageCheck(target, propertyKey, parameterIndex, decorator as ParamDeco);
-            notePendingContract(target, propertyKey);
+        return function (target: any, propertyKey: string | symbol | undefined, parameterIndex: number) {
+            // A constructor parameter records on the class's constructor host (DEC-128).
+            const site = parameterSite(target, propertyKey);
+            stageCheck(site.target, site.key, parameterIndex, decorator as ParamDeco);
+            notePendingContract(site.target, site.key);
         };
     }
 
@@ -183,13 +199,15 @@ export class ParameterDecoratorFactory {
             );
         }
 
-        return function (target: any, propertyKey: string, parameterIndex: number) {
+        return function (target: any, propertyKey: string | symbol | undefined, parameterIndex: number) {
             // `'prepend'`, not the default append: decorators stacked on one parameter arrive here
             // bottom-up, so prepending each one lands them in declaration order in the registry.
             // That is SMELL-13 — the registry used to document `@GTE @LTE` as LTE-first while
             // enforcing GTE-first. Recording correctly is why `planChecks` no longer reverses.
-            recordParameterConstraint(target, propertyKey, parameterIndex, constraint, 'prepend');
-            notePendingContract(target, propertyKey);
+            // A constructor parameter records on the class's constructor host (DEC-128).
+            const site = parameterSite(target, propertyKey);
+            recordParameterConstraint(site.target, site.key, parameterIndex, constraint, 'prepend');
+            notePendingContract(site.target, site.key);
         };
     }
 }
@@ -370,12 +388,15 @@ function planChecks(
 
     // The source text's parameter list (DEC-123): recorded as labels before any message is built, so the messages,
     // the registry and every projection read one resolution (`parameterNameOf`): the declared name, else this.
-    const parsed = parseParameters(original);
+    // A constructor (DEC-128) reads the class's `constructor(...)` member, not the first `(` in the class source.
+    const isConstructor = classOfConstructorHost(target) !== undefined;
+    const parsed = isConstructor ? parseConstructorParameters(original) : parseParameters(original);
     recordParsedParameterNames(target, propertyKey, parsed.names);
     assertDistinctParameterNames(target, propertyKey);
     const objectName: string = DecoratorFactory.getObjectName(target);
-    // A wrapper another library installed may be anonymous; the key still names the method.
-    const funcName: string = original.name || String(propertyKey);
+    // A wrapper another library installed may be anonymous; the key still names the method. A constructor is
+    // named `constructor`, its public spelling (DEC-128), not the class name.
+    const funcName: string = isConstructor ? String(propertyKey) : original.name || String(propertyKey);
     const labelOf = (index: number): string | undefined => parameterNameOf(target, propertyKey, index)?.name;
 
     // The signature (DEC-115, DEC-119): the typed positions. A position is typed when a parameter decorator
@@ -848,7 +869,12 @@ function designParamTypes(target: object, propertyKey: MethodKey): Function[] | 
 
     let types: unknown;
     try {
-        types = reflect.getMetadata('design:paramtypes', target, propertyKey);
+        // A constructor's parameter types are on the class itself, with no member key (DEC-128).
+        const owner = classOfConstructorHost(target);
+        types =
+            owner !== undefined
+                ? reflect.getMetadata('design:paramtypes', owner)
+                : reflect.getMetadata('design:paramtypes', target, propertyKey);
     } catch (error) {
         // A metadata polyfill throwing must never take an installation down with it.
         return undefined;

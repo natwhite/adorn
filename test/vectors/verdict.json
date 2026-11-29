@@ -2391,5 +2391,667 @@
         "text": "Postcondition failed: Subject.run did not satisfy the postcondition \"result == old[0].raw\"; returned [REDACTED]"
       }
     ]
+  },
+  "construction": {
+    "why": "Construction (DEC-127, DEC-128, DEC-129): the verdict new gets from a constructor contract and the field invariant. Bands run params (the signature last), requires, the constructor body, the invariant, ensures; the first failure is the verdict.",
+    "paths": {
+      "decorator": "A class built from the case: a constructor declaring one parameter per params slot, one parameter constraint per descriptor, @Optional() on an optional slot, @Requires and @Ensures on the class, a field decorator per field (with @Optional() for an optional one), and @Contract() (with extraArgs when the spec has it). The body assigns each listed field in order.",
+      "spec": "The same class with no parameter decorators and no class clauses: the spec passed as @Contract({construction: spec}).",
+      "subclass": "The decorator class, extended by a plain subclass with an implicit constructor: new Sub(...args) gets the same verdict."
+    },
+    "encoding": "A field is a serialised descriptor or {descriptor, optional}. A body assigns [field, value] pairs, where {arg: i} is argument i; or throws. An ok verdict carries the instance as JSON. An invariant failure names its field and has no index.",
+    "groups": [
+      {
+        "name": "construction",
+        "why": "One group: the constructor bands, in order.",
+        "cases": [
+          {
+            "id": "ctor-holds",
+            "why": "Every band holds: the instance is built, its fields established.",
+            "spec": {
+              "params": [
+                {
+                  "kind": "number",
+                  "constraint": "min",
+                  "params": {
+                    "min": 0
+                  }
+                }
+              ]
+            },
+            "fields": {
+              "balance": {
+                "kind": "number",
+                "constraint": "min",
+                "params": {
+                  "min": 0
+                }
+              }
+            },
+            "args": [5],
+            "body": {
+              "assign": [
+                [
+                  "balance",
+                  {
+                    "arg": 0
+                  }
+                ]
+              ]
+            },
+            "expect": {
+              "ok": true,
+              "value": {
+                "balance": 5
+              }
+            }
+          },
+          {
+            "id": "ctor-params-refused",
+            "why": "A constructor argument refused in the params band, blaming the caller; the constructor does not run.",
+            "spec": {
+              "params": [
+                {
+                  "kind": "number",
+                  "constraint": "min",
+                  "params": {
+                    "min": 0
+                  }
+                }
+              ]
+            },
+            "fields": {
+              "balance": {
+                "kind": "number",
+                "constraint": "min",
+                "params": {
+                  "min": 0
+                }
+              }
+            },
+            "args": [-1],
+            "body": {
+              "assign": [
+                [
+                  "balance",
+                  {
+                    "arg": 0
+                  }
+                ]
+              ]
+            },
+            "expect": {
+              "ok": false,
+              "band": "params",
+              "index": 0,
+              "facts": {
+                "constraint": "min",
+                "params": {
+                  "min": 0
+                }
+              },
+              "blame": "caller"
+            }
+          },
+          {
+            "id": "ctor-signature",
+            "why": "An argument past the constructor signature is refused (DEC-115), at the first position past it.",
+            "spec": {
+              "params": [
+                {
+                  "kind": "number",
+                  "constraint": "min",
+                  "params": {
+                    "min": 0
+                  }
+                }
+              ]
+            },
+            "fields": {
+              "balance": {
+                "kind": "number",
+                "constraint": "min",
+                "params": {
+                  "min": 0
+                }
+              }
+            },
+            "args": [1, 2],
+            "body": {
+              "assign": [
+                [
+                  "balance",
+                  {
+                    "arg": 0
+                  }
+                ]
+              ]
+            },
+            "expect": {
+              "ok": false,
+              "band": "params",
+              "index": 1,
+              "facts": {
+                "constraint": "signature.arity",
+                "params": {
+                  "max": 1
+                }
+              },
+              "blame": "caller"
+            }
+          },
+          {
+            "id": "ctor-trailing-undefined",
+            "why": "A trailing undefined is not counted against the signature.",
+            "spec": {
+              "params": [
+                {
+                  "kind": "number",
+                  "constraint": "min",
+                  "params": {
+                    "min": 0
+                  }
+                }
+              ]
+            },
+            "fields": {
+              "balance": {
+                "kind": "number",
+                "constraint": "min",
+                "params": {
+                  "min": 0
+                }
+              }
+            },
+            "args": [
+              1,
+              {
+                "$adorn": "undefined"
+              }
+            ],
+            "body": {
+              "assign": [
+                [
+                  "balance",
+                  {
+                    "arg": 0
+                  }
+                ]
+              ]
+            },
+            "expect": {
+              "ok": true,
+              "value": {
+                "balance": 1
+              }
+            }
+          },
+          {
+            "id": "ctor-extra-allowed",
+            "why": "extraArgs: 'allow' lets arguments past the signature through.",
+            "spec": {
+              "params": [
+                {
+                  "kind": "number",
+                  "constraint": "min",
+                  "params": {
+                    "min": 0
+                  }
+                }
+              ],
+              "extraArgs": "allow"
+            },
+            "fields": {
+              "balance": {
+                "kind": "number",
+                "constraint": "min",
+                "params": {
+                  "min": 0
+                }
+              }
+            },
+            "args": [1, 2, 3],
+            "body": {
+              "assign": [
+                [
+                  "balance",
+                  {
+                    "arg": 0
+                  }
+                ]
+              ]
+            },
+            "expect": {
+              "ok": true,
+              "value": {
+                "balance": 1
+              }
+            }
+          },
+          {
+            "id": "ctor-params-before-requires",
+            "why": "The params band runs before requires: both fail, params is reported.",
+            "spec": {
+              "params": [
+                {
+                  "kind": "number",
+                  "constraint": "min",
+                  "params": {
+                    "min": 0
+                  }
+                }
+              ],
+              "requires": [
+                {
+                  "relation": {
+                    "kind": "generic",
+                    "constraint": "relation.compare",
+                    "params": {
+                      "op": "lt",
+                      "left": {
+                        "ref": ["args", 0]
+                      },
+                      "right": {
+                        "value": 10
+                      }
+                    }
+                  }
+                }
+              ]
+            },
+            "fields": {},
+            "args": [-20],
+            "body": {},
+            "expect": {
+              "ok": false,
+              "band": "params",
+              "index": 0,
+              "facts": {
+                "constraint": "min",
+                "params": {
+                  "min": 0
+                }
+              },
+              "blame": "caller"
+            }
+          },
+          {
+            "id": "ctor-requires",
+            "why": "A construction precondition refuses the call before the constructor runs, blaming the caller.",
+            "spec": {
+              "params": [
+                {
+                  "kind": "number",
+                  "constraint": "min",
+                  "params": {
+                    "min": 0
+                  }
+                }
+              ],
+              "requires": [
+                {
+                  "relation": {
+                    "kind": "generic",
+                    "constraint": "relation.compare",
+                    "params": {
+                      "op": "lt",
+                      "left": {
+                        "ref": ["args", 0]
+                      },
+                      "right": {
+                        "value": 10
+                      }
+                    }
+                  }
+                }
+              ]
+            },
+            "fields": {
+              "balance": {
+                "kind": "number",
+                "constraint": "min",
+                "params": {
+                  "min": 0
+                }
+              }
+            },
+            "args": [20],
+            "body": {
+              "assign": [
+                [
+                  "balance",
+                  {
+                    "arg": 0
+                  }
+                ]
+              ]
+            },
+            "expect": {
+              "ok": false,
+              "band": "requires",
+              "index": 0,
+              "facts": {
+                "constraint": "relation.compare",
+                "params": {
+                  "op": "lt",
+                  "left": {
+                    "ref": ["args", 0]
+                  },
+                  "right": {
+                    "value": 10
+                  }
+                }
+              },
+              "blame": "caller"
+            }
+          },
+          {
+            "id": "ctor-body-throws",
+            "why": "The constructor itself threw: the body arm; the invariant and ensures do not run.",
+            "spec": {
+              "params": [
+                {
+                  "kind": "number",
+                  "constraint": "min",
+                  "params": {
+                    "min": 0
+                  }
+                }
+              ],
+              "ensures": [
+                {
+                  "relation": {
+                    "kind": "generic",
+                    "constraint": "relation.compare",
+                    "params": {
+                      "op": "eq",
+                      "left": {
+                        "ref": ["result", "balance"]
+                      },
+                      "right": {
+                        "ref": ["args", 0]
+                      }
+                    }
+                  }
+                }
+              ]
+            },
+            "fields": {
+              "owner": {
+                "kind": "string",
+                "constraint": "minLength",
+                "params": {
+                  "minLength": 3
+                }
+              }
+            },
+            "args": [1],
+            "body": {
+              "throws": true
+            },
+            "expect": {
+              "ok": false,
+              "band": "body"
+            }
+          },
+          {
+            "id": "ctor-invariant-unestablished",
+            "why": "A required field the constructor never assigned fails the invariant (DEC-129), blaming the callee.",
+            "spec": {
+              "params": [
+                {
+                  "kind": "number",
+                  "constraint": "min",
+                  "params": {
+                    "min": 0
+                  }
+                }
+              ]
+            },
+            "fields": {
+              "balance": {
+                "kind": "number",
+                "constraint": "min",
+                "params": {
+                  "min": 0
+                }
+              },
+              "owner": {
+                "kind": "string",
+                "constraint": "minLength",
+                "params": {
+                  "minLength": 3
+                }
+              }
+            },
+            "args": [1],
+            "body": {
+              "assign": [
+                [
+                  "balance",
+                  {
+                    "arg": 0
+                  }
+                ]
+              ]
+            },
+            "expect": {
+              "ok": false,
+              "band": "invariant",
+              "field": "owner",
+              "facts": {
+                "constraint": "minLength",
+                "params": {
+                  "minLength": 3
+                }
+              },
+              "blame": "callee"
+            }
+          },
+          {
+            "id": "ctor-invariant-optional",
+            "why": "An @Optional() field may stay unestablished.",
+            "spec": {
+              "params": [
+                {
+                  "kind": "number",
+                  "constraint": "min",
+                  "params": {
+                    "min": 0
+                  }
+                }
+              ]
+            },
+            "fields": {
+              "balance": {
+                "kind": "number",
+                "constraint": "min",
+                "params": {
+                  "min": 0
+                }
+              },
+              "note": {
+                "descriptor": {
+                  "kind": "string",
+                  "constraint": "minLength",
+                  "params": {
+                    "minLength": 1
+                  }
+                },
+                "optional": true
+              }
+            },
+            "args": [1],
+            "body": {
+              "assign": [
+                [
+                  "balance",
+                  {
+                    "arg": 0
+                  }
+                ]
+              ]
+            },
+            "expect": {
+              "ok": true,
+              "value": {
+                "balance": 1
+              }
+            }
+          },
+          {
+            "id": "ctor-invariant-before-ensures",
+            "why": "The invariant runs before ensures: both fail, the invariant is reported.",
+            "spec": {
+              "params": [
+                {
+                  "kind": "number",
+                  "constraint": "min",
+                  "params": {
+                    "min": 0
+                  }
+                }
+              ],
+              "ensures": [
+                {
+                  "relation": {
+                    "kind": "generic",
+                    "constraint": "relation.compare",
+                    "params": {
+                      "op": "eq",
+                      "left": {
+                        "ref": ["result", "balance"]
+                      },
+                      "right": {
+                        "ref": ["args", 0]
+                      }
+                    }
+                  }
+                }
+              ]
+            },
+            "fields": {
+              "balance": {
+                "kind": "number",
+                "constraint": "min",
+                "params": {
+                  "min": 0
+                }
+              },
+              "owner": {
+                "kind": "string",
+                "constraint": "minLength",
+                "params": {
+                  "minLength": 3
+                }
+              }
+            },
+            "args": [1],
+            "body": {
+              "assign": [["balance", 0]]
+            },
+            "expect": {
+              "ok": false,
+              "band": "invariant",
+              "field": "owner",
+              "facts": {
+                "constraint": "minLength",
+                "params": {
+                  "minLength": 3
+                }
+              },
+              "blame": "callee"
+            }
+          },
+          {
+            "id": "ctor-ensures",
+            "why": "A construction postcondition reads the new instance as Result(), blaming the callee.",
+            "spec": {
+              "params": [
+                {
+                  "kind": "number",
+                  "constraint": "min",
+                  "params": {
+                    "min": 0
+                  }
+                }
+              ],
+              "ensures": [
+                {
+                  "relation": {
+                    "kind": "generic",
+                    "constraint": "relation.compare",
+                    "params": {
+                      "op": "eq",
+                      "left": {
+                        "ref": ["result", "balance"]
+                      },
+                      "right": {
+                        "ref": ["args", 0]
+                      }
+                    }
+                  }
+                }
+              ]
+            },
+            "fields": {
+              "balance": {
+                "kind": "number",
+                "constraint": "min",
+                "params": {
+                  "min": 0
+                }
+              }
+            },
+            "args": [3],
+            "body": {
+              "assign": [["balance", 0]]
+            },
+            "expect": {
+              "ok": false,
+              "band": "ensures",
+              "index": 0,
+              "facts": {
+                "constraint": "relation.compare",
+                "params": {
+                  "op": "eq",
+                  "left": {
+                    "ref": ["result", "balance"]
+                  },
+                  "right": {
+                    "ref": ["args", 0]
+                  }
+                }
+              },
+              "blame": "callee"
+            }
+          },
+          {
+            "id": "ctor-no-contract-fields-only",
+            "why": "A constructor with no contract imposes no signature; the field invariant still runs.",
+            "spec": {},
+            "fields": {
+              "owner": {
+                "kind": "string",
+                "constraint": "minLength",
+                "params": {
+                  "minLength": 3
+                }
+              }
+            },
+            "args": [1, 2, 3],
+            "body": {
+              "assign": [["owner", "ann"]]
+            },
+            "expect": {
+              "ok": true,
+              "value": {
+                "owner": "ann"
+              }
+            }
+          }
+        ]
+      }
+    ]
   }
 }

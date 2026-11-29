@@ -99,13 +99,11 @@ A build-time linter that cross-checks the two is a plausible future, but is not 
   above `@Validate()` runs after it has installed the method; a clause it records would be stated and never
   enforced, so it throws at declaration. Put `@Requires`, `@Ensures`, `@Returns` and `@EnabledWhen` below
   `@Validate()`, or use `@Contract()` on the class.
-- **adorn's parameter decorators don't apply to constructor parameters yet** — an adorn limitation, not a
-  TypeScript one. Legacy TypeScript *does* allow constructor-parameter decorators; a constructor parameter's
-  `propertyKey` is simply `undefined`. adorn's decorator signature types that key as `string | symbol` (and its
-  registry keys off it), so applying one to a constructor parameter is a TS1239. Widening the signature and the
-  registry key is a deferred feature; for now, validate at construction with a **static factory**: a
-  `static of(...)` decorated with `@Validate()` that returns `new`; a private constructor then makes the
-  validated path the only path.
+- **`@Contract()` may return a subclass** (DEC-127). When there is something to check at construction (a
+  constructor contract or an instance field contract) the class name is bound to a validating subclass, so
+  `Class.prototype` is the subclass's and the original is its parent. `instanceof`, `name`, `length`,
+  `a.constructor === Class` and `design:paramtypes` are kept. `installContracts(Class)` returns the class to use.
+  See [Constructor contracts](#constructor-contracts).
 - **A `static #private` member blocks a class decorator** (TS18036 — TypeScript's own limitation, though the
   error blames the decorator). Move the static private to module scope, or use `@Validate()` per method.
   Instance `#private` members are fine.
@@ -201,12 +199,74 @@ violation, never a bare `TypeError`) — which matters because a fuzzer feeds it
 > `@Positive()` / `@Negative()` / `@NonNegative()` / `@NonPositive()` were **removed** — a name can't carry a
 > boundary. Write the boundary you mean: `@GreaterThan(0)`, `@LessThan(0)`, etc.
 
+## Constructor contracts
+
+A constructor is contracted the way a method is (DEC-127, DEC-128), and `@Contract()` installs it:
+
+```ts
+@Contract()
+@Requires(R.LessThanEqual(R.Arg(0), R.Value(1_000_000)))     // construction precondition
+@Ensures(R.Equal(R.Result('balance'), R.Arg(0)))             // construction postcondition; Result() is the instance
+class Account {
+    @Enforce.greaterThanEqual(0) balance!: number;            // the class invariant (DEC-021)
+    @Enforce.minLength(3) owner!: string;
+    @Optional() @Enforce.minLength(1) note?: string;          // may stay unestablished
+
+    constructor(
+        @GreaterThanEqual(0) opening: number,
+        @StringMinLength(3) owner: string,
+        @Optional() @StringMinLength(1) note?: string,
+    ) {
+        this.balance = opening;
+        this.owner = owner;
+        if (note !== undefined) this.note = note;
+    }
+}
+```
+
+- **What `new` checks, in order:** the parameter checks and the signature, then the class's `@Requires` (both
+  under the class's trust, blaming the caller; for a `super(...)` call, the subclass); the constructor itself; the
+  **field invariant** (every effective instance field contract: a required field must be established, an
+  `@Optional()` one may stay `undefined`), then the class's `@Ensures` (both `'assert'`, blaming the callee). A
+  refusal names `Account.constructor`; an invariant refusal reads `Invariant Error: Account.constructor did not
+  establish field 'owner': ...` and its facts carry `field` (DEC-129).
+- **The same rules as a method** (DEC-115, DEC-119): every parameter of a contracted constructor is typed, a
+  required parameter may not follow an optional one, extra arguments are refused unless
+  `@Contract({extraArgs: 'allow'})`, and a relation that reads an argument past the signature is refused. Markers
+  (`@Optional`, `@Name`, `@Describe`, `@Sensitive`, `@Telemetry`, `@Default`) work on constructor parameters.
+- **A constructor with no contract imposes no signature.** A class wrapped only for its field contracts (a
+  DI-style service, say) takes whatever its constructor takes; only the invariant is checked at construction.
+- **The data form:** `@Contract({construction: {params: [...], requires: [...], ensures: [...]}})` states the same
+  contract as a `ContractSpec` (DEC-118 slot rules), with no decorators. Both forms on one class are refused.
+- **Order:** a class decorator runs bottom-up, so `@Requires`/`@Ensures` on the class go **below** `@Contract()`;
+  one written above it would run after the install, and is refused.
+- **Inheritance:** a constructor contract is not inherited (a subclass constructor is a new signature). The base
+  class's contract still checks the arguments its constructor receives through `super(...)`. The invariant is
+  checked once, at the end of the most-derived contracted constructor, over every field on the chain; a plain
+  subclass of a contracted class gets its own fields checked at construction only with `@Contract()` of its own.
+- **Opting out:** `@Contract({construction: 'none'})` keeps the class as written (no subclass, nothing checked at
+  `new`), for a framework that keys on class identity. It is refused when the constructor is contracted; validate
+  construction with a `static of(...)` decorated with `@Validate()` instead.
+- **Projections** (DEC-130): `contractSnapshot(Class, 'constructor')` (so `contractDiff` reports a new required
+  constructor parameter as breaking), the `constructor` annotation of `schemaForClass`,
+  `toolSchemaForMethod(Class, 'constructor')`, the `new Class(...)` entry of the documents, and the fuzzers'
+  start state when no `subject` is given ([Add-ons](add-ons.md)). A static method named `constructor` is refused on
+  a `@Contract()` class: it would share that spelling.
+
 ## Field constraints
 
 `Enforce` installs an accessor that validates on assignment (`Enforce.greaterThan(0)`);
 `CreateFieldDecorator(descriptor)` builds a field decorator over any descriptor; `installFieldContracts(ctor)` is
 the imperative installer. Field constraints are **inherited**: a subclass's field is checked against the union of
 every declaration on its prototype chain, and may only *strengthen*, never weaken.
+
+**Class fields and `useDefineForClassFields`** (DEC-129). Under define semantics (TypeScript's default from
+`target: ES2022`, and native class fields) a field declaration defines an own data property on each new instance,
+which shadows adorn's accessor, so assignments would skip the field contract. A `@Contract()` class is covered:
+its construction wrapper puts the accessor back at the end of construction, checking the value the field holds,
+and checks the invariant. A class with field contracts and no `@Contract()` stays bypassed under define semantics;
+adorn reports it as development diagnostic `ADN0509`. Put `@Contract()` on it, or compile with
+`useDefineForClassFields: false`.
 
 ## Markers (record-only)
 
@@ -495,8 +555,12 @@ possible); `setObservationVerbosity`, `setValueDisclosure` / `getValueDisclosure
 - **Closures can't be projected.** `@Ensures` / `@Requires` are enforced but invisible to docs, schema, and
   fuzzing (a `@Requires`-only method emits an empty tool schema). `@Ensures` types its `result` as `unknown`, so
   under `strict` the author must annotate.
-- **Constructor-parameter decorators are not supported yet** (see [Surprising shapes](#surprising-shapes) for the
-  static-factory workaround).
+- **The construction wrapper and class identity** (DEC-127). A class `@Contract()` wraps is a subclass of the class
+  as written: the prototype one level down is the original's, a static assigned through the class name lands on
+  the subclass, and a `static #private` member cannot be read through it (TypeScript refuses that combination
+  anyway, TS18036). `@Contract({construction: 'none'})` keeps the class as written.
+- **Field contracts without `@Contract()` under define semantics** are not checked (DEC-129, `ADN0509`); see
+  [Field constraints](#field-constraints).
 - **The `@Sensitive` primitive-parameter gap is permanent.** `transfer(ssn: string)` must be marked on the
   parameter; JavaScript's value semantics destroy the link to a `@Sensitive` field. A method *return* likewise
   can't be directly `@Sensitive`; `@Telemetry.result()` gives the opt-in half, the veto half needs class-level

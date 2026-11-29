@@ -70,6 +70,9 @@ import {
     buildArgsArbitrary,
     buildCoverage,
     collectWarnings,
+    ConstructionFailure,
+    ConstructionPlan,
+    constructorArgsOf,
     counterexamplePathOf,
     describeOracles,
     FindingType,
@@ -80,8 +83,10 @@ import {
     OracleOutcome,
     oracleOutcomeAsync,
     oracleOutcomeSync,
+    planConstruction,
     positionDescriptors,
     preconditionGate,
+    withConstructorArgs,
     withPostconditionProbe,
     withPostconditionProbeAsync,
 } from './oracle';
@@ -97,10 +102,11 @@ import {BoundaryCandidates, boundaryCandidates, BoundaryPlan, planBoundaries} fr
 export interface SequenceOptions {
     /**
      * A factory for a fresh start-state instance, called once per generated sequence so state never leaks
-     * between sequences. **Required** — adorn cannot invent a constructor for an arbitrary class
-     * (constructor contracts deferred, DEC-089); start-state is the caller's to supply.
+     * between sequences. May be omitted when `@Contract()` wraps the class and its constructor is contracted (or
+     * takes no parameters): each sequence then starts from `new Class(...generated arguments)`, and the arguments
+     * join the counterexample and shrink with it (DEC-130). Given, it overrides the constructor.
      */
-    readonly subject: () => object;
+    readonly subject?: () => object;
     /** Restrict the command set to these instance methods. Default: every fuzzable instance command. */
     readonly methods?: ReadonlyArray<string | symbol>;
     /** Maximum sequence length (`fc.array` maxLength). Defaults to 20. Not a nanny cap — raise it freely. */
@@ -141,6 +147,8 @@ export interface SequenceFinding {
     readonly constraint?: string;
     /** For a `postcondition-violation`: the broken guarantee, named. */
     readonly postconditionDescription?: string;
+    /** The (shrunk) constructor arguments the start state was built from (DEC-130), when no `subject` was given. */
+    readonly constructorArgs?: ReadonlyArray<unknown>;
 }
 
 /** The per-command coverage boundary — the honest "what I drove, and how" a sequence result carries. */
@@ -210,7 +218,10 @@ type PreparedSequence = {readonly declined: SequenceResult} | SequencePlan;
 interface SequencePlan {
     readonly declined?: undefined;
     readonly className: string;
-    readonly subject: () => object;
+    /** A fresh start state for one sequence, from the `subject` or from the generated constructor arguments. */
+    readonly start: (steps: ReadonlyArray<GeneratedStep>) => object;
+    /** The constructor plan when no `subject` was given (DEC-130). */
+    readonly construction?: ConstructionPlan;
     readonly commands: SequenceCommand[];
     readonly byKey: Map<string | symbol, SequenceCommand>;
     readonly fieldContracts: ReadonlyArray<ClassFieldContract>;
@@ -317,15 +328,25 @@ function prepareSequence(target: Function, options: SequenceOptions): PreparedSe
         return {declined: declinedSequence(className, reason, maxSteps)};
     }
 
+    // Without a `subject`, the start state comes from the constructor contract (DEC-130).
+    let construction: ConstructionPlan | undefined;
     if (typeof subject !== 'function') {
-        return {
-            declined: declinedSequence(
-                className,
-                `sequence testing needs a start state — pass \`subject: () => new ${className}(...)\``,
-                maxSteps,
-            ),
-        };
+        const planned = planConstruction(target, gapFill);
+        if (!planned || !planned.plan) {
+            return {
+                declined: declinedSequence(
+                    className,
+                    planned?.reason ??
+                        `sequence testing needs a start state — pass \`subject: () => new ${className}(...)\`, ` +
+                            'or contract its constructor under @Contract() so adorn can construct one (DEC-130)',
+                    maxSteps,
+                ),
+            };
+        }
+        construction = planned.plan;
     }
+    const start = (steps: ReadonlyArray<GeneratedStep>): object =>
+        typeof subject === 'function' ? subject() : construction!.construct(constructorArgsOf(steps) ?? []);
 
     const byKey = new Map<string | symbol, SequenceCommand>();
     for (const c of commands) byKey.set(c.key, c);
@@ -336,7 +357,8 @@ function prepareSequence(target: Function, options: SequenceOptions): PreparedSe
 
     return {
         className,
-        subject,
+        start,
+        ...(construction ? {construction} : {}),
         commands,
         byKey,
         fieldContracts,
@@ -464,7 +486,12 @@ function runStepsSync(
     flags: {sawThenable: boolean},
     executions: Map<string | symbol, number>,
 ): SequenceRunResult {
-    const instance = p.subject();
+    let instance: object;
+    try {
+        instance = p.start(steps);
+    } catch (error) {
+        return startFailure(error);
+    }
     const executed: ExecutedStep[] = [];
 
     for (const step of steps) {
@@ -526,7 +553,12 @@ async function runStepsAsync(
     p: SequencePlan,
     executions: Map<string | symbol, number>,
 ): Promise<SequenceRunResult> {
-    const instance = p.subject();
+    let instance: object;
+    try {
+        instance = p.start(steps);
+    } catch (error) {
+        return startFailure(error);
+    }
     const executed: ExecutedStep[] = [];
 
     for (const step of steps) {
@@ -567,7 +599,19 @@ function buildSequenceArbitrary(p: SequencePlan): Arbitrary<GeneratedStep[]> {
     const commandArbs = p.commands.map(cmd =>
         fc.record({key: fc.constant(cmd.key), args: cmd.argsArbitrary}),
     );
-    return fc.array(fc.oneof(...commandArbs), {maxLength: p.maxSteps});
+    const steps = fc.array(fc.oneof(...commandArbs), {maxLength: p.maxSteps});
+    // Constructor arguments ride on the sequence, so they shrink with it (DEC-130).
+    if (!p.construction) return steps;
+    return fc.tuple(p.construction.arbitrary, steps).map(([c, s]) => withConstructorArgs(s, c));
+}
+
+/**
+ * The outcome when building the start state threw (DEC-130). A refusal of generated constructor arguments is a
+ * generator defect, reported as a `construction-crash` naming it (a sequence has no per-run decline to hand it to).
+ */
+function startFailure(error: unknown): SequenceRunResult {
+    if (error instanceof ConstructionFailure) return {outcome: error.outcome, executed: []};
+    throw error;
 }
 
 /**
@@ -688,6 +732,8 @@ function describeSequenceFinding(
 ): SequenceFinding {
     const steps: SequenceStep[] = run.executed.map(s => ({method: s.method, counterexample: s.args}));
     const path = counterexamplePathOf(details as unknown as fc.RunDetails<[unknown[]]>);
+    const constructorArgs = constructorArgsOf(counterexampleStepsOf(details));
+    const constructed = constructorArgs !== undefined ? {constructorArgs} : {};
 
     // `run.outcome` can be null only if the class is nondeterministic and the failure did not reproduce.
     if (!run.outcome) {
@@ -697,6 +743,7 @@ function describeSequenceFinding(
                 'a failing sequence was found but did not reproduce on re-run — the class is likely ' +
                 'nondeterministic (time, randomness, external state). Make it deterministic to shrink it.',
             steps,
+            ...constructed,
             seed: details.seed,
             numShrinks: details.numShrinks,
             path,
@@ -707,6 +754,7 @@ function describeSequenceFinding(
         type: run.outcome.type,
         message: run.outcome.message,
         steps,
+        ...constructed,
         seed: details.seed,
         numShrinks: details.numShrinks,
         path,

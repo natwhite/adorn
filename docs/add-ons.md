@@ -22,6 +22,17 @@ no-drift property.
 instance, skips calls whose [`@EnabledWhen`](decorators.md#contracts-pre--and-postconditions) guard says "not
 enabled here", and checks that field invariants and postconditions survive every transition.
 
+**The start state from the constructor** (DEC-130). An instance method needs a receiver. Pass `subject: () => new
+Account(...)`, or leave it out when `@Contract()` wraps the class and its constructor is contracted (or takes no
+parameters): `fuzzMethod`, `fuzzClass` and `fuzzSequence` then build each receiver as `new Account(...)` from
+arguments generated from the constructor contract and filtered by its `@Requires`. The constructor arguments shrink
+with the rest of the counterexample and are reported as `finding.constructorArgs` (redacted in the report, like
+every counterexample). A constructor that throws is a `construction-crash` finding; one that leaves a field breaking
+the class invariant is a `construction-invariant-violation`, checked by the oracle itself even when the wrapper's
+`'assert'` checks are suppressed. A construction that refuses generated arguments is a generator defect, and the run
+declines. A class adorn cannot construct (no `@Contract()` wrapper, or an uncontracted constructor with
+parameters) still needs a `subject`, and a given `subject` always wins.
+
 **Implication premises.** An `Implies(p, q)` clause holds whenever `p` does not, so a run that never makes `p`
 true never checks `q`. For every `Implies` in a relational `@Requires`/`@Ensures` (or `contract({requires,
 ensures})`), the result's `premises` says on how many cases the evaluation reached the implication (`evaluated`)

@@ -116,6 +116,11 @@ export function formatSequenceReport(result: SequenceResult, options: FuzzReport
         lines.push(`  FOUND (${f.type}) — ${f.message}`);
         if (f.postconditionDescription) lines.push(`    broke postcondition: ${f.postconditionDescription}`);
         if (f.field) lines.push(`    broke invariant on field: ${f.field}`);
+        if (f.constructorArgs) {
+            lines.push(
+                `    start state: new ${result.target}(${f.constructorArgs.map(renderArg).join(', ')})`,
+            );
+        }
         lines.push('    shrunk sequence (enabled calls):');
         if (f.steps.length === 0) {
             lines.push('      (none executed — the first generated step was not enabled or its guard threw)');
@@ -181,6 +186,7 @@ function renderMethod(result: FuzzResult): string[] {
             lines.push(`    broke postcondition: ${f.postconditionDescription}`);
         }
         // The counterexample redacts by default (DEC-030); the value-free seed+path is the replay handle.
+        if (f.constructorArgs) lines.push(`    constructed with: ${formatArgs(f.constructorArgs)}`);
         lines.push(`    counterexample: ${formatArgs(f.counterexample)}`);
         lines.push(
             `    reproduce: seed ${f.seed}` +

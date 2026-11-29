@@ -93,8 +93,11 @@ import {parameterNameOf} from '../Core/parameterNames';
 import {
     ClassFieldContract,
     ClassMethodContract,
+    CONSTRUCTOR_KEY,
     ContractTarget,
+    findConstructorHost,
     getContractedClasses,
+    getEffectiveContract,
     getContractsForClass,
     getEffectiveMethodDescription,
     getEffectiveParameterDescription,
@@ -231,6 +234,12 @@ export interface FieldDoc {
 /** One contracted class. */
 export interface ClassDoc {
     readonly name: string;
+    /**
+     * The constructor contract (DEC-130), when the constructor is contracted: its signature reads
+     * `new Account(opening, owner, note)`, and it renders above the methods. Absent otherwise, and optional so a
+     * hand-built model from before DEC-130 still type-checks.
+     */
+    readonly construction?: MethodDoc;
     /** Instance methods first, then statics; alphabetical within each group. */
     readonly methods: ReadonlyArray<MethodDoc>;
     /** Instance fields first, then statics; alphabetical within each group. */
@@ -273,7 +282,23 @@ export function documentClass(constructor: Function): ClassDoc {
     methods.sort(byBandThenName);
     fields.sort(byBandThenName);
 
-    return {name, methods, fields};
+    const construction = constructorDoc(name, constructor);
+    return construction ? {name, construction, methods, fields} : {name, methods, fields};
+}
+
+/**
+ * The constructor's model (DEC-130), read from the constructor band (DEC-128) when it records a constructor
+ * contract: a parameter constraint, or a construction `requires`/`ensures`.
+ */
+function constructorDoc(className: string, constructor: Function): MethodDoc | undefined {
+    const host = findConstructorHost(constructor);
+    const contract = host ? getEffectiveContract(host, CONSTRUCTOR_KEY) : undefined;
+    if (!host || !contract) return undefined;
+    const doc = toMethodDoc(className, {key: CONSTRUCTOR_KEY, contract, isStatic: true, target: host});
+    const constrained = doc.parameters.some(p => p.constraints.length > 0);
+    if (!constrained && doc.pre.length === 0 && (doc.ensures ?? []).length === 0) return undefined;
+    const signature = `new ${className}(${doc.parameters.map(p => p.name).join(', ')})`;
+    return {...doc, signature};
 }
 
 /** Instance members before statics, alphabetical within each band. */
@@ -476,11 +501,13 @@ export function renderMarkdown(classes: ReadonlyArray<ClassDoc>, options?: Markd
         // Keyed on **both** bands. Keying on `methods` alone reported a field-only class as having
         // no contracts at all — a document that looks complete and is not, produced by the very
         // module whose job is to prevent that (DEC-011).
-        if (classDoc.methods.length === 0 && classDoc.fields.length === 0) {
+        if (classDoc.methods.length === 0 && classDoc.fields.length === 0 && !classDoc.construction) {
             lines.push('_No contracts recorded._', '');
             return;
         }
 
+        // The constructor first (DEC-130): it is how an instance comes to exist.
+        if (classDoc.construction) renderMethod(classDoc.construction, lines);
         classDoc.methods.forEach(method => renderMethod(method, lines));
         renderFields(classDoc.fields, lines);
     });
@@ -498,7 +525,8 @@ export function generateMarkdown(options?: MarkdownOptions): string {
 }
 
 function renderMethod(method: MethodDoc, lines: string[]): void {
-    lines.push(`### ${method.signature}${method.isStatic ? ' _(static)_' : ''}`, '');
+    const statically = method.isStatic && method.name !== CONSTRUCTOR_KEY ? ' _(static)_' : '';
+    lines.push(`### ${method.signature}${statically}`, '');
 
     // `@Tool('…')` (Q-30) heads the section when present — additive, so an un-described method renders
     // exactly as before.
