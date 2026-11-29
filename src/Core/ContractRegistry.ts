@@ -445,6 +445,10 @@ interface RegistryState {
     sealedByTarget: WeakMap<ContractTarget, Set<MethodKey>>;
     parameterNameByTarget: WeakMap<ContractTarget, Map<MethodKey, Map<number, string>>>;
     parsedParameterNamesByTarget: WeakMap<ContractTarget, Map<MethodKey, ReadonlyArray<string>>>;
+    constructorHostByClass: WeakMap<Function, object>;
+    classByConstructorHost: WeakMap<object, Function>;
+    originalByWrapper: WeakMap<Function, Function>;
+    wrapperByOriginal: WeakMap<Function, Function>;
     classEnumerationEnabled: boolean;
 }
 
@@ -470,6 +474,10 @@ function createRegistryState(): RegistryState {
         sealedByTarget: new WeakMap(),
         parameterNameByTarget: new WeakMap(),
         parsedParameterNamesByTarget: new WeakMap(),
+        constructorHostByClass: new WeakMap(),
+        classByConstructorHost: new WeakMap(),
+        originalByWrapper: new WeakMap(),
+        wrapperByOriginal: new WeakMap(),
         classEnumerationEnabled: true,
     };
 }
@@ -600,6 +608,20 @@ let parameterNameByTarget = REG.parameterNameByTarget;
  */
 if (!REG.parsedParameterNamesByTarget) REG.parsedParameterNamesByTarget = new WeakMap();
 let parsedParameterNamesByTarget = REG.parsedParameterNamesByTarget;
+
+/**
+ * The constructor band (DEC-128): class -> the registry host its constructor contract is recorded on, and back; and
+ * the construction wrappers `@Contract()` returns (DEC-127): wrapper -> original class, and back. Added to an older
+ * copy's slot if missing (DEC-095).
+ */
+if (!REG.constructorHostByClass) REG.constructorHostByClass = new WeakMap();
+if (!REG.classByConstructorHost) REG.classByConstructorHost = new WeakMap();
+if (!REG.originalByWrapper) REG.originalByWrapper = new WeakMap();
+if (!REG.wrapperByOriginal) REG.wrapperByOriginal = new WeakMap();
+let constructorHostByClass = REG.constructorHostByClass;
+let classByConstructorHost = REG.classByConstructorHost;
+let originalByWrapper = REG.originalByWrapper;
+let wrapperByOriginal = REG.wrapperByOriginal;
 
 const EMPTY_CONTRACTS: ReadonlyMap<MethodKey, MethodContract> = new Map<MethodKey, MethodContract>();
 
@@ -2754,6 +2776,144 @@ export function registerContractedClass(constructor: Function): void {
     contractedClasses.add(constructor);
 }
 
+/**
+ * Swap a class registered for enumeration for the construction wrapper `@Contract()` returns (DEC-127), so
+ * `getContractedClasses()` lists what user code holds. A no-op when enumeration is disabled.
+ */
+export function replaceContractedClass(original: Function, wrapper: Function): void {
+    if (!REG.classEnumerationEnabled) return;
+    contractedClasses.delete(original);
+    contractedClasses.add(wrapper);
+}
+
+// --- the constructor band (DEC-127, DEC-128) ---------------------------------
+//
+// A class's constructor contract is recorded on a registry HOST of its own: a null-prototype object that names the
+// class as its `constructor`. Every parameter band, the clause bands, the install facts and the name bands then hold
+// the constructor exactly as they hold a method, under the key {@link CONSTRUCTOR_KEY}, and every effective read
+// stops at the host (its prototype is `null`), so a constructor contract is own-scoped: a subclass constructor is a
+// new signature and inherits nothing (DEC-128). Recorded on the class itself it would be inherited through the
+// constructor chain like a static method.
+
+/** The public spelling of the constructor band (DEC-128): `contractSnapshot(Class, 'constructor')`. */
+export const CONSTRUCTOR_KEY = 'constructor';
+
+/**
+ * The class a construction wrapper stands for, or `constructor` itself when it is no wrapper (DEC-127). The
+ * constructor band, the snapshot and the projections key on the original class.
+ */
+export function originalClassOf(constructor: Function): Function {
+    return originalByWrapper.get(constructor) ?? constructor;
+}
+
+/** The construction wrapper `@Contract()` returned for `original`, or `undefined` when it kept the class (DEC-127). */
+export function constructionWrapperOf(original: Function): Function | undefined {
+    return wrapperByOriginal.get(original);
+}
+
+/** Whether `value` is a construction wrapper `@Contract()` returned (DEC-127). */
+export function isConstructionWrapper(value: unknown): boolean {
+    return typeof value === 'function' && originalByWrapper.has(value);
+}
+
+/** Record that `wrapper` is the construction wrapper of `original` (DEC-127). Package-internal, for the installer. */
+export function registerConstructionWrapper(wrapper: Function, original: Function): void {
+    originalByWrapper.set(wrapper, original);
+    wrapperByOriginal.set(original, wrapper);
+}
+
+/**
+ * The host the constructor band of `constructor` is recorded on (DEC-128), created on first use. A wrapper resolves
+ * to its original class. Package-internal: a reader passes the class and {@link CONSTRUCTOR_KEY}.
+ */
+export function constructorHostOf(constructor: Function): object {
+    const original = originalClassOf(constructor);
+    let host = constructorHostByClass.get(original);
+    if (!host) {
+        host = Object.create(null) as object;
+        // The class, so a message names its owner (`Account.constructor`) the way a prototype's `constructor` does.
+        Object.defineProperty(host, 'constructor', {value: original, enumerable: false});
+        constructorHostByClass.set(original, host);
+        classByConstructorHost.set(host, original);
+    }
+    return host;
+}
+
+/** The constructor host of `constructor` when one was created, without creating it (DEC-128). */
+export function findConstructorHost(constructor: Function): object | undefined {
+    return constructorHostByClass.get(originalClassOf(constructor));
+}
+
+/** The class whose constructor band `target` is, or `undefined` when `target` is no constructor host (DEC-128). */
+export function classOfConstructorHost(target: unknown): Function | undefined {
+    return target !== null && typeof target === 'object' ? classByConstructorHost.get(target) : undefined;
+}
+
+/**
+ * Where a parameter decorator records (DEC-128): a method parameter on `(target, key)`; a constructor parameter, which
+ * a legacy parameter decorator receives as `(Class, undefined, index)`, on the class's constructor host under
+ * {@link CONSTRUCTOR_KEY}. Every parameter band and marker resolves its site here, so a constructor `@Optional()` and a
+ * constructor `@Sensitive()` land under one key.
+ */
+export function parameterSite(
+    target: object,
+    key: MethodKey | undefined,
+): {readonly target: object; readonly key: MethodKey} {
+    if (key !== undefined) return {target, key};
+    if (typeof target !== 'function') {
+        throw new TypeError(
+            'adorn: a parameter decorator with no member key must be on a constructor parameter.',
+        );
+    }
+    return {target: constructorHostOf(target), key: CONSTRUCTOR_KEY};
+}
+
+/**
+ * The constructor host a class-level clause (`@Requires`/`@Ensures` on a class, DEC-128) records on, refusing a
+ * clause that arrives after `@Contract()` installed the class: a class decorator written above `@Contract()` runs
+ * after it, so the clause would be stated and never enforced (the twin of DEC-120's refusal on an installed method).
+ */
+export function constructorClauseHost(constructor: Function, what: string): object {
+    const host = findConstructorHost(constructor);
+    const installed =
+        isConstructionWrapper(constructor) ||
+        (!!host &&
+            (isMethodInstalled(host, CONSTRUCTOR_KEY) ||
+                sealedByTarget.get(host)?.has(CONSTRUCTOR_KEY) === true));
+    if (installed) {
+        throw new TypeError(
+            `adorn: ${what} on the class ${originalClassOf(constructor).name || '<anonymous class>'} was applied ` +
+                'after @Contract() installed it, so it would be stated and never enforced (DEC-120, DEC-128).\n' +
+                '  A class decorator written ABOVE @Contract() runs after it: move it below @Contract().',
+        );
+    }
+    return constructorHostOf(constructor);
+}
+
+/**
+ * Whether the constructor of `constructor` carries a contract (DEC-128): a parameter constraint or marker, or a
+ * construction precondition or postcondition. Hand-written parameter checks live in the adapter's staging table,
+ * which the installer adds.
+ */
+export function hasConstructorRecords(constructor: Function): boolean {
+    const host = findConstructorHost(constructor);
+    if (!host) return false;
+    return (
+        contractsByTarget.get(host)?.has(CONSTRUCTOR_KEY) === true ||
+        (preconditionsByTarget.get(host)?.get(CONSTRUCTOR_KEY)?.length ?? 0) > 0 ||
+        (postconditionsByTarget.get(host)?.get(CONSTRUCTOR_KEY)?.length ?? 0) > 0 ||
+        getAnnotatedParameterIndices(host, CONSTRUCTOR_KEY).length > 0
+    );
+}
+
+/** Instance field keys with a constraint anywhere on `prototype`'s chain (DEC-129): what the invariant covers. */
+export function getEffectiveFieldKeys(prototype: object): FieldKey[] {
+    if (!isRegisterableTarget(prototype)) return [];
+    return collectEffectiveFieldKeys(prototype).filter(
+        key => getEffectiveFieldConstraints(prototype, key).length > 0,
+    );
+}
+
 // ---------------------------------------------------------------------------
 // Configuration & test support
 // ---------------------------------------------------------------------------
@@ -2812,6 +2972,10 @@ export function resetRegistry(): void {
     sealedByTarget = REG.sealedByTarget;
     parameterNameByTarget = REG.parameterNameByTarget;
     parsedParameterNamesByTarget = REG.parsedParameterNamesByTarget;
+    constructorHostByClass = REG.constructorHostByClass;
+    classByConstructorHost = REG.classByConstructorHost;
+    originalByWrapper = REG.originalByWrapper;
+    wrapperByOriginal = REG.wrapperByOriginal;
     // classEnumerationEnabled is read/written through REG directly (reset by the Object.assign above).
 }
 

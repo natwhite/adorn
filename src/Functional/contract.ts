@@ -200,9 +200,10 @@ export interface ContractSpec {
 
 /**
  * The band a {@link ContractVerdict} failure occurred in — the enforcement order, minus `'body'` (a throw
- * from the function itself, which is its own verdict arm).
+ * from the function itself, which is its own verdict arm). `'invariant'` is a construction's field invariant
+ * (DEC-129), checked after the constructor body and before `ensures`; a `contract()` function never reports it.
  */
-export type VerdictBand = 'params' | 'requires' | 'returns' | 'ensures';
+export type VerdictBand = 'params' | 'requires' | 'returns' | 'invariant' | 'ensures';
 
 /**
  * One failing clause in a {@link ContractVerdict}: the value-free {@link ViolationFacts} (including the

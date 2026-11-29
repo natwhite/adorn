@@ -33,14 +33,12 @@
  */
 
 import {JsonValue} from '../Core/Descriptor';
-import {MethodKey, recordParameterDefault, recordParameterOptional} from '../Core/ContractRegistry';
-
-/**
- * The method key a constructor parameter's marking is recorded under — see the note on the same symbol
- * in `Markers/Optional.ts`. `@Default` uses one key for both of its recordings (default + optional) so
- * they always land on the same `(key, index)`.
- */
-const CONSTRUCTOR_PARAMETERS: unique symbol = Symbol('adorn.default.constructor');
+import {
+    MethodKey,
+    parameterSite,
+    recordParameterDefault,
+    recordParameterOptional,
+} from '../Core/ContractRegistry';
 
 /**
  * Whether `value` is a plain JSON value — a string, a finite number, a boolean, `null`, an array of
@@ -89,10 +87,10 @@ export function Default(
         if (typeof parameterIndex !== 'number') {
             throw new TypeError('@Default() must be applied to a parameter.');
         }
-        const key: MethodKey = propertyKey ?? CONSTRUCTOR_PARAMETERS;
-        recordParameterDefault(target, key, parameterIndex, value);
+        const site = parameterSite(target, propertyKey);
+        recordParameterDefault(site.target, site.key, parameterIndex, value);
         // A default implies the parameter may be absent — mark it optional from the one declaration, so
         // both the installer (skip-when-absent) and the tool schema (drop from `required`) agree.
-        recordParameterOptional(target, key, parameterIndex);
+        recordParameterOptional(site.target, site.key, parameterIndex);
     };
 }

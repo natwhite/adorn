@@ -43,7 +43,7 @@ import {resetConfiguration} from '../src/Core/Configuration';
 // ---------------------------------------------------------------------------------------------------------------
 
 type Json = unknown;
-type Band = 'params' | 'requires' | 'returns' | 'ensures';
+type Band = 'params' | 'requires' | 'returns' | 'invariant' | 'ensures';
 type PathName = 'checked' | 'contract' | 'decorator';
 const PATHS: ReadonlyArray<PathName> = ['checked', 'contract', 'decorator'];
 

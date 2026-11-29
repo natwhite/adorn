@@ -11,10 +11,12 @@
 import {
     CLAUSES,
     classOf,
+    constructorCarriesContract,
     createRule,
     decoratorName,
     decoratorsOf,
     installedScope,
+    installerOf,
     isTypeBearing,
     methodName,
     paramDecorators,
@@ -36,6 +38,9 @@ export const installerPresent = createRule({
             missing:
                 "[ADN0503] '{{method}}' declares {{what}}, but {{cls}} has no @Contract() and the method has no " +
                 '@Validate(), so nothing installs it: it is never enforced and is missing from every projection.',
+            missingConstructor:
+                '[ADN0503] The constructor of {{cls}} declares a constructor contract, but the class has no @Contract(), ' +
+                'so nothing installs it: it is never enforced and is missing from every projection (DEC-128).',
         },
     },
     defaultOptions: [],
@@ -43,6 +48,16 @@ export const installerPresent = createRule({
         const t = typedOrNot(context);
         return {
             MethodDefinition(m) {
+                if (m.kind === 'constructor') {
+                    if (installerOf(t, classOf(m), 'Contract') || !constructorCarriesContract(t, m)) return;
+                    const cls = classOf(m);
+                    context.report({
+                        node: m.key,
+                        messageId: 'missingConstructor',
+                        data: {cls: cls && cls.id ? `class ${cls.id.name}` : 'its class'},
+                    });
+                    return;
+                }
                 if (m.kind !== 'method' || m.value.type !== 'FunctionExpression') return;
                 if (installedScope(t, m)) return;
                 const clauses = decoratorsOf(m)

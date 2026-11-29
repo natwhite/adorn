@@ -57,6 +57,8 @@
  */
 
 import {
+    CONSTRUCTOR_KEY,
+    constructorHostOf,
     EnablednessGuard,
     getContract,
     getContracts,
@@ -64,6 +66,7 @@ import {
     getEffectiveContractKeys,
     getEffectiveEnablednessGuards,
     getEffectiveEnablednessKeys,
+    getEffectiveFieldKeys,
     getEffectivePostconditionKeys,
     getEffectivePostconditions,
     getEffectivePreconditionKeys,
@@ -73,22 +76,27 @@ import {
     getEnablednessKeys,
     getPostconditionKeys,
     getPreconditionKeys,
+    hasConstructorRecords,
+    isConstructionWrapper,
     markInstalled,
     MethodKey,
     Postcondition,
     Precondition,
+    recordParameterConstraint,
     recordParameterInstallFacts,
+    recordParameterName,
+    recordParameterOptional,
+    recordPostcondition,
+    recordPrecondition,
+    registerConstructionWrapper,
     registerContractedClass,
+    replaceContractedClass,
     sealMethod,
 } from '../../Core/ContractRegistry';
-import {ConstraintDescriptor, localizeRejection, redactInputKeys} from '../../Core/Descriptor';
+import {ConstraintDescriptor} from '../../Core/Descriptor';
 import {detectUnsatisfiableStack} from '../../Core/unsatisfiable';
-import {shouldDiscloseValue} from '../../Core/redaction';
-import {evaluatePostconditions, postconditionMessage} from '../../Core/Postconditions';
 import {captureOldState} from '../../Core/prestate';
-import {argumentsReferenced, clauseIdentity} from '../../Core/relations';
-import {evaluatePreconditions, preconditionMessage} from '../../Core/Preconditions';
-import {evaluateEnabledness, enablednessMessage} from '../../Core/Enabledness';
+import {argumentsReferenced} from '../../Core/relations';
 import {
     applyViolationPolicy,
     ContractTrust,
@@ -106,17 +114,46 @@ import {
     ParameterPlan,
 } from './ParameterDecoratorFactory';
 import {ExtraArgs, resolveExtraArgs} from '../../Core/signature';
+import {contractMetaOfSpec, ContractSpec} from '../../Functional/contract';
+import {buildConstructionWrapper} from './ConstructionWrapper';
+import {
+    checkEnabledness,
+    checkPostconditions,
+    checkPreconditions,
+    checkReturnConstraints,
+    emitCompleted,
+    emitViolation,
+    isThenable,
+    now,
+    observeCompletion,
+    observeSettledPromise,
+    ownerNameOf,
+    POSTCONDITION_TRUST,
+} from './enforcementChecks';
 
 /**
  * The options `@Contract()`, `installContracts` and `@Validate()` take: the trust level (DEC-008) and whether a
- * call may pass arguments past a method's signature (DEC-115; `'refuse'` by default).
+ * call may pass arguments past a method's signature (DEC-115; `'refuse'` by default). `construction` is
+ * `@Contract()`'s and `installContracts`'s only (DEC-127, DEC-128).
  */
 export interface ContractOptions extends TrustOptions {
     /**
      * `'refuse'` (the default) refuses a call that passes more arguments than the method's signature declares;
-     * `'allow'` lets the extra arguments through unchecked.
+     * `'allow'` lets the extra arguments through unchecked. It covers the constructor too (DEC-128).
      */
     readonly extraArgs?: ExtraArgs;
+    /**
+     * What `new` checks (DEC-127, DEC-128).
+     *
+     * - A {@link ContractSpec}: the constructor contract as data, the co-equal form of constructor parameter
+     *   decorators and class-level `@Requires`/`@Ensures`: `params`, `requires` and `ensures` (where `Result(...)` is
+     *   the new instance). Refused alongside the decorator form.
+     * - `'none'`: keep the class as written. `@Contract()` returns no construction wrapper, so `new` is not checked
+     *   and the field invariant is not checked at construction. Refused with a constructor contract, which would
+     *   then be declared and never enforced. For a class with `static #private` members, or a framework that keys
+     *   on class identity; validate construction with a `@Validate()` static factory instead.
+     */
+    readonly construction?: 'none' | ContractSpec;
 }
 import {
     CreateMethodDecorator,
@@ -127,15 +164,11 @@ import {
 } from './MethodDecoratorFactory';
 import {dismissPendingContracts, noteContractInstalled, reportDiagnostic} from './ContractDiagnostics';
 import {
-    ErrorFacts,
     getObservationSink,
     nextCallId,
     NOOP_SINK,
     Observation,
-    ObservationEvent,
-    ObservationSink,
     ownsCompletion,
-    RETURN_INDEX,
     ViolationFacts,
 } from '../../Core/Observation';
 import {ViolationError} from '../../Core/ViolationError';
@@ -150,43 +183,204 @@ import {ViolationError} from '../../Core/ViolationError';
  *
  * Idempotent: installing twice is a no-op for already-installed methods, so re-applying it or
  * decorating a subclass whose parent is already contracted does not double-wrap.
+ *
+ * ## Construction (DEC-127, DEC-128, DEC-129)
+ *
+ * When there is something to check at construction, a constructor contract (a constructor parameter decorator, a
+ * class-level `@Requires`/`@Ensures`, or the `constructor` option) or an instance field contract on the chain, it
+ * returns a **validating subclass** of the class, which TypeScript binds to the class name: `new` then checks the
+ * constructor contract, runs the constructor, checks the field invariant and the construction postconditions. With
+ * nothing to check it returns the class unchanged. `{construction: 'none'}` opts out of the wrapper.
  */
 export function Contract(options?: ContractOptions): ClassDecorator {
     return function (constructor: Function) {
-        installContracts(constructor, options);
-        return constructor as any;
+        return installContracts(constructor, options) as any;
     } as ClassDecorator;
 }
 
 /**
  * The imperative form of {@link Contract}, for classes built without decorator syntax and for
- * tests. Same effect, no decorator involved.
+ * tests. Same effect, no decorator involved. **Use the class it returns** (DEC-127): when construction is
+ * checked it is the construction wrapper, and `new` on the class passed in checks nothing at construction.
  *
  * `options.trust` classifies every contract on the class (P3.2 / DEC-008). It defaults to `guard`,
  * so contracts survive production unless an author deliberately says they are internal self-checks.
- * `options.extraArgs` (DEC-115) says whether each installed method refuses a call past its signature.
+ * `options.extraArgs` (DEC-115) says whether each installed method, and the constructor, refuses a call past its
+ * signature.
  */
-export function installContracts(constructor: Function, options?: ContractOptions): void {
+export function installContracts<C extends Function>(constructor: C, options?: ContractOptions): C {
     if (typeof constructor !== 'function') {
         throw new TypeError('@Contract() must be applied to a class');
     }
+    // Idempotent (DEC-127): `@Contract()` on a wrapper it returned is the wrapper.
+    if (isConstructionWrapper(constructor)) return constructor;
 
     const trust = resolveTrust(options);
     const extraArgs = resolveExtraArgs(options && options.extraArgs, '@Contract()');
+    const {construction, spec} = resolveConstruction(options);
 
     registerContractedClass(constructor);
+    const host = constructorHostOf(constructor);
 
     // Statics are recorded against the constructor itself, instance methods against the prototype. An install
     // error leaves no pending "not annotated with @Contract()" warning behind: the class is annotated, and the
     // error says what is wrong (FINAL2-B F5).
+    let wrapper: Function | undefined;
     try {
+        refuseStaticConstructorMethod(constructor);
+        if (spec !== undefined) recordConstructorSpec(constructor, host, spec);
         installOn(constructor, trust, extraArgs);
         if (constructor.prototype) installOn(constructor.prototype, trust, extraArgs);
+        wrapper = installConstruction(constructor, host, trust, extraArgs, construction);
     } catch (error) {
         dismissPendingContracts(constructor);
         if (constructor.prototype) dismissPendingContracts(constructor.prototype);
+        dismissPendingContracts(host);
         throw error;
     }
+    if (!wrapper) return constructor;
+    replaceContractedClass(constructor, wrapper);
+    return wrapper as C;
+}
+
+/** Check the `construction` option (DEC-127, DEC-128): absent, `'none'`, or a constructor spec. */
+function resolveConstruction(options: ContractOptions | undefined): {
+    construction: 'checked' | 'none';
+    spec?: ContractSpec;
+} {
+    const value = options && options.construction;
+    if (value === undefined) return {construction: 'checked'};
+    if (value === 'none') return {construction: 'none'};
+    if (value !== null && typeof value === 'object' && !Array.isArray(value)) {
+        return {construction: 'checked', spec: value};
+    }
+    throw new TypeError(
+        `@Contract(): construction must be 'none' or a constructor ContractSpec, received ${String(value)}`,
+    );
+}
+
+/**
+ * Refuse a static method literally named `constructor` (DEC-128): `contractSnapshot(Class, 'constructor')` and the
+ * other projections spell the constructor that way, so the two would be one name for two members.
+ */
+function refuseStaticConstructorMethod(constructor: Function): void {
+    const own = Object.getOwnPropertyDescriptor(constructor, CONSTRUCTOR_KEY);
+    if (!own) return;
+    throw new TypeError(
+        `adorn: ${constructor.name || '<anonymous class>'} has a static member named 'constructor'. @Contract() ` +
+            "spells the class's constructor 'constructor' (contractSnapshot(Class, 'constructor'), DEC-128), so a " +
+            'static member of that name would be a second meaning for one name: rename it.',
+    );
+}
+
+/**
+ * Record a `constructor` spec (DEC-128) on the constructor band, normalised exactly as `contract()` normalises a spec
+ * (DEC-118: every slot typed, `null` refused, required after optional refused, a relation read past the signature
+ * refused), so the one install path below enforces it as it enforces the decorator form. Both forms on one class
+ * are refused: two spellings of one contract, free to drift.
+ */
+function recordConstructorSpec(constructor: Function, host: object, spec: ContractSpec): void {
+    const name = constructor.name || '<anonymous class>';
+    const where = `@Contract({construction}) on ${name}`;
+    for (const key of ['returns', 'observe'] as const) {
+        if ((spec as Record<string, unknown>)[key] !== undefined) {
+            throw new TypeError(
+                `${where}: a constructor spec has no '${key}' (a constructor returns the new instance, which ` +
+                    'ensures reads as Result()).',
+            );
+        }
+    }
+    if (spec.extraArgs !== undefined) {
+        throw new TypeError(
+            `${where}: set extraArgs on @Contract() itself, where it covers the methods and the constructor alike.`,
+        );
+    }
+    if (hasConstructorRecords(constructor) || hasParameterChecks(host, CONSTRUCTOR_KEY)) {
+        throw new TypeError(
+            `${where}: the constructor is also contracted by decorators (a constructor parameter decorator or a ` +
+                'class-level @Requires/@Ensures). Keep one form: two spellings of one contract are free to drift ' +
+                '(DEC-128).',
+        );
+    }
+    const meta = contractMetaOfSpec(spec, where);
+    meta.slots.forEach((slot, index) => {
+        for (const descriptor of slot.stack) {
+            recordParameterConstraint(host, CONSTRUCTOR_KEY, index, descriptor as ConstraintDescriptor);
+        }
+        if (slot.optional) recordParameterOptional(host, CONSTRUCTOR_KEY, index);
+        if (slot.name !== undefined) recordParameterName(host, CONSTRUCTOR_KEY, index, slot.name);
+    });
+    meta.pres.forEach(p => recordPrecondition(host, CONSTRUCTOR_KEY, p));
+    meta.posts.forEach(p => recordPostcondition(host, CONSTRUCTOR_KEY, p));
+}
+
+/**
+ * Plan and build the construction wrapper (DEC-127), or return `undefined` to keep the class: nothing to check at
+ * construction (no constructor contract and no instance field contract), or `construction: 'none'`.
+ *
+ * A **contracted constructor** (a parameter check, a marker, a clause) is planned exactly as a method is (DEC-115,
+ * DEC-119): every parameter typed, the signature the typed positions, extra arguments refused unless
+ * `extraArgs: 'allow'`, a relation read past the signature refused. A wrapper for field contracts alone imposes no
+ * constructor signature (DEC-128). Either way the constructor band is sealed, so a class-level clause recorded after
+ * this is refused rather than left unenforced (DEC-120).
+ */
+function installConstruction(
+    constructor: Function,
+    host: object,
+    trust: ContractTrust,
+    extraArgs: ExtraArgs,
+    construction: 'checked' | 'none',
+): Function | undefined {
+    const pres = getEffectivePreconditions(host, CONSTRUCTOR_KEY);
+    const posts = getEffectivePostconditions(host, CONSTRUCTOR_KEY);
+    const contracted =
+        hasConstructorRecords(constructor) ||
+        hasParameterChecks(host, CONSTRUCTOR_KEY) ||
+        pres.length > 0 ||
+        posts.length > 0;
+    const fields = !!constructor.prototype && getEffectiveFieldKeys(constructor.prototype).length > 0;
+
+    if (construction === 'none') {
+        if (contracted) {
+            throw new TypeError(
+                `adorn: @Contract({construction: 'none'}) on ${constructor.name || '<anonymous class>'}, whose ` +
+                    'constructor is contracted: the contract would be declared and never enforced (DEC-127). Drop ' +
+                    "construction: 'none', or move the checks to a @Validate() static factory.",
+            );
+        }
+        sealMethod(host, CONSTRUCTOR_KEY);
+        return undefined;
+    }
+    if (!contracted && !fields) {
+        sealMethod(host, CONSTRUCTOR_KEY);
+        return undefined;
+    }
+
+    let enforce: ((context: InvocationContext) => void) | undefined;
+    let plan: ParameterPlan | undefined;
+    if (contracted) {
+        const built = buildParameterEnforcement(host, CONSTRUCTOR_KEY, constructor, extraArgs);
+        enforce = built.enforce;
+        plan = built.plan;
+        refuseReadsPastSignature(host, CONSTRUCTOR_KEY, plan, pres, posts);
+        warnUnsatisfiableStacks(host, CONSTRUCTOR_KEY);
+    }
+
+    const wrapper = buildConstructionWrapper(constructor, {
+        host,
+        enforce,
+        pres: contracted ? pres : [],
+        posts: contracted ? posts : [],
+        trust,
+    });
+    registerConstructionWrapper(wrapper, constructor);
+    if (plan) {
+        recordInstalled(host, CONSTRUCTOR_KEY, plan, pres, [], posts, [], trust);
+        noteInstalled(host, CONSTRUCTOR_KEY);
+    } else {
+        sealMethod(host, CONSTRUCTOR_KEY);
+    }
+    return wrapper;
 }
 
 /**
@@ -216,6 +410,12 @@ export function installContracts(constructor: Function, options?: ContractOption
 export function Validate(options?: ContractOptions): MethodDecorator {
     const trust = resolveTrust(options);
     const extraArgs = resolveExtraArgs(options && options.extraArgs, '@Validate()');
+    // The construction options are the class installer's (DEC-127, DEC-128): on one method they would mean nothing.
+    if (options && options.construction !== undefined) {
+        throw new TypeError(
+            "@Validate(): 'construction' is an option of @Contract() on the class, not of one method.",
+        );
+    }
 
     return function (target: object, propertyKey: MethodKey, descriptor: PropertyDescriptor) {
         const original = descriptor && descriptor.value;
@@ -536,20 +736,6 @@ function warnUnsatisfiableStacks(host: object, key: MethodKey): void {
 }
 
 /**
- * The trust postconditions run under (plan A §5.2, adopted).
- *
- * A postcondition audits the method's **own output** against its **own promise** — the definitional
- * internal self-check, blaming the callee — so it defaults to `assert`: stripped in production, like a
- * C `assert`. That is the mirror of a precondition, which guards *untrusted input*, blames the caller,
- * and defaults to `guard` (survives production). The two directions of blame set the two trust
- * defaults, and both reuse the one `shouldEnforce` gate — no new machinery.
- *
- * Per-postcondition trust (plan A's `@Ensures({trust})`, e.g. opting a paranoid invariant back up to
- * `guard`) is deferred; v1 fixes postconditions at `assert`.
- */
-const POSTCONDITION_TRUST: ContractTrust = 'assert';
-
-/**
  * The combined enforcement `MethodBehavior`: gate → check preconditions → `proceed()` → check
  * postconditions. Any part may be absent — a method may carry only parameter constraints, only
  * postconditions (of either band), or any mix.
@@ -734,352 +920,6 @@ function enforcementBehavior(
             emitCompleted(sink, siteObservation, now() - started, 'returned', true, callId);
         return result;
     };
-}
-
-/**
- * Evaluate the reified `@Returns` descriptor band against one settled outcome (DEC-033) and route the
- * first failure through the same violation policy preconditions and the closure band use. Returns
- * normally when they hold OR when the policy suppresses (`'warn'`/handler), so the method's value is
- * still returned to the caller.
- *
- * Each descriptor is checked with its **own** `predicate` (DEC-010 — the same predicate parameter
- * enforcement runs and the fuzzer will call; never re-derived here), and its **own** `message` renders
- * the violation. A return carries no `@Sensitive` marking (Q-23), so disclosure follows the global
- * switch alone — `shouldDiscloseValue(false)` — and the value redacts by default (DEC-030), exactly as
- * `postconditionMessage` does for the closure band. First-failure-wins, mirroring
- * {@link evaluatePostconditions}.
- */
-function checkReturnConstraints(
-    returns: ReadonlyArray<ConstraintDescriptor>,
-    result: unknown,
-    site: ViolationSite,
-    observe?: (facts: ViolationFacts, error: unknown) => void,
-): void {
-    for (const descriptor of returns) {
-        if (descriptor.predicate(result)) continue;
-
-        const message = descriptor.message({
-            value: result,
-            paramName: 'return value',
-            disclose: shouldDiscloseValue(false),
-        });
-        const error = new Error(message);
-        // Full-fidelity facts: a `@Returns` is a reified descriptor (DEC-033), so the violation is as
-        // groupable as a precondition's — the O1b payoff. Emitted before the policy, as a side-channel.
-        if (observe) {
-            // Where a compositional return refused, and which inner rule refused there (DEC-060, DEC-099).
-            // A caller-supplied key on the path is redacted under the same switch as the value (DEC-121).
-            const {path, rejectedBy, inputKeys} = localizeRejection(descriptor, result);
-            observe(
-                {
-                    constraint: descriptor.constraint,
-                    kind: descriptor.kind,
-                    params: descriptor.params,
-                    expectation: descriptor.describe(),
-                    ...(path ? {path: redactInputKeys(path, inputKeys, shouldDiscloseValue(false))} : {}),
-                    ...(path && rejectedBy ? {rejectedBy} : {}),
-                    parameterName: 'return value',
-                    parameterIndex: RETURN_INDEX,
-                    trust: site.trust,
-                    blame: site.blame,
-                },
-                error,
-            );
-        }
-        applyViolationPolicy(error, site);
-        return; // first-failure-wins, base-most first (getEffectiveContract().post orders it so)
-    }
-}
-
-/**
- * Evaluate the `@Requires` cross-parameter preconditions against the call's arguments and route the
- * first failure through the same violation policy the reified precondition uses. Returns normally when
- * they hold OR when the policy suppresses (`'warn'`/handler), so the call still proceeds.
- *
- * Calls the exact {@link evaluatePreconditions} a fuzz driver calls to FILTER generated arguments — one
- * oracle, checked and enforced through the same function, so the fuzzer never mistakes a precondition it
- * itself violated for a method crash (no drift, DEC-006).
- */
-function checkPreconditions(
-    pres: ReadonlyArray<Precondition>,
-    args: ReadonlyArray<unknown>,
-    site: ViolationSite,
-    observe?: (facts: ViolationFacts, error: unknown) => void,
-): void {
-    const outcome = evaluatePreconditions(pres, args);
-    if (outcome.ok || !outcome.failed) return;
-
-    const message = preconditionMessage(site.owner, site.member, outcome.failed);
-    const error = new Error(message);
-    // A `@Requires` closure carries no identity or params (Q-3, SMELL-14), so it degrades to the `_OTHER`
-    // fallback; a reified one (DEC-098) reports its relation's identity and params.
-    if (observe) {
-        observe(
-            {
-                ...clauseIdentity(outcome.failed),
-                parameterIndex: RETURN_INDEX,
-                trust: site.trust,
-                blame: site.blame,
-            },
-            error,
-        );
-    }
-    applyViolationPolicy(error, site);
-}
-
-/**
- * Evaluate the `@EnabledWhen` state guards against the LIVE receiver and the call's arguments, and route
- * the outcome (DEC-089). Calls the exact {@link evaluateEnabledness} the future stateful-sequence driver
- * calls to decide which commands are enabled — one oracle, checked and enforced through the same function
- * (no drift, DEC-006). Two outcomes, deliberately distinct:
- *
- * - **A guard cleanly returns `false`** → the call is legitimately *not enabled* in this state → a
- *   caller-blamed "Not enabled" error, routed through the same violation policy `@Requires` uses (so
- *   `'warn'`/handler can suppress and let the call proceed). Emits a low-fidelity `_OTHER` observation,
- *   exactly as a `@Requires`/`@Ensures` closure degrades.
- * - **A guard THROWS** → the guard itself is defective (guards must be total over reachable state, so a
- *   throw is an author bug, not the caller's fault). The original error propagates **unchanged** — not
- *   rewritten to caller-blame "not enabled", and NOT routed through the violation policy (a guard defect
- *   is not a contract violation to be suppressed). This diverges from `@Requires`, which caught-and-blamed
- *   a throwing predicate; the divergence keeps the throw-vs-false signal the driver classifies as a
- *   finding, and stops a broken guard from silently blaming callers.
- */
-function checkEnabledness(
-    guards: ReadonlyArray<EnablednessGuard>,
-    self: unknown,
-    args: ReadonlyArray<unknown>,
-    site: ViolationSite,
-    observe?: (facts: ViolationFacts, error: unknown) => void,
-): void {
-    const outcome = evaluateEnabledness(guards, self, args);
-    if (outcome.ok) return;
-
-    if (outcome.error !== undefined) {
-        // The guard threw — an author defect. Surface it as-is (a callee/author fault, like a bug in the
-        // method body); do NOT rewrite blame or suppress it via the violation policy.
-        throw outcome.error;
-    }
-
-    const message = enablednessMessage(site.owner, site.member, outcome.failed);
-    const error = new Error(message);
-    // Low-fidelity by nature: an `@EnabledWhen` closure carries no identity or params, so it degrades to
-    // the `_OTHER` fallback — no `constraint` dimension. Stated, not hidden (SMELL-14, like `@Requires`).
-    if (observe) {
-        observe(
-            {
-                constraint: OTHER_CONSTRAINT,
-                kind: 'generic',
-                params: {},
-                expectation: outcome.failed.description || '',
-                parameterIndex: RETURN_INDEX,
-                trust: site.trust,
-                blame: site.blame,
-            },
-            error,
-        );
-    }
-    applyViolationPolicy(error, site);
-}
-
-/**
- * Evaluate the postconditions against one settled outcome and route a failure through the same
- * violation policy preconditions use. Returns normally when they hold OR when the policy suppresses
- * (`'warn'`/handler), so the method's value is still returned to the caller.
- *
- * This calls the exact {@link evaluatePostconditions} the fuzz driver will call — one oracle, checked
- * and enforced through the same function (plan §8).
- */
-function checkPostconditions(
-    posts: ReadonlyArray<Postcondition>,
-    result: unknown,
-    args: ReadonlyArray<unknown>,
-    site: ViolationSite,
-    observe?: (facts: ViolationFacts, error: unknown) => void,
-    olds?: ReadonlyArray<unknown>,
-): void {
-    const outcome = evaluatePostconditions(posts, result, args, olds);
-    if (outcome.ok || !outcome.failed) return;
-
-    const message = postconditionMessage(site.owner, site.member, outcome.failed, result);
-    const error = new Error(message);
-    // An `@Ensures` closure carries no identity or serialisable params (Q-3, SMELL-14), so it degrades to the
-    // `_OTHER` semconv fallback and `error.type` becomes `_OTHER`; a reified one (DEC-098) reports its
-    // relation's identity, so `error.type` is `adorn.<constraint>`.
-    if (observe) {
-        observe(
-            {
-                ...clauseIdentity(outcome.failed),
-                parameterIndex: RETURN_INDEX,
-                trust: site.trust,
-                blame: site.blame,
-            },
-            error,
-        );
-    }
-    applyViolationPolicy(error, site);
-}
-
-// ---------------------------------------------------------------------------
-// Observation emission (O1b) — strictly additive, side-channel only
-// ---------------------------------------------------------------------------
-
-/** The OpenTelemetry semconv fallback for an error/constraint with no reified identity. */
-const OTHER_CONSTRAINT = '_OTHER';
-
-/**
- * Hand one event to the sink's `record`, guarded. A telemetry sink that throws must never become the
- * method's failure (plan §6): the throw is swallowed here, and `record` being absent is a no-op.
- */
-function recordObservation(sink: ObservationSink, event: ObservationEvent): void {
-    try {
-        if (sink.record) sink.record(event);
-    } catch {
-        // Contained: enforcement is authoritative, observation is not.
-    }
-}
-
-/** Emit one value-free `{kind:'violation'}` event, deriving `error.type` from the constraint identity. */
-function emitViolation(
-    sink: ObservationSink,
-    observation: Observation,
-    facts: ViolationFacts,
-    error: unknown,
-    callId: number,
-): void {
-    recordObservation(sink, {
-        kind: 'violation',
-        observation,
-        callId,
-        violation: facts,
-        error: violationErrorFacts(error, facts.constraint),
-    });
-}
-
-/**
- * Emit a `{kind:'completed'}` event. `error` is present iff the call settled by throwing — the around
- * seam sees the raw outcome (as `@Time` does), and the structured `ErrorFacts` is what an adapter needs
- * to `recordException`.
- */
-function emitCompleted(
-    sink: ObservationSink,
-    observation: Observation,
-    durationMs: number,
-    outcome: 'returned' | 'threw',
-    settled: boolean,
-    callId: number,
-    error?: unknown,
-): void {
-    recordObservation(
-        sink,
-        outcome === 'threw'
-            ? {
-                  kind: 'completed',
-                  observation,
-                  callId,
-                  durationMs,
-                  outcome,
-                  settled,
-                  error: toErrorFacts(error),
-              }
-            : {kind: 'completed', observation, callId, durationMs, outcome, settled},
-    );
-}
-
-/**
- * Observe a completion on the no-postcondition path without altering the returned value. A thenable is
- * observed through a passive `.then` on a `Promise.resolve` clone — the original value is returned to
- * the caller unchanged, so async/return identity is preserved exactly. Non-thenables (including
- * Observables, which enforcement treats as raw values) settle as a synchronous `'returned'`.
- */
-function observeCompletion(
-    sink: ObservationSink,
-    observation: Observation,
-    started: number,
-    result: any,
-    callId: number,
-): any {
-    if (isThenable(result)) {
-        Promise.resolve(result).then(
-            () => emitCompleted(sink, observation, now() - started, 'returned', true, callId),
-            (error: unknown) =>
-                emitCompleted(sink, observation, now() - started, 'threw', true, callId, error),
-        );
-        return result;
-    }
-    emitCompleted(sink, observation, now() - started, 'returned', true, callId);
-    return result;
-}
-
-/**
- * Observe the settled outcome of the already-checked promise on the postcondition path, without
- * changing what is returned. A postcondition throw makes `checked` reject, so it is reported as a
- * `'threw'` completion; the violation event itself was already emitted inside the check functions.
- */
-function observeSettledPromise(
-    sink: ObservationSink,
-    observation: Observation,
-    started: number,
-    checked: Promise<unknown>,
-    callId: number,
-): void {
-    checked.then(
-        () => emitCompleted(sink, observation, now() - started, 'returned', true, callId),
-        (error: unknown) => emitCompleted(sink, observation, now() - started, 'threw', true, callId, error),
-    );
-}
-
-/** Structured facts for a *violation* error: `adorn.<constraint>`, or `_OTHER` for a degraded closure. */
-function violationErrorFacts(error: unknown, constraint: string): ErrorFacts {
-    const type = constraint && constraint !== OTHER_CONSTRAINT ? `adorn.${constraint}` : OTHER_CONSTRAINT;
-    return {type, message: errorMessage(error), stack: errorStack(error)};
-}
-
-/** Structured facts for an arbitrary thrown value: its `name`, or `_OTHER` when it has none. */
-function toErrorFacts(error: unknown): ErrorFacts {
-    if (error && typeof error === 'object') {
-        const named = (error as {name?: unknown}).name;
-        const type = typeof named === 'string' && named ? named : OTHER_CONSTRAINT;
-        return {type, message: errorMessage(error), stack: errorStack(error)};
-    }
-    return {type: OTHER_CONSTRAINT, message: String(error)};
-}
-
-function errorMessage(error: unknown): string | undefined {
-    const message = error && (error as {message?: unknown}).message;
-    return typeof message === 'string' ? message : undefined;
-}
-
-function errorStack(error: unknown): string | undefined {
-    const stack = error && (error as {stack?: unknown}).stack;
-    return typeof stack === 'string' ? stack : undefined;
-}
-
-/**
- * Highest-resolution monotonic clock available, for the `completed` event's `durationMs`. Matches the
- * clock `@Time`/`settle` read (`performance.now()` where available, `Date.now()` otherwise).
- */
-function now(): number {
-    const perf = typeof performance !== 'undefined' ? performance : undefined;
-    if (perf && typeof perf.now === 'function') return perf.now();
-    return Date.now();
-}
-
-/**
- * The same three-line duck-type `@Time` uses (`Time.ts`). A thenable is checked after it settles, not
- * as the Promise object — reading `result.id` off a Promise is "a number that looks like an answer".
- */
-function isThenable(value: unknown): boolean {
-    return (
-        !!value &&
-        (typeof value === 'object' || typeof value === 'function') &&
-        typeof (value as {then?: unknown}).then === 'function'
-    );
-}
-
-function ownerNameOf(host: object): string {
-    if (typeof host === 'function') return (host as Function).name || '<anonymous class>';
-    const constructor = host && (host as {constructor?: Function}).constructor;
-    return (constructor && constructor.name) || '<anonymous class>';
 }
 
 /**

@@ -30,15 +30,8 @@
  * On a subclass override the nearest declaration wins, so an override may rename a position.
  */
 
-import {MethodKey, recordParameterName} from '../Core/ContractRegistry';
+import {MethodKey, parameterSite, recordParameterName} from '../Core/ContractRegistry';
 import {assertParameterName} from '../Core/parameterNames';
-
-/**
- * The method key a constructor parameter's name is recorded under. A constructor-parameter decorator receives
- * `propertyKey === undefined`; a dedicated symbol keeps such markings from colliding with a method literally named
- * `'constructor'`, as `@Describe` and `@Telemetry` do.
- */
-const CONSTRUCTOR_PARAMETERS: unique symbol = Symbol('adorn.name.constructor');
 
 /**
  * Declare the name of a parameter (record-only, DEC-123). Keys the parameter in a tool schema, the contract
@@ -53,7 +46,7 @@ export function Name(
         if (typeof parameterIndex !== 'number') {
             throw new TypeError('@Name() must be applied to a parameter.');
         }
-        const key: MethodKey = propertyKey ?? CONSTRUCTOR_PARAMETERS;
-        recordParameterName(target, key, parameterIndex, name);
+        const site = parameterSite(target, propertyKey);
+        recordParameterName(site.target, site.key, parameterIndex, name);
     };
 }

@@ -312,6 +312,27 @@ export function isContractedMethod(t: Typed, m: TSESTree.MethodDefinition): bool
     return installedScope(t, m) && carriesContract(t, m);
 }
 
+/**
+ * A constructor carries a contract (DEC-128): a parameter with a type-bearing decorator, or a clause decorator
+ * (`@Requires`/`@Ensures`) on its class. Markers alone do not, as on a method.
+ */
+export function constructorCarriesContract(t: Typed, m: TSESTree.MethodDefinition): boolean {
+    if (m.kind !== 'constructor') return false;
+    if (m.value.params.some(p => paramDecorators(p).some(d => isTypeBearing(t, d)))) return true;
+    return decoratorsOf(classOf(m)).some(d => {
+        const name = decoratorName(t, d);
+        return name !== null && CLAUSES.has(name);
+    });
+}
+
+/**
+ * A constructor adorn installs (DEC-128): its class has `@Contract()` and it carries a contract. A constructor
+ * contract is own-scoped, so no base class's declaration types its parameters.
+ */
+export function isContractedConstructor(t: Typed, m: TSESTree.MethodDefinition): boolean {
+    return !!installerOf(t, classOf(m), 'Contract') && constructorCarriesContract(t, m);
+}
+
 export function methodName(m: TSESTree.MethodDefinition): string {
     if (m.key.type === 'Identifier' || m.key.type === 'PrivateIdentifier') return m.key.name;
     if (m.key.type === 'Literal') return String(m.key.value);

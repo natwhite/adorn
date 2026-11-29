@@ -253,6 +253,11 @@ export interface ViolationFacts {
      */
     readonly parameterIndex: number;
     readonly parameterType?: string;
+    /**
+     * The field a class-invariant refusal is about (DEC-129): the instance field a construction left unestablished
+     * or invalid. Absent on every other refusal. A declared field name, never a value.
+     */
+    readonly field?: string;
     readonly trust: 'guard' | 'assert'; // the free guard-vs-assert dimension (DEC-008)
     readonly blame: 'caller' | 'callee'; // precondition blames the caller, postcondition the callee
 }

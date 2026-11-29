@@ -58,7 +58,7 @@ import {
     ClassFieldContract,
     ClassMethodContract,
     getContractsForClass,
-    getEffectiveFieldOptional,
+    getEffectiveFieldKeys,
     getEffectiveParameterOptional,
     getFieldContractsForClass,
     getParameterInstallFacts,
@@ -86,6 +86,8 @@ import {REDACTED, shouldDiscloseValue} from '../../src/Core/redaction';
 // makeCall may mutate the arguments. Internal, like the redaction primitives above.
 import {captureOldState} from '../../src/Core/prestate';
 import {parameterNameOf} from '../../src/Core/parameterNames';
+// The class invariant (DEC-129): the one checker the construction wrapper and both fuzz drivers run.
+import {checkInstanceInvariant} from '../../src/Core/invariants';
 // The assert-trust gate — read/restored around a postcondition-mode run so the driver can obtain the
 // settled return value to check it independently. See the header note ("How the settled value ...").
 import {getAssertEnforcement, setAssertEnforcement} from '../../src/Core/Configuration';
@@ -1126,24 +1128,25 @@ function checkFieldInvariants(
     receiver: object,
     fieldContracts: ReadonlyArray<ClassFieldContract>,
 ): OracleOutcome | null {
-    const owner: object | null = Object.getPrototypeOf(receiver);
-    for (const field of fieldContracts) {
-        const value = readField(receiver, field.key);
-        if (value === undefined && owner !== null && getEffectiveFieldOptional(owner, field.key)) continue;
-        for (const constraint of field.contract.constraints) {
-            if (!constraint.predicate(value)) {
-                return {
-                    type: 'invariant-violation',
-                    message:
-                        `field '${String(field.key)}' violates ${constraint.constraint} after the call ` +
-                        `(${constraint.describe()})`,
-                    field: String(field.key),
-                    constraint: constraint.constraint,
-                };
-            }
-        }
-    }
-    return null;
+    // The shared checker the construction wrapper runs (DEC-129), so the oracle and enforcement read one invariant:
+    // the receiver's own effective fields, an `@Optional` field satisfied by `undefined` (DEC-116). A receiver
+    // whose prototype holds none of the listed fields (a plain object from `subject`) is read against the class's.
+    const own: object | null = Object.getPrototypeOf(receiver);
+    const owner =
+        own !== null && getEffectiveFieldKeys(own).length > 0
+            ? own
+            : (fieldContracts[0]?.target ?? own ?? receiver);
+    const failure = checkInstanceInvariant(receiver, owner);
+    if (!failure) return null;
+    const field = String(failure.field);
+    return {
+        type: 'invariant-violation',
+        message:
+            `field '${field}' violates ${failure.constraint.constraint} after the call ` +
+            `(${failure.constraint.describe()})`,
+        field,
+        constraint: failure.constraint.constraint,
+    };
 }
 
 /**
@@ -1508,10 +1511,6 @@ export function instanceFieldContracts(target: Function): ClassFieldContract[] {
 /** Invoke the method, returning its result so the postcondition oracle can check it (Phase B). */
 export function invoke(receiver: object, method: string | symbol, args: unknown[]): unknown {
     return (receiver as Record<string | symbol, (...a: unknown[]) => unknown>)[method](...args);
-}
-
-function readField(receiver: object, key: string | symbol): unknown {
-    return (receiver as Record<string | symbol, unknown>)[key];
 }
 
 /** The same three-line duck-type `@Time` and the installer use — a thenable is settled, not read raw. */

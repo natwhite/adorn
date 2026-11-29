@@ -46,6 +46,86 @@ export function parseParameters(func: Function): ParsedParameters {
     } catch {
         return NO_PARAMETERS;
     }
+    return parametersFromSource(source, func.length);
+}
+
+/**
+ * A class's constructor parameter list (DEC-128): the `constructor(...)` member of the class body, not the first `(`
+ * of the class source, which belongs to whichever member comes first. A class with no constructor member has none to
+ * read (an implicit constructor takes no declared parameters). A function that is not class syntax reads as one.
+ * A label only, as {@link parseParameters} is.
+ */
+export function parseConstructorParameters(cls: Function): ParsedParameters {
+    let source: string;
+    try {
+        // The class's own source: a static `toString` (inherited from a base class included) is not its text.
+        source = String(Function.prototype.toString.call(cls));
+    } catch {
+        return NO_PARAMETERS;
+    }
+    if (!/^\s*class\b/.test(source)) return parametersFromSource(source, cls.length);
+    const at = constructorMemberAt(source);
+    if (at < 0) return NO_PARAMETERS;
+    return parametersFromSource(source.slice(at), cls.length);
+}
+
+/**
+ * The index of the `(` that opens the `constructor` member of a class source, or -1: the first `constructor(` at the
+ * top level of the class body, outside strings, template literals and comments, and not a `static` method.
+ */
+function constructorMemberAt(source: string): number {
+    let depth = 0;
+    let inBody = false;
+    for (let i = 0; i < source.length; i++) {
+        const c = source[i];
+        const next = source[i + 1];
+        if (c === '/' && next === '/') {
+            const end = source.indexOf('\n', i);
+            if (end < 0) return -1;
+            i = end;
+            continue;
+        }
+        if (c === '/' && next === '*') {
+            const end = source.indexOf('*/', i + 2);
+            if (end < 0) return -1;
+            i = end + 1;
+            continue;
+        }
+        if (c === "'" || c === '"' || c === '`') {
+            const end = skipQuoted(source, i, c);
+            if (end < 0) return -1;
+            i = end;
+            continue;
+        }
+        if (c === '(' || c === '[' || c === '{') {
+            // The first `{` outside brackets opens the class body (a heritage expression may hold its own).
+            if (c === '{' && !inBody && depth === 0) {
+                inBody = true;
+                depth = 1;
+                continue;
+            }
+            depth++;
+            continue;
+        }
+        if (c === ')' || c === ']' || c === '}') {
+            depth--;
+            if (inBody && depth === 0) return -1;
+            continue;
+        }
+        if (!inBody || depth !== 1 || !source.startsWith('constructor', i)) continue;
+        const before = source[i - 1];
+        if (before !== undefined && /[A-Za-z0-9_$.#]/.test(before)) continue;
+        let j = i + 'constructor'.length;
+        while (j < source.length && /\s/.test(source[j])) j++;
+        if (source[j] !== '(') continue;
+        if (/\bstatic\s+$/.test(source.slice(0, i))) continue;
+        return j;
+    }
+    return -1;
+}
+
+/** The parameter list of the first `(...)` (or bare arrow parameter) of `source`. */
+function parametersFromSource(source: string, length: number): ParsedParameters {
     const segments = parameterSegments(source);
     if (!segments) return NO_PARAMETERS;
     const fixed = segments.slice();
@@ -60,7 +140,7 @@ export function parseParameters(func: Function): ParsedParameters {
         const eq = topLevelEquals(segment);
         return (eq < 0 ? segment : segment.slice(0, eq)).trim();
     });
-    const trustworthy = isTrustworthySignature(names) && names.length >= func.length;
+    const trustworthy = isTrustworthySignature(names) && names.length >= length;
     return Object.freeze({
         names: Object.freeze(trustworthy ? names : []),
         count: fixed.length,

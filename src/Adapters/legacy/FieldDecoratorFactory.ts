@@ -141,8 +141,10 @@
 import {ConstraintDescriptor} from '../../Core/Descriptor';
 import {DecoratorFactory} from '../../Core/common';
 import {
+    constructionWrapperOf,
     FieldContract,
     getEffectiveFieldConstraints as registryEffectiveFieldConstraints,
+    getEffectiveFieldKeys,
     getEffectiveFieldOptional,
     getEffectiveFieldSensitivity,
     getFieldContract,
@@ -154,6 +156,7 @@ import {
 } from '../../Core/ContractRegistry';
 import {shouldDiscloseValue} from '../../Core/redaction';
 import {applyViolationPolicy, DEFAULT_TRUST, type ViolationSite} from '../../Core/Configuration';
+import {reportDiagnostic} from '../../Core/diagnostics';
 
 /** A field name. Symbols are supported because a class may declare `[sym] = value`. */
 export type FieldKey = string | symbol;
@@ -411,6 +414,7 @@ export function installFieldContract(target: object, key: FieldKey): void {
     );
 
     markInstalled(target, key);
+    noteInstanceField(target);
     // The registry's own flag, so a projection can tell a recorded-but-unenforced field from an
     // enforced one — the same distinction `MethodContract.installed` carries. Only set when the
     // registry already holds the field, so installing over a field with no recorded constraints
@@ -472,6 +476,110 @@ export function installFieldContracts(constructor: Function): void {
 
 function installAllOn(host: object): void {
     getFieldKeys(host).forEach(key => installFieldContract(host, key));
+}
+
+// ---------------------------------------------------------------------------
+// Define semantics (DEC-129)
+// ---------------------------------------------------------------------------
+
+/**
+ * Put adorn's validating accessor back on every contracted field of `instance` that a class field definition
+ * replaced (DEC-129), validating the value it holds.
+ *
+ * Under `useDefineForClassFields` (TypeScript's default from `target: ES2022`, and native class fields), a field
+ * declaration is `[[DefineOwnProperty]]` on the new instance: an own data property that shadows the prototype
+ * trampoline, so every later assignment skips the field contract. No decorator runs at that moment; the end of
+ * construction is the first point adorn can act, which is why `@Contract()`'s construction wrapper calls this. A
+ * field still on adorn's accessor is left alone. The value is checked by the field's own check (guard trust,
+ * caller-blamed, the policy honoured), exactly as an assignment through the accessor would have checked it, so this
+ * runs in production too. `owner` is the prototype whose effective fields apply.
+ */
+export function rearmInstanceFields(instance: object, owner: object): void {
+    for (const key of getEffectiveFieldKeys(owner)) {
+        const own = Object.getOwnPropertyDescriptor(instance, key);
+        // Absent (nothing assigned yet), adorn's own slot, or a frozen field that cannot be replaced: nothing to
+        // re-arm. The invariant check still reads the value.
+        if (!own || !('value' in own) || own.configurable === false) continue;
+        const host = trampolineHostOf(owner, key);
+        if (!host) continue;
+        assertFieldValue(host, key, own.value, rearmInstanceFields);
+        defineInstanceSlot(instance, host, key, own.value);
+    }
+}
+
+/** The nearest prototype at or above `owner` that carries adorn's trampoline for `key`. */
+function trampolineHostOf(owner: object, key: FieldKey): object | undefined {
+    for (let cursor: object | null = owner; cursor !== null; cursor = Object.getPrototypeOf(cursor)) {
+        if (isInstalled(cursor, key)) return cursor;
+    }
+    return undefined;
+}
+
+/** Classes whose instance fields were contracted since the last define-semantics sweep. */
+const definePending = new Set<Function>();
+let defineSweepScheduled = false;
+
+/**
+ * Note an instance field contract for the define-semantics diagnostic (DEC-129, `ADN0509`). Swept on the microtask
+ * queue, after the class has finished decorating, so `@Contract()` has had its chance to wrap it.
+ */
+function noteInstanceField(target: object): void {
+    if (typeof target === 'function') return;
+    const constructor = (target as {constructor?: Function}).constructor;
+    if (typeof constructor !== 'function' || constructor.prototype !== target) return;
+    definePending.add(constructor);
+    if (defineSweepScheduled) return;
+    defineSweepScheduled = true;
+    const sweep = () => {
+        defineSweepScheduled = false;
+        const classes = Array.from(definePending);
+        definePending.clear();
+        classes.forEach(warnDefinedFields);
+    };
+    if (typeof queueMicrotask === 'function') queueMicrotask(sweep);
+    else Promise.resolve().then(sweep);
+}
+
+/**
+ * A development diagnostic (DEC-129, `ADN0509`): a class no construction wrapper covers defines a contracted field
+ * with [[Define]] semantics, so the field contract is bypassed on every instance. Read from the class's source text
+ * (a native class field declaration, or a downlevelled `defineProperty(this, "name", ...)`): advisory, it never
+ * refuses.
+ */
+function warnDefinedFields(constructor: Function): void {
+    if (constructionWrapperOf(constructor) !== undefined) return;
+    let source: string;
+    try {
+        source = String(Function.prototype.toString.call(constructor));
+    } catch {
+        return;
+    }
+    const defined = getFieldKeys(constructor.prototype).filter(
+        (key): key is string => typeof key === 'string' && definesField(source, key),
+    );
+    if (defined.length === 0) return;
+    const owner = constructor.name || '<anonymous class>';
+    const fields = defined.map(key => `'${key}'`).join(', ');
+    reportDiagnostic(
+        'ADN0509',
+        `[adorn] ${owner}: field ${fields} is a class field defined with [[Define]] semantics ` +
+            "(useDefineForClassFields, the TypeScript default from target ES2022), which replaces adorn's " +
+            'validating accessor on every instance, so the field contract is never checked (DEC-129).\n' +
+            `  Fix — put @Contract() on ${owner}: its construction wrapper puts the accessor back and checks the ` +
+            'invariant; or compile with useDefineForClassFields: false.\n' +
+            '  (adorn development-mode diagnostic; silenced in production / setContractDiagnosticsEnabled(false).)',
+    );
+}
+
+/** Whether a class source defines `key` as a class field: a native declaration, or a downlevelled define. */
+function definesField(source: string, key: string): boolean {
+    const name = key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    if (new RegExp(`defineProperty\\(\\s*this\\s*,\\s*(['"])${name}\\1`).test(source)) return true;
+    // A native field declaration starts a member: after `{`, `;`, `}` or a line break, then `key` and `;`, `=`
+    // (not `==`/`=>`) or the end of the line. `static` fields belong to the class, not to an instance.
+    return new RegExp(`(^|[{;}\\n])[ \\t]*(?:declare[ \\t]+)?${name}[ \\t]*(;|=(?![=>])|\\r?\\n)`, 'm').test(
+        source.slice(source.indexOf('{')),
+    );
 }
 
 // ---------------------------------------------------------------------------

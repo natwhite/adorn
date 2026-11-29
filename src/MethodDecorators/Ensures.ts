@@ -39,7 +39,13 @@
  */
 
 import {ConstraintDescriptor, ConstraintParams} from '../Core/Descriptor';
-import {MethodKey, Postcondition, recordPostcondition} from '../Core/ContractRegistry';
+import {
+    CONSTRUCTOR_KEY,
+    constructorClauseHost,
+    MethodKey,
+    Postcondition,
+    recordPostcondition,
+} from '../Core/ContractRegistry';
 import {isBuiltInRelation, relationalPostcondition} from '../Core/relations';
 import {notePendingContract} from '../Adapters/legacy/ContractDiagnostics';
 
@@ -94,27 +100,37 @@ export interface EnsuresRelationOptions {
 export function Ensures(
     predicate: ((result: any, ...args: any[]) => boolean) | Relation,
     description?: string,
-): MethodDecorator;
-export function Ensures(options: EnsuresOptions | EnsuresRelationOptions): MethodDecorator;
+): MethodDecorator & ClassDecorator;
+export function Ensures(options: EnsuresOptions | EnsuresRelationOptions): MethodDecorator & ClassDecorator;
 export function Ensures(
     predicateOrOptions:
         ((result: any, ...args: any[]) => boolean) | Relation | EnsuresOptions | EnsuresRelationOptions,
     description?: string,
-): MethodDecorator {
+): MethodDecorator & ClassDecorator {
     const clause = toPostcondition(predicateOrOptions, description);
 
-    return function (target: object, propertyKey: MethodKey, descriptor: PropertyDescriptor) {
+    return function (target: object, propertyKey?: MethodKey, descriptor?: PropertyDescriptor) {
+        // On a class (DEC-128): a construction postcondition; `Result(...)` is the new instance. `@Contract()`,
+        // written above it, installs it; one written below it would run after the install, and is refused.
+        if (propertyKey === undefined && descriptor === undefined && typeof target === 'function') {
+            const host = constructorClauseHost(target, '@Ensures');
+            recordPostcondition(host, CONSTRUCTOR_KEY, clause, 'prepend');
+            notePendingContract(host, CONSTRUCTOR_KEY);
+            return undefined;
+        }
         if (!descriptor || typeof descriptor.value !== 'function') {
-            throw new TypeError(`@Ensures must be applied to a method; ${String(propertyKey)} is not one.`);
+            throw new TypeError(
+                `@Ensures must be applied to a method or a class; ${String(propertyKey)} is not a method.`,
+            );
         }
 
         // 'prepend' — method decorators stack bottom-up under __decorate, so prepending lands multiple
         // @Ensures on one method in declaration order (DEC-015/DEC-017), matching stageCheck's unshift.
-        recordPostcondition(target, propertyKey, clause, 'prepend');
-        notePendingContract(target, propertyKey);
+        recordPostcondition(target, propertyKey as MethodKey, clause, 'prepend');
+        notePendingContract(target, propertyKey as MethodKey);
 
         return descriptor; // unchanged — recording only, no wrapper installed here
-    } as MethodDecorator;
+    } as MethodDecorator & ClassDecorator;
 }
 
 /** Normalise any {@link Ensures} form to the registry record, validating at the decoration site. */
