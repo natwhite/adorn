@@ -13,6 +13,13 @@ All notable changes to this project are documented here. The format is based on
   that key, with the key's name `[REDACTED]` in the facts (DEC-121); a declared field's failure reported before an
   undeclared key; an absent optional key not counted as extra; `extra: 'allow'` passing; and an open outer object
   over an exact nested one. Existing case ids and the file's version are unchanged.
+- **A soundness harness for `contractDiff` and `fragmentImplies`** (`scripts/soundness/`, `npm run soundness`;
+  repo tooling, not shipped). The 0.4.0 release review's fuzzers, made deterministic and given one runner: seven
+  fuzzers generate contract pairs (every extraArgs mode, `contract()`, specs, decorated and inherited methods,
+  nesting, `Fields`/`@Shape`, `trust: 'assert'`) and descriptor stacks, and hold every `compatible` and `implies`
+  against the real enforcing wrappers and predicates. Seeds are arguments, a summary table is printed, repro lines go
+  to `scripts/soundness/findings/`, and the run exits 1 on any false `compatible` or false `implies`. A seeded
+  slice runs in jest (`test/soundness-smoke.test.ts`).
 
 ### Fixed
 

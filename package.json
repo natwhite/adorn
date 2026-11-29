@@ -92,6 +92,7 @@
     "typecheck": "tsc --noEmit -p tsconfig.test.json",
     "test": "jest",
     "demo": "ts-node examples/demo.ts",
+    "soundness": "ts-node --transpile-only scripts/soundness/run.ts",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
     "format": "prettier --write .",
