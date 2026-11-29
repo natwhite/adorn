@@ -363,14 +363,12 @@ The total is about 18 to 26 lane-weeks. Phases 1 and 2 can overlap once Phase 0'
 | `Adorn.OpenTelemetry` | `ObservationSink` over `ActivitySource` and `Meter` | `net10.0` |
 
 **Target frameworks.** .NET 8 and .NET 9 both reached end of support on 2026-11-10; .NET 10 is LTS to 2028-11-14
-[read: https://dotnet.microsoft.com/en-us/platform/support/policy/dotnet-core]. The owner's conventions skill still
-names `net9.0`, so new KDB work should move to `net10.0`. Recommend `net10.0` only for the runtime packages, unless
+[read: https://dotnet.microsoft.com/en-us/platform/support/policy/dotnet-core]. Recommend `net10.0` only for the runtime packages, unless
 the owner names a net8 consumer (Axiform added net8.0 for BAI2, DEC-2500). Roslyn components need netstandard2.0 and
 a Roslyn floor that has stable interceptors (SDK 9.0.2xx or later; Axiform pins `Microsoft.CodeAnalysis.CSharp`
 4.14.0).
 
-**Naming.** `Adorn.*` on NuGet was not checked for availability, and the owner's internal prefix is `KDB.*` (open
-question 8).
+**Naming.** Public NuGet `Adorn.*` (owner decision 2026-11-28); availability not yet checked.
 
 ### Phased plan with acceptance criteria
 
@@ -436,7 +434,7 @@ question 8).
    (ADN0023)? Reading them keeps M.E.AI and MCP schemas consistent for free. Migrating keeps one spelling.
 6. **Frameworks.** `net10.0` only, or also `net8.0` (now out of support) for BAI2-style consumers?
 7. **Spec home.** `adorn/spec` (recommended) or a separate `adorn-spec` repo?
-8. **Names and distribution.** Public NuGet `Adorn.*` (availability not checked) or internal `KDB.Adorn.*`?
+8. **Names and distribution.** DECIDED: public NuGet `Adorn.*` (availability not checked).
 9. **Canonical JSON.** Adopt RFC 8785 for descriptor identity in both languages? This changes TS's `JSON.stringify`
    key at src/Core/implication.ts:219, a TS-side change.
 10. **Message words.** Free per language (recommended, DEC-111), or pinned?
