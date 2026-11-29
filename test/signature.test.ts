@@ -6,6 +6,7 @@
  * cases (`test/vectors/verdict.json`, group `signature`), this file the path-specific ones.
  */
 
+/* eslint-disable adorn/justify-opt-out, adorn/contract-spec-shape, adorn/optional-matches-ts, adorn/typed-parameters -- this file pins the DEC-115 signature: the opt-out and arguments past the signature are its subject */
 import 'reflect-metadata';
 import {
     Contract,

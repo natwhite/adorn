@@ -4,6 +4,7 @@
  * wrappers report the original's `length`; `@Defined()` types a value adorn cannot type more precisely.
  */
 
+/* eslint-disable adorn/typed-parameters, adorn/optional-matches-ts, adorn/relation-in-signature -- this file pins the DEC-119 install refusals of exactly these forms */
 import 'reflect-metadata';
 import {
     Contract,
@@ -154,6 +155,7 @@ describe('the decorator twins of the DEC-118 declaration rules (DEC-119)', () =>
             return Svc;
         }).toThrow(/a @Ensures clause on Svc\.run reads Arg\(2\)/);
         // Opted out, an extra argument is passed through, so the clause reads a real argument.
+        // adorn-allow: the opted-out signature is the case under test
         @Contract({extraArgs: 'allow'})
         class Open {
             @Requires(R.GreaterThan(R.Arg(1), 0))

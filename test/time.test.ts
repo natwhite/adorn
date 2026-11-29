@@ -352,6 +352,7 @@ describe('comparing two time values in a clause (DEC-104)', () => {
         const later = T.GreaterThan('timestamp', R.Result(), R.Old());
         expect(() => contract({ensures: [later]}, (at: string) => at)).toThrow(/needs a `capture`/);
         expect(() => Ensures(later)).toThrow(/needs a `capture`/);
+        // eslint-disable-next-line adorn/relation-in-signature -- a malformed spec: the result-in-requires refusal is under test
         expect(() => contract({requires: [T.Equal('date', R.Result(), R.Arg(0))]}, () => 1)).toThrow(
             /can read args, not result/,
         );

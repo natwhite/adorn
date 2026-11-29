@@ -259,6 +259,7 @@ describe('the @Validate() + @Returns() ordering caveat (characterization, identi
         // @Returns above @Validate → it would be stated and never enforced, so recording it throws.
         expect(() => {
             class Reversed {
+                // eslint-disable-next-line adorn/clause-below-validate -- pins the refusal of a clause recorded after the install
                 @Returns(GreaterThanEqual(0))
                 @Validate()
                 reversed(@Defined() n: number): number {

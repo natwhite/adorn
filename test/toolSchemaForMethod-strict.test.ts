@@ -55,7 +55,7 @@ describe('toolSchemaForMethod providerStrict — the port (DEC-071)', () => {
     it('KEEPS a nullable optional param in `required` under strict (dropped without it)', () => {
         @Contract()
         class WithNullableOpt {
-            m(@NotEmpty() id: string, @Optional() @Nullable(StringContracts.NotEmpty()) note: string): void {
+            m(@NotEmpty() id: string, @Optional() @Nullable(StringContracts.NotEmpty()) note?: string): void {
                 void id;
                 void note;
             }
@@ -75,7 +75,7 @@ describe('toolSchemaForMethod providerStrict — the port (DEC-071)', () => {
     it('REFUSES a bare non-nullable optional under strict — with toolSchemaForMethod + @Nullable advice', () => {
         @Contract()
         class BareOpt {
-            m(@NotEmpty() id: string, @Optional() @NotEmpty() note: string): void {
+            m(@NotEmpty() id: string, @Optional() @NotEmpty() note?: string): void {
                 void id;
                 void note;
             }
@@ -123,7 +123,7 @@ describe('toolSchemaForMethod providerStrict — the port (DEC-071)', () => {
     it('omitting providerStrict is identical to passing it false', () => {
         @Contract()
         class Plain {
-            m(@Optional() @Nullable(StringContracts.NotEmpty()) note: string): void {
+            m(@Optional() @Nullable(StringContracts.NotEmpty()) note?: string): void {
                 void note;
             }
         }

@@ -15,6 +15,7 @@
  * accumulation order; no `resetRegistry` is needed (each class is a fresh constructor).
  */
 
+/* eslint-disable adorn/optional-matches-ts -- this file pins DEC-086: a TypeScript default is honoured without @Default() */
 import {Contract} from '../src/Adapters/legacy/ContractInstaller';
 import {
     ArrayOf,
@@ -38,7 +39,7 @@ describe('@Optional enforcement (DEC-051)', () => {
     it('lets an absent (undefined) argument pass, still throws on a present-but-invalid one', () => {
         @Contract()
         class Scheduler {
-            schedule(@Optional() @GreaterThanEqual(1) days: number): string {
+            schedule(@Optional() @GreaterThanEqual(1) days?: number): string {
                 return days === undefined ? 'default' : `in ${days} days`;
             }
         }
@@ -56,7 +57,7 @@ describe('@Optional enforcement (DEC-051)', () => {
     it('treats null as PRESENT, not absent — a present null runs the checks and is rejected', () => {
         @Contract()
         class Scheduler {
-            schedule(@Optional() @GreaterThanEqual(1) days: number): string {
+            schedule(@Optional() @GreaterThanEqual(1) days?: number): string {
                 return `in ${days} days`;
             }
         }
@@ -67,7 +68,7 @@ describe('@Optional enforcement (DEC-051)', () => {
     it('skips ALL stacked constraints when absent, checks ALL of them when present', () => {
         @Contract()
         class Ranged {
-            take(@Optional() @GreaterThanEqual(1) @LessThanEqual(10) n: number): string {
+            take(@Optional() @GreaterThanEqual(1) @LessThanEqual(10) n?: number): string {
                 return n === undefined ? 'absent' : `n=${n}`;
             }
         }
@@ -82,7 +83,7 @@ describe('@Optional enforcement (DEC-051)', () => {
     it('does not change which violation OTHER positions report', () => {
         @Contract()
         class Two {
-            act(@NotEmpty() label: string, @Optional() @GreaterThanEqual(1) n: number): string {
+            act(@NotEmpty() label: string, @Optional() @GreaterThanEqual(1) n?: number): string {
                 return `${label}:${n}`;
             }
         }
@@ -163,7 +164,7 @@ describe('@Optional inheritance is required-wins (S2 / DEC-016 / DEC-022)', () =
     it('INVARIANT 1: @Optional on a class, required by no class on the chain → OPTIONAL', () => {
         @Contract()
         class One {
-            m(@Optional() @GreaterThanEqual(1) x: number): string {
+            m(@Optional() @GreaterThanEqual(1) x?: number): string {
                 return x === undefined ? 'absent' : `x=${x}`;
             }
         }
@@ -203,7 +204,7 @@ describe('@Optional inheritance is required-wins (S2 / DEC-016 / DEC-022)', () =
     it('INVARIANT 3: @Optional BASE, constrained-without-@Optional subclass override → REQUIRED', () => {
         @Contract()
         class Base {
-            act(@Optional() @NotEmpty() name: string): string {
+            act(@Optional() @NotEmpty() name?: string): string {
                 return name === undefined ? 'base:absent' : `base:${name}`;
             }
         }
@@ -230,7 +231,7 @@ describe('@Optional inheritance is required-wins (S2 / DEC-016 / DEC-022)', () =
     it('INVARIANT 4: enforcement and the tool-schema required derive from the SAME read', () => {
         @Contract()
         class Api {
-            call(@NotEmpty() url: string, @Optional() @GreaterThanEqual(1) retries: number): string {
+            call(@NotEmpty() url: string, @Optional() @GreaterThanEqual(1) retries?: number): string {
                 return `${url}#${retries}`;
             }
         }
@@ -254,7 +255,7 @@ describe('toolSchemaForMethod reflects @Optional in required (DEC-051)', () => {
     it('keeps an @Optional constrained param in properties but drops it from required', () => {
         @Contract()
         class Api {
-            fetch(@NotEmpty() url: string, @Optional() @GreaterThanEqual(1) retries: number): string {
+            fetch(@NotEmpty() url: string, @Optional() @GreaterThanEqual(1) retries?: number): string {
                 return `${url}#${retries}`;
             }
         }
@@ -270,7 +271,7 @@ describe('toolSchemaForMethod reflects @Optional in required (DEC-051)', () => {
     it('drops an @ArrayOf + @Optional param from required while keeping its array fragment', () => {
         @Contract()
         class Tagger {
-            tag(@ArrayOf(StringContracts.NotEmpty(), {minItems: 1}) @Optional() tags: string[]): void {
+            tag(@ArrayOf(StringContracts.NotEmpty(), {minItems: 1}) @Optional() tags?: string[]): void {
                 void tags;
             }
         }
@@ -287,7 +288,7 @@ describe('toolSchemaForMethod reflects @Optional in required (DEC-051)', () => {
     it('schemaForClass (descriptive) is UNCHANGED by @Optional — an explicit no-op', () => {
         @Contract()
         class Api {
-            fetch(@NotEmpty() url: string, @Optional() @GreaterThanEqual(1) retries: number): string {
+            fetch(@NotEmpty() url: string, @Optional() @GreaterThanEqual(1) retries?: number): string {
                 return `${url}#${retries}`;
             }
         }
@@ -310,7 +311,7 @@ describe('@Default (DEC-051)', () => {
     it('emits {default} into the tool schema and drops the param from required (implies @Optional)', () => {
         @Contract()
         class Query {
-            run(@NotEmpty() sql: string, @Default(10) @Defined() limit: number): string {
+            run(@NotEmpty() sql: string, @Default(10) @Defined() limit?: number): string {
                 return `${sql} limit ${limit}`;
             }
         }
@@ -325,7 +326,7 @@ describe('@Default (DEC-051)', () => {
     it('emits {default} alongside a real constraint fragment (canonical order: default last)', () => {
         @Contract()
         class Paged {
-            list(@Default(20) @GreaterThanEqual(1) limit: number): void {
+            list(@Default(20) @GreaterThanEqual(1) limit?: number): void {
                 void limit;
             }
         }
@@ -339,7 +340,7 @@ describe('@Default (DEC-051)', () => {
         let seen: unknown = 'unset';
         @Contract()
         class Sink {
-            take(@NotEmpty() label: string, @Default(42) @Defined() n: number): void {
+            take(@NotEmpty() label: string, @Default(42) @Defined() n?: number): void {
                 seen = n;
             }
         }

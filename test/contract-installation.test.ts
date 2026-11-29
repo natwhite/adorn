@@ -13,6 +13,7 @@
  * are what hold it to that.
  */
 
+/* eslint-disable adorn/installer-present -- this file tests the missing-@Contract() diagnostic on classes it leaves uninstalled on purpose */
 import {Contract, installContracts, Validate} from '../src/Adapters/legacy/ContractInstaller';
 import {
     flushContractDiagnostics,
