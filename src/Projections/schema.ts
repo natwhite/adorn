@@ -117,6 +117,7 @@ import {
     getEffectiveParameterDescription,
     getEffectiveParameterOptional,
     getFieldContractsForClass,
+    getParameterInstallFacts,
     MethodKey,
     ParameterContract,
 } from '../Core/ContractRegistry';
@@ -412,6 +413,12 @@ export function toolSchemaForMethod(
         (site.params || []).forEach(parameter => indices.add(parameter.index));
         getDescriptionParameterIndices(target, method).forEach(index => indices.add(index));
 
+        // The positions the installed wrapper skips when `undefined` (DEC-120): `@Optional`/`@Default` AND a typed
+        // position at or past the wrapped method's `Function.length` (a default parameter, DEC-086). Read when the
+        // method was installed, so `required` is what enforcement refuses to miss (DEC-029); the registry's marker
+        // read covers a method never installed.
+        const installed = getParameterInstallFacts(target, method)?.installed;
+
         Array.from(indices)
             .sort((a, b) => a - b)
             .forEach(index => {
@@ -438,10 +445,12 @@ export function toolSchemaForMethod(
                 properties[name] = tightenObjects(fragment);
 
                 // `@Optional` (DEC-051): an effective-optional parameter stays in `properties` but is
-                // dropped from `required`. Derived from the SAME read the installer's absent-arg guard
-                // uses, so the schema and enforcement cannot drift (invariant 4). `required` still means
+                // dropped from `required`. Derived from what the installer's absent-arg guard skips (above),
+                // so the schema and enforcement cannot drift (invariant 4). `required` still means
                 // "carries ≥1 constraint" (DEC-048) for every non-optional position.
-                const optional = getEffectiveParameterOptional(target, method, index);
+                const optional = installed
+                    ? installed.optionalIndices.indexOf(index) !== -1
+                    : getEffectiveParameterOptional(target, method, index);
                 if (constraints.length > 0 && !optional) required.push(name);
             });
     }
