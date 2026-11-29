@@ -13,6 +13,7 @@
 
 import {Uuid, DateTime, Ipv4, Format} from '../src/ParameterDecorators/Constraints';
 import {Contract} from '../src/Adapters/legacy/ContractInstaller';
+import {Name} from '../src/Markers/Name';
 import {toolSchemaForMethod} from '../src/Projections/schema';
 import * as StringContracts from '../src/Contracts/string';
 import {JsonObject} from '../src/Core/Descriptor';
@@ -181,10 +182,10 @@ describe('the format decorators project their fragment (DEC-010 — one descript
         @Contract()
         class Api {
             call(
-                @Uuid() id: string,
-                @DateTime() at: string,
-                @Ipv4() host: string,
-                @Format('uuid') alt: string,
+                @Name('id') @Uuid() id: string,
+                @Name('at') @DateTime() at: string,
+                @Name('host') @Ipv4() host: string,
+                @Name('alt') @Format('uuid') alt: string,
             ): void {
                 void id;
                 void at;

@@ -87,6 +87,7 @@ import {
 import {
     getEffectiveContract,
     getEffectiveEnablednessGuards,
+    getEffectiveParameterName,
     getEffectiveParameterOptional,
     getEffectivePostconditions,
     getEffectivePreconditions,
@@ -97,6 +98,7 @@ import {
     Precondition,
 } from '../Core/ContractRegistry';
 import type {ContractTrust} from '../Core/Configuration';
+import {assertParameterName} from '../Core/parameterNames';
 import {evaluatePreconditions} from '../Core/Preconditions';
 import {evaluatePostconditions} from '../Core/Postconditions';
 import {captureOldState} from '../Core/prestate';
@@ -130,6 +132,12 @@ export interface ParamSnapshot {
     readonly optional?: true | 'unknown';
     /** How many hand-written closure checks also run here (`CreateSimpleDecorator`); they cannot be read. */
     readonly closures?: number;
+    /**
+     * The position's DECLARED name (DEC-125): a `contract()` slot's `name`, or a decorated parameter's `@Name` as
+     * installed. A name read from source text is never recorded. A named caller (a model sending tool arguments)
+     * depends on it, so the diff reports renaming or removing one (band `'name'`).
+     */
+    readonly name?: string;
 }
 
 /** One `requires` or `ensures` clause: a relation as data, or a closure (which only its presence states). */
@@ -217,6 +225,7 @@ function snapshotFromMeta(meta: ContractMeta): ContractSnapshot {
     const params = meta.slots.map(s => ({
         stack: s.stack.map(d => d.toJSON()),
         ...(s.optional ? {optional: true as const} : {}),
+        ...(s.name !== undefined ? {name: s.name} : {}),
     }));
     // The signature is `params` (DEC-115), as `contract()` enforces it.
     const arity = meta.signature.max;
@@ -319,7 +328,16 @@ function snapshotOfMethod(target: object, key: MethodKey): ContractSnapshot {
               : facts
                 ? undefined
                 : 'unknown';
-        params.push({stack, ...(optional ? {optional} : {}), ...(closures ? {closures} : {})});
+        // The declared name (DEC-125): as installed when the method was, else as declared now. Never a parsed one.
+        const name = installed
+            ? installed.params.find(p => p.index === i)?.name
+            : getEffectiveParameterName(target, key, i);
+        params.push({
+            stack,
+            ...(optional ? {optional} : {}),
+            ...(closures ? {closures} : {}),
+            ...(name !== undefined ? {name} : {}),
+        });
     }
     const requires = pres.map(p => {
         const clause = clauseOf(p);
@@ -364,11 +382,22 @@ function validated(v: ContractSnapshot): ContractSnapshot {
     if (v.extraArgs !== 'refuse' && v.extraArgs !== 'allow' && v.extraArgs !== 'unknown') bad('extraArgs');
     if (!Array.isArray(v.params) || !Array.isArray(v.requires) || !Array.isArray(v.ensures)) bad('bands');
     if (v.params.length > v.arity) bad('params past arity');
+    const names = new Set<string>();
     v.params.forEach((p, i) => {
         if (p === null) return;
         if (!isRecord(p) || !Array.isArray(p.stack) || !p.stack.every(isSerialized)) bad(`params[${i}]`);
         if (p.optional !== undefined && p.optional !== true && p.optional !== 'unknown')
             bad(`params[${i}].optional`);
+        if (p.name !== undefined) {
+            // A stored name is a declared one (DEC-125): it takes the rule `@Name` does, and is unique.
+            try {
+                assertParameterName(p.name, 'contractSnapshot');
+            } catch {
+                bad(`params[${i}].name`);
+            }
+            if (names.has(p.name)) bad(`params[${i}].name repeats '${p.name}'`);
+            names.add(p.name);
+        }
     });
     for (const [band, clauses] of [
         ['requires', v.requires],
@@ -434,7 +463,7 @@ export function contractSnapshot(source: unknown, key?: MethodKey): ContractSnap
 export type DiffVerdict = 'compatible' | 'breaking' | 'unknown';
 
 export type DiffBand =
-    'params' | 'signature' | 'requires' | 'returns' | 'ensures' | 'enabledWhen' | 'trust' | 'value';
+    'params' | 'signature' | 'name' | 'requires' | 'returns' | 'ensures' | 'enabledWhen' | 'trust' | 'value';
 
 /** One position's answer. */
 export interface DiffPosition {
@@ -450,16 +479,21 @@ export interface DiffPosition {
     readonly band: DiffBand;
     readonly index?: number;
     readonly verdict: DiffVerdict;
-    /** On `breaking`: whether the new version refuses an old-valid input, or no longer guarantees an old promise. */
-    readonly direction?: 'narrowed-input' | 'widened-output';
+    /**
+     * On `breaking`: whether the new version refuses an old-valid input, no longer guarantees an old promise, or
+     * renamed (or dropped the name of) a parameter a named caller passes by name (`'renamed-input'`, DEC-125).
+     */
+    readonly direction?: 'narrowed-input' | 'widened-output' | 'renamed-input';
     /**
      * On `breaking`: the synthetic call that shows it, already run through the real checks. `{args}` for an input
-     * position, `{result, args}` for an output one, `{value}` for a single descriptor.
+     * position, `{result, args}` for an output one, `{value}` for a single descriptor, `{name: {before, after}}` for a
+     * renamed parameter (`after` is `null` when the new version declares no name there).
      */
     readonly witness?: {
         readonly args?: ReadonlyArray<unknown>;
         readonly result?: unknown;
         readonly value?: unknown;
+        readonly name?: {readonly before: string; readonly after: string | null};
     };
     /** On `unknown`: why neither a proof nor a checked witness was found. */
     readonly reason?: string;
@@ -477,6 +511,13 @@ export interface ContractDiffOptions {
      * the default) or an output (a return: widening breaks them).
      */
     readonly as?: 'input' | 'output';
+    /**
+     * How callers pass arguments (DEC-125). `'named'`, the default, reads a declared parameter name as part of the
+     * contract: renaming or removing one is `breaking` (band `'name'`), since a named caller (a model sending tool
+     * arguments) passes it by name. `'positional'` reads names as labels: a changed name is `compatible`, with the
+     * reason `'positional callers'`.
+     */
+    readonly calls?: 'named' | 'positional';
 }
 
 /** What {@link contractDiff} compares: a contract in any form {@link contractSnapshot} reads, or a descriptor. */
@@ -1248,6 +1289,44 @@ function trustPositions(before: ContractSnapshot, after: ContractSnapshot): Diff
 }
 
 /**
+ * The name positions (DEC-125): one `name[i]` per position where the old version declares a name or the new one
+ * does. Only declared names take part (a snapshot never records a parsed one). The old name kept is `compatible`;
+ * a name added where there was none is `compatible`; the old name renamed or dropped is `breaking`
+ * (`renamed-input`, witness `{name: {before, after}}`), since a named caller passes the argument by that name. A
+ * reorder that keeps the names reads as two renames: a conservative `breaking`, never a false `compatible`. Under
+ * `{calls: 'positional'}` a changed name is `compatible` with the reason `'positional callers'`.
+ */
+function namePositions(
+    before: ContractSnapshot,
+    after: ContractSnapshot,
+    calls: 'named' | 'positional',
+): DiffPosition[] {
+    const out: DiffPosition[] = [];
+    const count = Math.max(before.params.length, after.params.length);
+    for (let i = 0; i < count; i++) {
+        const old = before.params[i]?.name;
+        const next = after.params[i]?.name;
+        if (old === undefined && next === undefined) continue;
+        const position = `name[${i}]`;
+        if (old === undefined || old === next) {
+            out.push({position, band: 'name', index: i, verdict: 'compatible'});
+        } else if (calls === 'positional') {
+            out.push({position, band: 'name', index: i, verdict: 'compatible', reason: 'positional callers'});
+        } else {
+            out.push({
+                position,
+                band: 'name',
+                index: i,
+                verdict: 'breaking',
+                direction: 'renamed-input',
+                witness: {name: {before: old, after: next ?? null}},
+            });
+        }
+    }
+    return out;
+}
+
+/**
  * Whether a change from `before` to `after` is breaking (DEC-113).
  *
  * Each side is a contract — a `contract()` function, a {@link ContractSpec}, a {@link ContractSnapshot} or its
@@ -1267,9 +1346,18 @@ export function contractDiff(
         }
         return diffDescriptors(before as FragmentLike, after as FragmentLike, options.as ?? 'input');
     }
+    const calls = options.calls ?? 'named';
+    if (calls !== 'named' && calls !== 'positional') {
+        throw new TypeError(`contractDiff: calls must be 'named' or 'positional', received ${String(calls)}`);
+    }
     const b = contractSnapshot(before);
     const a = contractSnapshot(after);
-    const positions = [...inputPositions(b, a), ...outputPositions(b, a), ...trustPositions(b, a)];
+    const positions = [
+        ...inputPositions(b, a),
+        ...namePositions(b, a, calls),
+        ...outputPositions(b, a),
+        ...trustPositions(b, a),
+    ];
     if (a.enabledWhen) {
         positions.push({
             position: 'enabledWhen',

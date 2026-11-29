@@ -34,3 +34,7 @@ export type {
     ToolSchemaFromInput,
     ToolParamSpec,
 } from './src/Projections/schema';
+
+// The tool schema of a contract() function, keyed by its slots' declared names (DEC-126).
+export {toolSchemaForFunction} from './src/Projections/functionToolSchema';
+export type {ToolSchemaForFunctionOptions} from './src/Projections/functionToolSchema';

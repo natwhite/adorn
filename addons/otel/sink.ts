@@ -481,7 +481,7 @@ export function mapSpanKind(kind: AdornSpanKind): OtelSpanKind {
 
 /**
  * Project pre-disclosed `EmittedValue[]` onto OTel span attributes. Keyed `adorn.param.<name|index>` for a
- * parameter, `adorn.return` for the canonical return rendering, and `adorn.return.<name>` for any OTHER named
+ * parameter (the declared `@Name`, else the index: DEC-123), `adorn.return` for the canonical return rendering, and `adorn.return.<name>` for any OTHER named
  * fact a consumer attaches at close (voice-agent L13) — so several named close-time facts each get a slot
  * instead of colliding. The `rendering` is forwarded verbatim — it is already the disclosure OUTCOME
  * (`[REDACTED]`, a value under an opt-in, or a surrogate), so no raw value is ever read. A `null` rendering
@@ -507,7 +507,9 @@ function attributeKey(value: EmittedValue, prefix: string): string {
             ? `${prefix}.return.${value.name}`
             : `${prefix}.return`;
     }
-    const suffix = value.name !== undefined ? value.name : value.index;
+    // A key to a dashboard (DEC-123): the DECLARED name (`@Name`), else the parameter index. A name read from the
+    // source text is only a label, and a minifier renames it, so it never mints a key such as `adorn.param.s`.
+    const suffix = value.name !== undefined && value.nameSource === 'declared' ? value.name : value.index;
     return `${prefix}.param.${suffix}`;
 }
 

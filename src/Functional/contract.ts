@@ -46,6 +46,7 @@ import {evaluatePreconditions} from '../Core/Preconditions';
 import {evaluatePostconditions} from '../Core/Postconditions';
 import {captureOldState} from '../Core/prestate';
 import {reportDiagnostic} from '../Core/diagnostics';
+import {assertParameterName} from '../Core/parameterNames';
 import {
     argumentsReferenced,
     clauseIdentity,
@@ -72,23 +73,27 @@ import {
 type AnyDescriptor = ConstraintDescriptor<ConstraintParams, unknown>;
 
 /**
- * One parameter of the signature (DEC-118): a descriptor, or `{descriptor, optional?}`, the shape `Fields` fields
- * and `toolSchemaFrom` params take. `descriptor` may be a stack (a conjunction, checked in order). An optional slot
- * is satisfied by an absent or `undefined` argument; a present value (`null` included) is checked by the whole
+ * One parameter of the signature (DEC-118): a descriptor, or `{descriptor, optional?, name?}`, the shape `Fields`
+ * fields and `toolSchemaFrom` params take. `descriptor` may be a stack (a conjunction, checked in order). An optional
+ * slot is satisfied by an absent or `undefined` argument; a present value (`null` included) is checked by the whole
  * stack. A required slot may not follow an optional one. A parameter adorn cannot type further is
- * `Contracts.defined()` (any value except `undefined`).
+ * `Contracts.defined()` (any value except `undefined`). `name` declares the parameter's name (DEC-123): it labels
+ * violation messages and facts, keys the snapshot and `toolSchemaForFunction`, and is unique within the signature.
  */
 export type ParamSlot =
     | AnyDescriptor
     | {
           readonly descriptor: AnyDescriptor | ReadonlyArray<AnyDescriptor>;
           readonly optional?: boolean;
+          readonly name?: string;
       };
 
-/** A slot as enforcement reads it (DEC-118): its stack and whether an absent argument satisfies it. */
+/** A slot as enforcement reads it (DEC-118): its stack, whether an absent argument satisfies it, its name (DEC-123). */
 export interface Slot {
     readonly stack: ReadonlyArray<AnyDescriptor>;
     readonly optional: boolean;
+    /** The declared name (DEC-123), when the slot states one. */
+    readonly name?: string;
 }
 
 /** A function of any shape — the thing {@link contract} wraps, returning one of the same signature. */
@@ -302,7 +307,13 @@ function composeSlot(outer: Slot | undefined, inner: Slot | undefined): Slot | u
     const optional =
         (outer.optional || acceptsUndefined(outer.stack)) &&
         (inner.optional || acceptsUndefined(inner.stack));
-    return Object.freeze({stack: Object.freeze([...outer.stack, ...inner.stack]), optional});
+    // The name a caller of the composed function uses is the outer one; the inner one stands when the outer has none.
+    const name = outer.name ?? inner.name;
+    return Object.freeze({
+        stack: Object.freeze([...outer.stack, ...inner.stack]),
+        optional,
+        ...(name !== undefined ? {name} : {}),
+    });
 }
 
 /**
@@ -497,10 +508,11 @@ const closureMessage = (
 // (may throw); `checked` records into the verdict and never touches global state.
 // ---------------------------------------------------------------------------
 
-const paramFailure = (index: number, r: CheckFailure): VerdictFailure => ({
+const paramFailure = (index: number, r: CheckFailure, name: string | undefined): VerdictFailure => ({
     band: 'params',
     index,
-    facts: violationFromCheck(r, {index, blame: 'caller'}),
+    // `parameterName` is the slot's declared name (DEC-123), absent when the slot states none.
+    facts: violationFromCheck(r, {index, blame: 'caller', ...(name !== undefined ? {parameter: name} : {})}),
     message: r.message,
 });
 
@@ -519,7 +531,7 @@ const SLOT_FIX =
     'except undefined)';
 
 /** The keys a slot object may have. `description` and `default` are refused: no projection reads them here. */
-const SLOT_KEYS = new Set(['descriptor', 'optional']);
+const SLOT_KEYS = new Set(['descriptor', 'optional', 'name']);
 
 /**
  * Read slot `i` (DEC-118): a descriptor, or `{descriptor, optional?}` whose `descriptor` is one descriptor or a
@@ -560,14 +572,15 @@ function slotAt(params: ReadonlyArray<unknown>, i: number, where: string): Slot 
             const why =
                 key === 'description' || key === 'default'
                     ? `nothing reads a slot's ${key} from a contract() spec, so it would be a claim no projection honours`
-                    : 'a slot is {descriptor, optional?}';
+                    : 'a slot is {descriptor, optional?, name?}';
             throw new TypeError(`${at} has the key '${key}': ${why} (DEC-118).`);
         }
     }
-    const {descriptor, optional} = slot as {descriptor?: unknown; optional?: unknown};
+    const {descriptor, optional, name} = slot as {descriptor?: unknown; optional?: unknown; name?: unknown};
     if (optional !== undefined && typeof optional !== 'boolean') {
         throw new TypeError(`${at}.optional must be a boolean, received ${typeof optional} (DEC-118).`);
     }
+    if (name !== undefined) assertParameterName(name, `${at}.name`);
     const stack: unknown[] = Array.isArray(descriptor) ? [...descriptor] : [descriptor];
     if (stack.length === 0) {
         throw new TypeError(
@@ -580,7 +593,11 @@ function slotAt(params: ReadonlyArray<unknown>, i: number, where: string): Slot 
             throw new TypeError(`${name} is not a descriptor (DEC-118): ${SLOT_FIX}.`);
         }
     });
-    return {stack: stack as AnyDescriptor[], optional: optional === true};
+    return {
+        stack: stack as AnyDescriptor[],
+        optional: optional === true,
+        ...(name !== undefined ? {name: name as string} : {}),
+    };
 }
 
 /**
@@ -596,8 +613,19 @@ function slotsOf(spec: ContractSpec, where: string): ReadonlyArray<Slot> {
     }
     const slots: Slot[] = [];
     let firstOptional = -1;
+    const named = new Map<string, number>();
     for (let i = 0; i < params.length; i++) {
         const slot = slotAt(params, i, where);
+        if (slot.name !== undefined) {
+            const first = named.get(slot.name);
+            if (first !== undefined) {
+                throw new TypeError(
+                    `${where}: params[${first}] and params[${i}] are both named '${slot.name}'. A declared name is ` +
+                        'unique within a signature (DEC-123): rename one.',
+                );
+            }
+            named.set(slot.name, i);
+        }
         if (slot.optional) {
             if (firstOptional < 0) firstOptional = i;
         } else if (firstOptional >= 0) {
@@ -607,7 +635,13 @@ function slotsOf(spec: ContractSpec, where: string): ReadonlyArray<Slot> {
                     'optional (DEC-118).',
             );
         }
-        slots.push(Object.freeze({stack: Object.freeze([...slot.stack]), optional: slot.optional}));
+        slots.push(
+            Object.freeze({
+                stack: Object.freeze([...slot.stack]),
+                optional: slot.optional,
+                ...(slot.name !== undefined ? {name: slot.name} : {}),
+            }),
+        );
     }
     return Object.freeze(slots);
 }
@@ -701,10 +735,11 @@ function checkSlots(
     onFailure: (index: number, r: CheckFailure) => boolean,
 ): void {
     for (let i = 0; i < slots.length; i++) {
-        const {stack, optional} = slots[i];
+        const {stack, optional, name} = slots[i];
         if (optional && args[i] === undefined) continue;
         for (const descriptor of stack) {
-            const r = Verify.check(descriptor, `arg${i}`, args[i]);
+            // The message labels the position by its declared name, else `arg{i}` (DEC-123).
+            const r = Verify.check(descriptor, name ?? `arg${i}`, args[i]);
             if (!r.ok) {
                 if (!onFailure(i, r)) return;
                 break;
@@ -794,7 +829,7 @@ function evaluateToVerdict<R>(
 
     // 1. Per-parameter slots (positional, left to right; an absent optional one skipped, DEC-118).
     checkSlots(declared.slots, args, (i, r) => {
-        pre.push(paramFailure(i, r));
+        pre.push(paramFailure(i, r, declared.slots[i].name));
         return all;
     });
     if (pre.length && !all) return failureVerdict<R>(pre, false, undefined, 0, false);
@@ -943,7 +978,7 @@ function contractImpl<F extends AnyFn>(spec: ContractSpec, fn: F): F {
         // 1. Per-parameter slots, left to right (declaration order; an absent optional one skipped, DEC-118).
         checkSlots(slots, args, (i, r) => {
             // The facts + message come from the SHARED builder `contract.checked` uses, so the two cannot drift.
-            const f = paramFailure(i, r);
+            const f = paramFailure(i, r, slots[i].name);
             emitViolation(f.facts);
             // Route through the policy (DEC-080): throws by default, or `'warn'`/a handler proceeds — the loop
             // then continues into the body with the offending argument. The violation event above already fired,

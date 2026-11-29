@@ -47,10 +47,12 @@ describe('BUG-14 — parameter names reach the registry from the real decorator 
         }
     }
 
-    it('records the recovered names, not nothing', () => {
+    it('records the recovered names, not nothing, as labels (DEC-123)', () => {
         const contract = getContract(Order.prototype, 'place')!;
 
-        expect(contract.params.map(p => p.name)).toEqual(['sku', 'quantity']);
+        // The source text's names are labels: recorded as `parsedName`, never as the declared `name`.
+        expect(contract.params.map(p => p.parsedName)).toEqual(['sku', 'quantity']);
+        expect(contract.params.map(p => p.name)).toEqual([undefined, undefined]);
     });
 
     it('renders the real names in the generated document', () => {
@@ -58,7 +60,7 @@ describe('BUG-14 — parameter names reach the registry from the real decorator 
 
         expect(method.signature).toBe('Order.place(sku, quantity)');
         expect(method.parameters.map(p => p.name)).toEqual(['sku', 'quantity']);
-        expect(method.parameters.every(p => p.nameRecovered)).toBe(true);
+        expect(method.parameters.every(p => p.nameSource === 'parsed')).toBe(true);
     });
 
     /**
@@ -96,7 +98,7 @@ describe('BUG-14 — parameter names reach the registry from the real decorator 
             }
         }
 
-        expect(getContract(Shipment.prototype, 'send')!.params[0].name).toBe('carrier');
+        expect(getContract(Shipment.prototype, 'send')!.params[0].parsedName).toBe('carrier');
         expect(documentClass(Shipment).methods[0].signature).toBe('Shipment.send(carrier)');
     });
 
@@ -108,7 +110,7 @@ describe('BUG-14 — parameter names reach the registry from the real decorator 
             }
         }
 
-        expect(getContract(Parser, 'parse')!.params[0].name).toBe('input');
+        expect(getContract(Parser, 'parse')!.params[0].parsedName).toBe('input');
         expect(documentClass(Parser).methods[0].signature).toBe('Parser.parse(input)');
     });
 });
@@ -129,7 +131,7 @@ describe('types — present when the toolchain emits them, absent when it does n
         const parameter = getContract(Order.prototype, 'place')!.params[0];
 
         expect(parameter.type).toBeUndefined();
-        expect(parameter.name).toBe('sku'); // names do NOT depend on the metadata emit
+        expect(parameter.parsedName).toBe('sku'); // names do NOT depend on the metadata emit
     });
 
     it('omits the Type column value in the document instead of filling it with a guess', () => {
@@ -212,7 +214,7 @@ describe('Q-10 — how much of the arity problem the name recovery solves', () =
         // `...rest` is not a fixed slot, so the parse is not treated as a signature. The decorated
         // position still gets its name.
         expect(getContract(Sum.prototype, 'add')!.params.map(p => p.index)).toEqual([0]);
-        expect(getContract(Sum.prototype, 'add')!.params[0].name).toBe('first');
+        expect(getContract(Sum.prototype, 'add')!.params[0].parsedName).toBe('first');
     });
 });
 

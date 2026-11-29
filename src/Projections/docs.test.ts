@@ -26,6 +26,7 @@ import {
     registerContractedClass,
     resetRegistry,
     setFieldMetadata,
+    recordParameterName,
     setParameterMetadata,
 } from '../Core/ContractRegistry';
 import {GreaterThan, GreaterThanEqual, LessThanEqual} from '../Contracts/number';
@@ -150,14 +151,17 @@ describe('a method with several parameters', () => {
 
     beforeEach(() => {
         recordParameterConstraint(Task.prototype, 'send', 0, StringMinLength(10));
-        setParameterMetadata(Task.prototype, 'send', 0, {name: 'message', type: String});
+        recordParameterName(Task.prototype, 'send', 0, 'message');
+        setParameterMetadata(Task.prototype, 'send', 0, {type: String});
 
         recordParameterConstraint(Task.prototype, 'send', 1, GreaterThanEqual(1));
         recordParameterConstraint(Task.prototype, 'send', 1, LessThanEqual(100));
-        setParameterMetadata(Task.prototype, 'send', 1, {name: 'count', type: Number});
+        recordParameterName(Task.prototype, 'send', 1, 'count');
+        setParameterMetadata(Task.prototype, 'send', 1, {type: Number});
 
         recordParameterConstraint(Task.prototype, 'send', 2, GreaterThan(0));
-        setParameterMetadata(Task.prototype, 'send', 2, {name: 'retries', type: Number});
+        recordParameterName(Task.prototype, 'send', 2, 'retries');
+        setParameterMetadata(Task.prototype, 'send', 2, {type: Number});
     });
 
     it('orders parameters by index and keeps several constraints on one position', () => {
@@ -369,7 +373,8 @@ describe('contracted fields', () => {
         }
 
         recordParameterConstraint(Task.prototype, 'send', 0, StringMinLength(10));
-        setParameterMetadata(Task.prototype, 'send', 0, {name: 'message', type: String});
+        recordParameterName(Task.prototype, 'send', 0, 'message');
+        setParameterMetadata(Task.prototype, 'send', 0, {type: String});
         markInstalled(Task.prototype, 'send');
 
         recordFieldConstraint(Task.prototype, 'retries', GreaterThan(0));
@@ -559,7 +564,8 @@ describe('the empty case', () => {
             }
         }
 
-        setParameterMetadata(Task.prototype, 'run', 0, {name: 'value', type: String});
+        recordParameterName(Task.prototype, 'run', 0, 'value');
+        setParameterMetadata(Task.prototype, 'run', 0, {type: String});
 
         const markdown = renderMarkdown([documentClass(Task)]);
 
@@ -601,7 +607,7 @@ describe('walking the registry (DEC-011)', () => {
         }
 
         recordParameterConstraint(Task.prototype, 'send', 0, StringMinLength(10));
-        setParameterMetadata(Task.prototype, 'send', 0, {name: 'message'});
+        recordParameterName(Task.prototype, 'send', 0, 'message');
         registerContractedClass(Task);
 
         const markdown = generateMarkdown();
@@ -640,7 +646,7 @@ describe('degraded and unusual registry entries', () => {
         const parameter = methodNamed(documentClass(Task), 'run').parameters[0];
 
         expect(parameter.name).toBe('arg0');
-        expect(parameter.nameRecovered).toBe(false);
+        expect(parameter.nameSource).toBe('none');
         expect(parameter.typeName).toBeUndefined();
     });
 
@@ -652,7 +658,7 @@ describe('degraded and unusual registry entries', () => {
         }
 
         recordParameterConstraint(Task.prototype, 'run', 1, GreaterThan(0));
-        setParameterMetadata(Task.prototype, 'run', 1, {name: 'value'});
+        recordParameterName(Task.prototype, 'run', 1, 'value');
 
         const method = methodNamed(documentClass(Task), 'run');
 
@@ -790,7 +796,7 @@ describe('markdown escaping', () => {
                         isStatic: false,
                         signature: 'Task.run(value)',
                         installed: true,
-                        parameters: [{index: 0, name: 'value', nameRecovered: true, constraints: [piped]}],
+                        parameters: [{index: 0, name: 'value', nameSource: 'declared', constraints: [piped]}],
                         pre: [],
                         post: [],
                     },

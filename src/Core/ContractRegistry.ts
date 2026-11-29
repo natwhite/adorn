@@ -80,11 +80,16 @@ export interface ParameterContract {
     readonly index: number;
     readonly constraints: ReadonlyArray<ConstraintDescriptor>;
     /**
-     * Recovered or explicitly supplied parameter name. Optional because it is genuinely not
-     * always recoverable at runtime — minification renames parameters and there is no other
-     * runtime source of names (plan §1.4). P1.5 owns populating this.
+     * The DECLARED name of this position (`@Name('x')`, DEC-123), as the installer resolved it, or absent. Only a
+     * declared name may key a projection (a tool schema, a snapshot, a telemetry attribute). Read names through
+     * `parameterNameOf`, which resolves the bands, rather than off a stored entry.
      */
     readonly name?: string;
+    /**
+     * The name the method's source text gives this position, recorded at install (DEC-123): a LABEL for messages
+     * and documents, never a key. A minifier renames it, and an untrustworthy parse records none.
+     */
+    readonly parsedName?: string;
     /**
      * `design:paramtypes` entry, when `emitDecoratorMetadata` is on. Advisory only: it erases to
      * `Object` for interfaces, unions, and generics. **Not serialisable** — projections must read
@@ -329,12 +334,6 @@ export type TelemetryDisclosure = 'value' | {readonly redact: string};
  */
 export interface TelemetryMarking {
     readonly disclose: TelemetryDisclosure;
-    /**
-     * Explicit name for minified builds (DEC-OBS-4): `@Telemetry.value('accountId')`. When present it
-     * overrides the recovered parameter name, which degrades to a single letter under minification in
-     * exactly the production build where telemetry matters.
-     */
-    readonly name?: string;
 }
 
 /**
@@ -396,6 +395,7 @@ interface MutableParameterContract {
     index: number;
     constraints: ConstraintDescriptor[];
     name?: string;
+    parsedName?: string;
     type?: Function;
 }
 
@@ -443,6 +443,8 @@ interface RegistryState {
     methodDescriptionByTarget: WeakMap<ContractTarget, Map<MethodKey, string>>;
     parameterInstallByTarget: WeakMap<ContractTarget, Map<MethodKey, ParameterInstallFacts>>;
     sealedByTarget: WeakMap<ContractTarget, Set<MethodKey>>;
+    parameterNameByTarget: WeakMap<ContractTarget, Map<MethodKey, Map<number, string>>>;
+    parsedParameterNamesByTarget: WeakMap<ContractTarget, Map<MethodKey, ReadonlyArray<string>>>;
     classEnumerationEnabled: boolean;
 }
 
@@ -466,6 +468,8 @@ function createRegistryState(): RegistryState {
         methodDescriptionByTarget: new WeakMap(),
         parameterInstallByTarget: new WeakMap(),
         sealedByTarget: new WeakMap(),
+        parameterNameByTarget: new WeakMap(),
+        parsedParameterNamesByTarget: new WeakMap(),
         classEnumerationEnabled: true,
     };
 }
@@ -579,6 +583,23 @@ let parameterInstallByTarget = REG.parameterInstallByTarget;
  */
 if (!REG.sealedByTarget) REG.sealedByTarget = new WeakMap();
 let sealedByTarget = REG.sealedByTarget;
+
+/**
+ * The `@Name` band (DEC-123): target → method key → parameter index → the DECLARED name callers and projections
+ * use for that position. Own-scoped and index-keyed (so minification-safe), record-only, resolved
+ * nearest-declaration-wins like `@Describe`. The only source of a name that may key a projection. Added to an
+ * older copy's slot if missing (DEC-095).
+ */
+if (!REG.parameterNameByTarget) REG.parameterNameByTarget = new WeakMap();
+let parameterNameByTarget = REG.parameterNameByTarget;
+
+/**
+ * The parsed-name band (DEC-123): target → method key → the trustworthy parameter names its source text gives,
+ * recorded when an adorn wrapper is built over the method. A LABEL only (messages, docs, telemetry labels); never
+ * presented as declared. Added to an older copy's slot if missing (DEC-095).
+ */
+if (!REG.parsedParameterNamesByTarget) REG.parsedParameterNamesByTarget = new WeakMap();
+let parsedParameterNamesByTarget = REG.parsedParameterNamesByTarget;
 
 const EMPTY_CONTRACTS: ReadonlyMap<MethodKey, MethodContract> = new Map<MethodKey, MethodContract>();
 
@@ -756,15 +777,23 @@ export function getEffectiveContract(target: ContractTarget, key: MethodKey): Me
 
     const params: ParameterContract[] = indices.map(index => {
         let name: string | undefined;
+        let parsedName: string | undefined;
         let type: Function | undefined;
-        // `levels` is own-most first, so the first level that supplies either wins.
+        // `levels` is own-most first, so the first level that supplies each wins.
         for (const level of levels) {
             const parameter = findParameterEntry(level, index);
             if (!parameter) continue;
             if (name === undefined) name = parameter.name;
+            if (parsedName === undefined) parsedName = parameter.parsedName;
             if (type === undefined) type = parameter.type;
         }
-        return {index, constraints: getEffectiveParameterConstraints(target, key, index), name, type};
+        return {
+            index,
+            constraints: getEffectiveParameterConstraints(target, key, index),
+            name,
+            ...(parsedName !== undefined ? {parsedName} : {}),
+            type,
+        };
     });
 
     const pre: ConstraintDescriptor[] = [];
@@ -1595,19 +1624,23 @@ export function recordParameterConstraint(
  * Worse, it was **masked by construction**: the projection's tests populate the registry by hand
  * through this function, so they exercised a path no real decorator ever took and reported green.
  *
- * The caller is now `ParameterDecoratorFactory.captureSignature`, which records the *same*
- * `getParamNames` result that the violation message is built from — one computation, both artifacts.
- * Passing `undefined` for either field leaves the stored value alone, so a toolchain that cannot
- * supply types degrades to "no type" rather than to a fabricated one.
+ * The caller is now `ParameterDecoratorFactory.captureSignature`, which records the names the violation
+ * messages are built from — one resolution, both artifacts. Passing `undefined` for a field leaves the stored
+ * value alone, so a toolchain that cannot supply types degrades to "no type" rather than to a fabricated one.
+ *
+ * `name` and `parsedName` are the install-time copies of the two name bands (DEC-123): the declared name
+ * (`@Name`) and the label the source text gives. They are stored on the entry so a reader of the contract sees
+ * them; neither writes a band, and `parameterNameOf` reads the bands.
  */
 export function setParameterMetadata(
     target: ContractTarget,
     key: MethodKey,
     index: number,
-    metadata: {name?: string; type?: Function},
+    metadata: {name?: string; parsedName?: string; type?: Function},
 ): void {
     const entry = parameterEntry(methodEntry(target, key), index);
     if (metadata.name !== undefined) entry.name = metadata.name;
+    if (metadata.parsedName !== undefined) entry.parsedName = metadata.parsedName;
     if (metadata.type !== undefined) entry.type = metadata.type;
 }
 
@@ -2326,8 +2359,8 @@ export function getTypedParameterIndices(target: ContractTarget, key: MethodKey)
 
 /**
  * The parameter positions of `target[key]` that a parameter decorator marks without typing them, anywhere on the
- * prototype chain (DEC-119): `@Optional`, `@Default`, `@Sensitive`, `@Telemetry`, `@Describe`. Each says the
- * parameter exists; none says what it holds. Ascending, deduplicated.
+ * prototype chain (DEC-119): `@Optional`, `@Default`, `@Sensitive`, `@Telemetry`, `@Describe`, `@Name` (DEC-123).
+ * Each says the parameter exists; none says what it holds. Ascending, deduplicated.
  */
 export function getAnnotatedParameterIndices(target: ContractTarget, key: MethodKey): number[] {
     if (!isRegisterableTarget(target)) return [];
@@ -2340,6 +2373,7 @@ export function getAnnotatedParameterIndices(target: ContractTarget, key: Method
         add(parameterSensitivityByTarget.get(cursor)?.get(key));
         add(parameterTelemetryByTarget.get(cursor)?.get(key));
         add(parameterDescriptionByTarget.get(cursor)?.get(key));
+        add(parameterNameByTarget.get(cursor)?.get(key));
     }
     return Array.from(out).sort((a, b) => a - b);
 }
@@ -2536,6 +2570,175 @@ export function getDescriptionMethodKeysForClass(
     return out;
 }
 
+// --- @Name band (DEC-123) ---------------------------------------------------
+//
+// Record-only, like the @Describe band: nothing here installs anything or touches an enforcement band. Own-scoped,
+// so there is no write API that reaches an ancestor. The name's form is checked by the caller
+// (`assertParameterName`, `Core/parameterNames`); this band refuses only what it alone can see.
+
+/**
+ * Record the declared name of parameter `index` of `target[key]` (`@Name('x')`, DEC-123). Index-keyed, so
+ * minification-safe. A second name for the same position at the same level, and the same name on two positions
+ * at one level, are refused: each is two spellings of one fact. Across levels, uniqueness of the names in force is
+ * checked where they are read as a whole (`assertDistinctParameterNames`).
+ */
+export function recordParameterName(
+    target: ContractTarget,
+    key: MethodKey,
+    index: number,
+    name: string,
+): void {
+    if (!isRegisterableTarget(target)) {
+        throw new TypeError('recordParameterName: target must be an object (a prototype or constructor)');
+    }
+    if (typeof index !== 'number' || index < 0 || !isFinite(index) || Math.floor(index) !== index) {
+        throw new TypeError(
+            `recordParameterName: parameter index must be a non-negative integer, received ${String(index)}`,
+        );
+    }
+    assertNotInstalled(target, key, 'a parameter name');
+    let methods = parameterNameByTarget.get(target);
+    if (!methods) {
+        methods = new Map<MethodKey, Map<number, string>>();
+        parameterNameByTarget.set(target, methods);
+    }
+    let params = methods.get(key);
+    if (!params) {
+        params = new Map<number, string>();
+        methods.set(key, params);
+    }
+    const member = memberLabel(target, key);
+    const existing = params.get(index);
+    if (existing !== undefined) {
+        throw new TypeError(
+            `adorn: ${member} parameter ${index} is named twice ('${existing}' and '${name}'). A position has one ` +
+                'declared name (DEC-123): keep one @Name.',
+        );
+    }
+    params.forEach((other, otherIndex) => {
+        if (other === name) {
+            throw new TypeError(
+                `adorn: ${member} names parameters ${Math.min(index, otherIndex)} and ${Math.max(index, otherIndex)} ` +
+                    `both '${name}'. A declared name is unique within a signature (DEC-123): rename one.`,
+            );
+        }
+    });
+    params.set(index, name);
+}
+
+/** The declared name of parameter `index` of `target[key]` at this level, or `undefined`. Own-scoped. */
+export function getParameterName(target: ContractTarget, key: MethodKey, index: number): string | undefined {
+    if (!isRegisterableTarget(target)) return undefined;
+    return parameterNameByTarget.get(target)?.get(key)?.get(index);
+}
+
+/**
+ * The declared name **in force** on parameter `index` of `target[key]`: the nearest declaration on the prototype
+ * chain wins, so a subclass override may rename a position (and the diff reports it, DEC-125).
+ */
+export function getEffectiveParameterName(
+    target: ContractTarget,
+    key: MethodKey,
+    index: number,
+): string | undefined {
+    if (!isRegisterableTarget(target)) return undefined;
+    for (let cursor: object | null = target; cursor !== null; cursor = Object.getPrototypeOf(cursor)) {
+        const name = parameterNameByTarget.get(cursor)?.get(key)?.get(index);
+        if (name !== undefined) return name;
+    }
+    return undefined;
+}
+
+/** Every declared name in force on `target[key]`, index → name, nearest declaration per index. */
+export function getEffectiveParameterNames(
+    target: ContractTarget,
+    key: MethodKey,
+): ReadonlyMap<number, string> {
+    const out = new Map<number, string>();
+    if (!isRegisterableTarget(target)) return out;
+    for (let cursor: object | null = target; cursor !== null; cursor = Object.getPrototypeOf(cursor)) {
+        parameterNameByTarget
+            .get(cursor)
+            ?.get(key)
+            ?.forEach((name, index) => {
+                if (!out.has(index)) out.set(index, name);
+            });
+    }
+    return out;
+}
+
+/**
+ * Refuse two positions of `target[key]` whose declared names in force are the same (DEC-123), inherited
+ * declarations included: a subclass that names a new position with a name an ancestor gave another one. A
+ * `TypeError` naming both positions; called where the names are read as a whole (install, the tool schema).
+ */
+export function assertDistinctParameterNames(target: ContractTarget, key: MethodKey): void {
+    const byName = new Map<string, number>();
+    const names = getEffectiveParameterNames(target, key);
+    Array.from(names.keys())
+        .sort((a, b) => a - b)
+        .forEach(index => {
+            const name = names.get(index) as string;
+            const first = byName.get(name);
+            if (first !== undefined) {
+                throw new TypeError(
+                    `adorn: ${memberLabel(target, key)} names parameters ${first} and ${index} both '${name}' ` +
+                        '(an inherited @Name included). A declared name is unique within a signature (DEC-123): ' +
+                        'rename one.',
+                );
+            }
+            byName.set(name, index);
+        });
+}
+
+/**
+ * Record the parameter names the source text of `target[key]` gives (DEC-123), when an adorn wrapper is built
+ * over it. Only a trustworthy, non-empty list is recorded, and the first one recorded on a level stands: the first
+ * wrapper built is over the method itself, and a later wrapper's source is read through it.
+ */
+export function recordParsedParameterNames(
+    target: ContractTarget,
+    key: MethodKey,
+    names: ReadonlyArray<string>,
+): void {
+    if (!isRegisterableTarget(target) || names.length === 0) return;
+    let methods = parsedParameterNamesByTarget.get(target);
+    if (!methods) {
+        methods = new Map<MethodKey, ReadonlyArray<string>>();
+        parsedParameterNamesByTarget.set(target, methods);
+    }
+    if (!methods.has(key)) methods.set(key, Object.freeze([...names]));
+}
+
+/**
+ * The parsed name of parameter `index` of `target[key]`, or `undefined`. Read from the nearest host that owns the
+ * method: an override's source is its own, so the walk stops at the first host declaring `key` (as the install
+ * facts do), and a plain inherited method reads its ancestor's.
+ */
+export function getParsedParameterName(
+    target: ContractTarget,
+    key: MethodKey,
+    index: number,
+): string | undefined {
+    if (!isRegisterableTarget(target)) return undefined;
+    for (let cursor: object | null = target; cursor !== null; cursor = Object.getPrototypeOf(cursor)) {
+        const names = parsedParameterNamesByTarget.get(cursor)?.get(key);
+        if (names) return names[index];
+        if (Object.prototype.hasOwnProperty.call(cursor, key)) return undefined;
+    }
+    return undefined;
+}
+
+/** `Owner.member` for a refusal message. */
+function memberLabel(target: ContractTarget, key: MethodKey): string {
+    const owner =
+        typeof target === 'function'
+            ? (target as Function).name
+            : ((target as {constructor?: Function}).constructor?.name ?? '');
+    const member = typeof key === 'symbol' ? key.toString() : String(key);
+    return owner ? `${owner}.${member}` : member;
+}
+
 /**
  * Add a class to the enumerable registry. Called by the `@Contract()` installer (P1.3) — *not* by
  * constraint recording, so `getContractedClasses()` reports exactly the classes that were
@@ -2607,6 +2810,8 @@ export function resetRegistry(): void {
     methodDescriptionByTarget = REG.methodDescriptionByTarget;
     parameterInstallByTarget = REG.parameterInstallByTarget;
     sealedByTarget = REG.sealedByTarget;
+    parameterNameByTarget = REG.parameterNameByTarget;
+    parsedParameterNamesByTarget = REG.parsedParameterNamesByTarget;
     // classEnumerationEnabled is read/written through REG directly (reset by the Object.assign above).
 }
 

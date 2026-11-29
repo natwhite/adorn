@@ -68,6 +68,7 @@ import {
     getEffectivePostconditions,
     getEffectivePreconditionKeys,
     getEffectivePreconditions,
+    getEffectiveParameterName,
     getEffectiveReturnConstraints,
     getEnablednessKeys,
     getPostconditionKeys,
@@ -255,25 +256,37 @@ export function Validate(options?: ContractOptions): MethodDecorator {
             sealMethod(target, propertyKey);
             return descriptor;
         }
-        // The parameter checks and the signature (DEC-115), planned once, and what is installed recorded (DEC-120).
+        // The parameter checks and the signature (DEC-115), planned once, the wrapper built, and what is installed
+        // recorded (DEC-120). Every step that can refuse is inside the `try`, the decoration included.
         let built: ReturnType<typeof buildParameterEnforcement>;
+        let result: PropertyDescriptor;
         try {
             built = buildParameterEnforcement(target, propertyKey, original, extraArgs);
             refuseReadsPastSignature(target, propertyKey, built.plan, pres, posts);
+
+            // If an INNER `@Observe` already owns the `{kind:'completed'}` emit, enforcement must not emit a
+            // second one (plan §5). Detected here off the method being wrapped — zero per-call cost.
+            const observed = ownsCompletion(original);
+            const decorate = CreateMethodDecorator(
+                enforcementBehavior(
+                    built.enforce,
+                    pres,
+                    guards,
+                    posts,
+                    returns,
+                    target,
+                    propertyKey,
+                    trust,
+                    observed,
+                ),
+            );
+            result = (decorate(target, propertyKey, descriptor as any) || descriptor) as PropertyDescriptor;
         } catch (error) {
             // `@Validate()` was written: the install error, not the missing-annotation warning, says what is wrong.
             dismissPendingContracts(target, propertyKey);
             throw error;
         }
-        const {enforce, plan} = built;
-
-        // If an INNER `@Observe` already owns the `{kind:'completed'}` emit, enforcement must not emit a
-        // second one (plan §5). Detected here off the method being wrapped — zero per-call cost.
-        const observed = ownsCompletion(original);
-        const decorate = CreateMethodDecorator(
-            enforcementBehavior(enforce, pres, guards, posts, returns, target, propertyKey, trust, observed),
-        );
-        const result = decorate(target, propertyKey, descriptor as any) || descriptor;
+        const {plan} = built;
 
         // What is installed, recorded once the wrapper is built (DEC-120, FINAL2-A F2).
         recordInstalled(target, propertyKey, plan, pres, guards, posts, returns, trust);
@@ -436,7 +449,12 @@ function recordInstalled(
         signature: plan.signature,
         extraArgs: plan.extraArgs,
         installed: {
-            params: contract ? contract.params.filter(p => p.constraints.length > 0) : [],
+            // Each stack with the declared name in force at install (DEC-125): the snapshot keys names off this.
+            params: contract
+                ? contract.params
+                      .filter(p => p.constraints.length > 0)
+                      .map(p => ({...p, name: getEffectiveParameterName(host, key, p.index)}))
+                : [],
             optionalIndices: plan.optionalIndices,
             pres,
             guards,

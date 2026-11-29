@@ -13,6 +13,7 @@
  */
 
 import {Contract} from '../src/Adapters/legacy/ContractInstaller';
+import {Name} from '../src/Markers/Name';
 import {Defined, GreaterThanEqual, NotEmpty} from '../src/ParameterDecorators/Constraints';
 import {Optional} from '../src/Markers/Optional';
 import {Describe} from '../src/Markers/Describe';
@@ -50,8 +51,8 @@ describe('S1: the tool schema unions the marker bands (not a pivot on the contra
         @Contract()
         class Search {
             find(
-                @NotEmpty() query: string,
-                @Describe('the city to look up') @Optional() @Defined() city?: string,
+                @Name('query') @NotEmpty() query: string,
+                @Name('city') @Describe('the city to look up') @Optional() @Defined() city?: string,
             ): string {
                 return `${query}:${city}`;
             }
@@ -76,8 +77,8 @@ describe('@Describe lands on the property description (no describe() fallback)',
         @Contract()
         class Weather {
             get(
-                @Describe('The city to look up') @NotEmpty() city: string,
-                @GreaterThanEqual(1) days: number,
+                @Name('city') @Describe('The city to look up') @NotEmpty() city: string,
+                @Name('days') @GreaterThanEqual(1) days: number,
             ): string {
                 return `${city}:${days}`;
             }
@@ -97,7 +98,7 @@ describe('@Tool lands on the tool-level description; the option overrides it', (
     @Contract()
     class Forecast {
         @Tool('Look up a forecast')
-        lookup(@NotEmpty() city: string): string {
+        lookup(@Name('city') @NotEmpty() city: string): string {
             return city;
         }
     }
@@ -114,7 +115,7 @@ describe('@Tool lands on the tool-level description; the option overrides it', (
     it('a method with neither @Tool nor an option emits no description', () => {
         @Contract()
         class Plain {
-            act(@NotEmpty() x: string): string {
+            act(@Name('x') @NotEmpty() x: string): string {
                 return x;
             }
         }
@@ -131,7 +132,7 @@ describe('description inheritance is nearest-declaration-wins', () => {
         @Contract()
         class Base {
             @Tool('base tool')
-            act(@Describe('base param') @NotEmpty() x: string): string {
+            act(@Name('x') @Describe('base param') @NotEmpty() x: string): string {
                 return x;
             }
         }
@@ -146,13 +147,13 @@ describe('description inheritance is nearest-declaration-wins', () => {
     it('a subclass override with its own @Describe shadows the base description (nearest wins)', () => {
         @Contract()
         class Base {
-            act(@Describe('base param') @NotEmpty() x: string): string {
+            act(@Name('x') @Describe('base param') @NotEmpty() x: string): string {
                 return x;
             }
         }
         @Contract()
         class Sub extends Base {
-            act(@Describe('sub param') @NotEmpty() x: string): string {
+            act(@Name('x') @Describe('sub param') @NotEmpty() x: string): string {
                 return `sub:${x}`;
             }
         }
@@ -196,7 +197,7 @@ describe('the docs projection surfaces @Describe / @Tool', () => {
     @Contract()
     class Weather {
         @Tool('Look up a weather forecast')
-        lookup(@Describe('The city to look up') @NotEmpty() city: string): string {
+        lookup(@Name('city') @Describe('The city to look up') @NotEmpty() city: string): string {
             return city;
         }
     }
@@ -218,7 +219,7 @@ describe('the docs projection surfaces @Describe / @Tool', () => {
     it('leaves an un-described method/param table exactly four columns (additive-only)', () => {
         @Contract()
         class Plain {
-            act(@NotEmpty() x: string): string {
+            act(@Name('x') @NotEmpty() x: string): string {
                 return x;
             }
         }

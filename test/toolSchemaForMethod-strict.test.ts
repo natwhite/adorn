@@ -19,6 +19,7 @@ import {
     Optional,
     Enforce,
     StringContracts,
+    Name,
 } from '../index';
 import {toolSchemaForMethod} from '../schema';
 
@@ -33,7 +34,11 @@ describe('toolSchemaForMethod providerStrict — the port (DEC-071)', () => {
         @Contract()
         class AllRequired {
             @Tool('all required')
-            m(@NotEmpty() a: string, @GreaterThanEqual(1) b: number, @Shape(Point) at: object): void {
+            m(
+                @Name('a') @NotEmpty() a: string,
+                @Name('b') @GreaterThanEqual(1) b: number,
+                @Name('at') @Shape(Point) at: object,
+            ): void {
                 void a;
                 void b;
                 void at;
@@ -55,7 +60,10 @@ describe('toolSchemaForMethod providerStrict — the port (DEC-071)', () => {
     it('KEEPS a nullable optional param in `required` under strict (dropped without it)', () => {
         @Contract()
         class WithNullableOpt {
-            m(@NotEmpty() id: string, @Optional() @Nullable(StringContracts.NotEmpty()) note: string): void {
+            m(
+                @Name('id') @NotEmpty() id: string,
+                @Name('note') @Optional() @Nullable(StringContracts.NotEmpty()) note: string,
+            ): void {
                 void id;
                 void note;
             }
@@ -75,7 +83,7 @@ describe('toolSchemaForMethod providerStrict — the port (DEC-071)', () => {
     it('REFUSES a bare non-nullable optional under strict — with toolSchemaForMethod + @Nullable advice', () => {
         @Contract()
         class BareOpt {
-            m(@NotEmpty() id: string, @Optional() @NotEmpty() note: string): void {
+            m(@Name('id') @NotEmpty() id: string, @Name('note') @Optional() @NotEmpty() note: string): void {
                 void id;
                 void note;
             }
@@ -101,7 +109,7 @@ describe('toolSchemaForMethod providerStrict — the port (DEC-071)', () => {
     it('REFUSES an open @Dictionary map under strict — with @Shape advice', () => {
         @Contract()
         class WithDict {
-            m(@Dictionary(StringContracts.NotEmpty()) tags: object): void {
+            m(@Name('tags') @Dictionary(StringContracts.NotEmpty()) tags: object): void {
                 void tags;
             }
         }
@@ -123,7 +131,7 @@ describe('toolSchemaForMethod providerStrict — the port (DEC-071)', () => {
     it('omitting providerStrict is identical to passing it false', () => {
         @Contract()
         class Plain {
-            m(@Optional() @Nullable(StringContracts.NotEmpty()) note: string): void {
+            m(@Name('note') @Optional() @Nullable(StringContracts.NotEmpty()) note: string): void {
                 void note;
             }
         }

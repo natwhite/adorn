@@ -668,7 +668,7 @@ describe('degraded and unusual registry entries', () => {
                 /* no-op */
             }
         }
-        setParameterMetadata(Task.prototype, 'run', 0, {name: 'value'});
+        setParameterMetadata(Task.prototype, 'run', 0, {parsedName: 'value'});
 
         const run = (schemaForClass(Task).methods as JsonObject).run as JsonObject;
 

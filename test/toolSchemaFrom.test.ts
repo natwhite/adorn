@@ -19,13 +19,17 @@ import {
     NullableContracts,
     Enforce,
     setContractDiagnosticsSink,
+    Name,
 } from '../index';
 
 describe('toolSchemaFrom — descriptor-first tool schema (DEC-061)', () => {
     it('byte-equals toolSchemaForMethod for an equivalent decorated method (reuse, not fork)', () => {
         @Contract()
         class Weather {
-            forecast(@Between(1, 7) days: number, @OneOf(['c', 'f']) unit: string) {
+            forecast(
+                @Name('days') @Between(1, 7) days: number,
+                @Name('unit') @OneOf(['c', 'f']) unit: string,
+            ) {
                 return {days, unit};
             }
         }

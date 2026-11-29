@@ -26,12 +26,14 @@
  */
 
 import {CreateMethodDecorator, InvocationContext} from '../Adapters/legacy/MethodDecoratorFactory';
-import {DecoratorFactory} from '../Core/common';
+import {parseParameters} from '../Core/common';
+import {parameterLabelOf} from '../Core/parameterNames';
 import {
     getEffectiveClassSensitivity,
     getEffectiveFieldSensitivity,
     getParameterSensitivity,
     MethodKey,
+    recordParsedParameterNames,
 } from '../Core/ContractRegistry';
 import {REDACTED, shouldDiscloseValue} from '../Core/redaction';
 
@@ -122,7 +124,11 @@ interface LogSignature {
 function resolveSignature(context: InvocationContext): LogSignature {
     const target = context.target;
     const key = context.propertyKey;
-    const names = DecoratorFactory.getParamNames(context.original);
+    // Labels (DEC-123): the declared `@Name`, else the source text's name; `arg{i}` where neither is known.
+    const parsed = parseParameters(context.original);
+    recordParsedParameterNames(target, key, parsed.names);
+    const count = Math.max(parsed.count, context.original.length);
+    const names = Array.from({length: count}, (_unused, index) => parameterLabelOf(target, key, index));
     const reflected = reflectTypes(target, key);
 
     // A class-level `@Sensitive` sensitises every value emitted for the class — a conservative,

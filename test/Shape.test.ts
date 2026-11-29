@@ -10,7 +10,7 @@
  * The exactness itself is pinned in `shape-exact.test.ts`.
  */
 
-import {Shape, ArrayOf, Dictionary, Enforce, ObjectContracts, Contract, Verify} from '../index';
+import {Shape, ArrayOf, Dictionary, Enforce, ObjectContracts, Contract, Verify, Name} from '../index';
 import {toolSchemaForMethod, schemaForClass} from '../schema';
 
 // A contracted field class, decorated BEFORE anything that `@Shape`s it (DEC-007 ordering).
@@ -73,7 +73,7 @@ describe('ObjectContracts.Shape — the descriptor (DEC-055)', () => {
 describe('@Shape — tool-schema tightening and schema/enforcement parity (DEC-055)', () => {
     @Contract()
     class Geo {
-        move(@Shape(Point) to: {x: number; y: number}) {
+        move(@Name('to') @Shape(Point) to: {x: number; y: number}) {
             return to;
         }
     }
@@ -110,7 +110,7 @@ describe('@Shape — tool-schema tightening and schema/enforcement parity (DEC-0
     it('an open @Shape(Point, {extra: "allow"}) emits no additionalProperties descriptively', () => {
         @Contract()
         class OpenGeo {
-            move(@Shape(Point, {extra: 'allow'}) to: {x: number; y: number}) {
+            move(@Name('to') @Shape(Point, {extra: 'allow'}) to: {x: number; y: number}) {
                 return to;
             }
         }
@@ -129,10 +129,14 @@ describe('@Shape — tool-schema tightening and schema/enforcement parity (DEC-0
 describe('@Shape nests: the tightener descends arrays and dictionaries (DEC-055)', () => {
     @Contract()
     class Batch {
-        points(@ArrayOf(ObjectContracts.Shape(Point)) list: Array<{x: number; y: number}>) {
+        points(@Name('list') @ArrayOf(ObjectContracts.Shape(Point)) list: Array<{x: number; y: number}>) {
             return list;
         }
-        named(@Dictionary(ObjectContracts.Shape(Point)) map: Record<string, {x: number; y: number}>) {
+        named(
+            @Name('map')
+            @Dictionary(ObjectContracts.Shape(Point))
+            map: Record<string, {x: number; y: number}>,
+        ) {
             return map;
         }
     }

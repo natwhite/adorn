@@ -18,6 +18,11 @@ export {
 } from './src/Core/ContractRegistry';
 export type {EnablednessGuard, EnablednessPredicate} from './src/Core/ContractRegistry';
 
+// Parameter names (DEC-123): the one resolver every projection reads. A 'declared' name may key; a 'parsed' one
+// (from source text, renamed by a minifier) only labels.
+export {parameterNameOf} from './src/Core/parameterNames';
+export type {ParameterNameSource, ResolvedParameterName} from './src/Core/parameterNames';
+
 export {evaluatePostconditions} from './src/Core/Postconditions';
 export type {PostconditionResult} from './src/Core/Postconditions';
 export {evaluatePreconditions} from './src/Core/Preconditions';

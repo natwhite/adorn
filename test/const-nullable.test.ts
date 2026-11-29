@@ -15,6 +15,7 @@ import {
     StringContracts,
     Contract,
     Verify,
+    Name,
 } from '../index';
 import {toolSchemaForMethod} from '../schema';
 
@@ -45,7 +46,7 @@ describe('@Const — a single allowed literal (DEC-056)', () => {
     it('enforces and projects through the @Const decorator (schema ⇔ enforcement, DEC-006)', () => {
         @Contract()
         class Reading {
-            record(@Const('celsius') unit: string) {
+            record(@Name('unit') @Const('celsius') unit: string) {
                 return unit;
             }
         }
@@ -98,7 +99,7 @@ describe('@Nullable — the null-widening combinator (DEC-056)', () => {
     it('enforces, and stays REQUIRED in the tool schema (nullable ≠ optional, DEC-006)', () => {
         @Contract()
         class Score {
-            save(@Nullable(NumberContracts.GreaterThanEqual(0)) value: number | null) {
+            save(@Name('value') @Nullable(NumberContracts.GreaterThanEqual(0)) value: number | null) {
                 return value;
             }
         }

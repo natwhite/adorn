@@ -44,7 +44,8 @@
  * any of them.
  */
 
-import {MethodKey} from '../../Core/ContractRegistry';
+import {MethodKey, recordParsedParameterNames} from '../../Core/ContractRegistry';
+import {DecoratorFactory} from '../../Core/common';
 
 // ---------------------------------------------------------------------------
 // Behaviour contract
@@ -136,6 +137,10 @@ export function wrapMethod(
         );
     }
     assertBehavior(behavior, 'wrapMethod');
+
+    // The labels the method's source gives its parameters (DEC-123), recorded the first time a wrapper is built over
+    // it, so every reader (messages, docs, the telemetry report, the observation) resolves the same label.
+    recordParsedParameterNames(target, propertyKey, DecoratorFactory.getParamNames(original));
 
     // A `function` expression, never an arrow: the wrapper must receive the caller's `this` so a
     // prototype method still sees its instance. (Detaching the method loses `this`, but that is

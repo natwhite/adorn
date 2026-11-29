@@ -65,7 +65,7 @@
  * A field is deliberately **not** modelled as a degenerate method. It has no parameters, no arity and
  * no pre/post, so {@link FieldDoc} carries a name and a constraint list rather than a `ParameterDoc[]`
  * — and unlike a parameter, its name is never an `argN` fallback, because a field's registry key *is*
- * its name. There is consequently no `nameRecovered` flag to carry.
+ * its name. There is consequently no `nameSource` to carry.
  *
  * ## What this module does not invent
  *
@@ -79,7 +79,8 @@
  * parameter names to single letters (SMELL-1), which now propagates into documents. That propagation
  * is the **accepted trade, not a regression**: a document saying `s` about a check that also says `s`
  * is honest, whereas the `arg0`-versus-`sku` disagreement it replaced was two artifacts from one
- * declaration contradicting each other — precisely what DEC-006 exists to prevent.
+ * declaration contradicting each other — precisely what DEC-006 exists to prevent. `ParameterDoc.nameSource`
+ * says `'parsed'` for such a name, and a parameter declared with `@Name` keeps its name in every build (DEC-123).
  *
  * The renderer surfaces `installed: false` prominently for the same reason: per plan §8, a contract
  * recorded but never installed is unenforced *and* would be silently wrong in a generated artifact.
@@ -88,6 +89,7 @@
  */
 
 import {ConstraintDescriptor, ConstraintKind, ConstraintParams} from '../Core/Descriptor';
+import {parameterNameOf} from '../Core/parameterNames';
 import {
     ClassFieldContract,
     ClassMethodContract,
@@ -127,14 +129,16 @@ export interface ConstraintDoc {
 export interface ParameterDoc {
     readonly index: number;
     /**
-     * The recovered parameter name, or `arg{index}` when none is available. Names are genuinely
-     * not always recoverable at runtime — minification renames parameters and there is no other
-     * runtime source (plan §1.4) — so this always has a value and {@link nameRecovered} says
-     * whether it is real.
+     * The parameter's label (DEC-123): its declared name (`@Name`), else the name the method's source gives it,
+     * else `arg{index}`. Always has a value; {@link nameSource} says which.
      */
     readonly name: string;
-    /** `false` when {@link name} is the positional `arg{index}` fallback. */
-    readonly nameRecovered: boolean;
+    /**
+     * Where {@link name} came from: `'declared'` (`@Name`, stable across builds), `'parsed'` (the source text, which
+     * a minifier renames) or `'none'` (the positional `arg{index}` fallback). Replaces `nameRecovered`, which
+     * reported a minified letter as recovered.
+     */
+    readonly nameSource: 'declared' | 'parsed' | 'none';
     /**
      * `design:paramtypes` name, when one was recorded. **Advisory only** — the emitter erases
      * interfaces, unions, and generics to `Object`, so a doc reader must not treat this as the
@@ -320,7 +324,7 @@ function toMethodDoc(className: string, entry: ClassMethodContract): MethodDoc {
 /**
  * Flatten one registry field entry.
  *
- * No name fallback and no `nameRecovered`: the registry key *is* the field's name, so the whole
+ * No name fallback and no `nameSource`: the registry key *is* the field's name, so the whole
  * `argN` problem parameters have simply does not arise here.
  */
 function toFieldDoc(entry: ClassFieldContract): FieldDoc {
@@ -351,12 +355,13 @@ function toParameterDoc(
     target: ContractTarget,
     key: MethodKey,
 ): ParameterDoc {
-    const recovered = typeof parameter.name === 'string' && parameter.name.length > 0;
+    // The one resolver (DEC-123), so the document names a position as the violation message does.
+    const named = parameterNameOf(target, key, parameter.index);
 
     let doc: ParameterDoc = {
         index: parameter.index,
-        name: recovered ? (parameter.name as string) : `arg${parameter.index}`,
-        nameRecovered: recovered,
+        name: named ? named.name : `arg${parameter.index}`,
+        nameSource: named ? named.source : 'none',
         constraints: parameter.constraints.map(toConstraintDoc),
     };
 

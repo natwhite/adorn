@@ -54,8 +54,6 @@ export interface ResolvedDisclosure {
     readonly declared: boolean;
     /** An explicit opt-in was overridden by `@Sensitive` — surface, do not silence (Q-24 R8). */
     readonly vetoed: boolean;
-    /** The explicit-name hatch from the marking (DEC-OBS-4), when supplied. */
-    readonly name?: string;
 }
 
 /** Compose the three inputs into a decision. The one place the resolver's precedence lives. */
@@ -68,7 +66,6 @@ function resolve(sensitive: boolean, declared: TelemetryMarking | undefined): Re
             sensitive: true,
             declared: !!declared,
             vetoed: !!declared,
-            name: declared?.name,
         };
     }
     if (declared) {
@@ -78,7 +75,6 @@ function resolve(sensitive: boolean, declared: TelemetryMarking | undefined): Re
             sensitive: false,
             declared: true,
             vetoed: false,
-            name: declared.name,
         };
     }
     // Nothing declared: the global local-debug switch is the only remaining way a value discloses, and it

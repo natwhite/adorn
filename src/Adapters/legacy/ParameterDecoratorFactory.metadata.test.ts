@@ -58,7 +58,7 @@ describe('parameter types reach the registry and the document', () => {
             expect.objectContaining({
                 index: 0,
                 name: 'sku',
-                nameRecovered: true,
+                nameSource: 'parsed',
                 typeName: 'String',
             }),
         );

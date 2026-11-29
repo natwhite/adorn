@@ -14,7 +14,8 @@
  * DEC-030 gave a **global** debug switch (`setValueDisclosure('all')`) and a **veto** (`@Sensitive`). It
  * deliberately did *not* give a **per-parameter production opt-in** — the thing that lets `amount` emit its
  * value in production telemetry while `memo` never does. That is `@Telemetry`: reviewable, local to the
- * position it governs, and minification-safe via an explicit name.
+ * position it governs, and index-keyed, so minification-safe (a disclosed parameter's name is its `@Name`,
+ * DEC-123).
  *
  * ```ts
  * @Contract()
@@ -46,7 +47,6 @@ import {
     MethodKey,
     recordParameterTelemetry,
     recordReturnTelemetry,
-    TelemetryDisclosure,
     TelemetryMarking,
 } from '../Core/ContractRegistry';
 
@@ -77,9 +77,15 @@ function recordParameter(marking: TelemetryMarking) {
     };
 }
 
-function makeMarking(disclose: TelemetryDisclosure, name?: string): TelemetryMarking {
-    // Only include `name` when supplied, so `'name' in marking` is an honest "was an explicit name given?".
-    return name !== undefined ? {disclose, name} : {disclose};
+/**
+ * Refuse the name argument DEC-123 removed. A parameter's name is declared once, with `@Name`, and every reader
+ * (the observation, the telemetry report, the OTel attribute key) resolves it from there; the old hatch was a
+ * second spelling that the report and the event read in opposite orders. A return has one fixed name, `return`,
+ * so `@Telemetry.result(name)` named nothing.
+ */
+function refuseName(form: string, extra: ReadonlyArray<unknown>, fix: string): void {
+    if (extra.length === 0 || (extra.length === 1 && extra[0] === undefined)) return;
+    throw new TypeError(`${form} takes no name (DEC-123). ${fix}`);
 }
 
 /**
@@ -89,12 +95,16 @@ function makeMarking(disclose: TelemetryDisclosure, name?: string): TelemetryMar
  */
 export const Telemetry = {
     /**
-     * Opt one parameter's value INTO telemetry disclosure on the `record` path. `name` is the DEC-OBS-4
-     * explicit-name hatch for minified builds, where the recovered parameter name degrades to a single
-     * letter: `@Telemetry.value('accountId')`.
+     * Opt one parameter's value INTO telemetry disclosure on the `record` path. The parameter's name comes from
+     * `@Name` (DEC-123): `@Name('accountId') @Telemetry.value()`, which also keys the OTel attribute.
      */
-    value(name?: string): ParameterDecorator {
-        return recordParameter(makeMarking('value', name)) as ParameterDecorator;
+    value(...extra: never[]): ParameterDecorator {
+        refuseName(
+            '@Telemetry.value()',
+            extra,
+            "Declare the parameter's name with @Name: @Name('accountId') @Telemetry.value().",
+        );
+        return recordParameter({disclose: 'value'}) as ParameterDecorator;
     },
 
     /**
@@ -102,18 +112,28 @@ export const Telemetry = {
      * strategy names its own behaviour and cannot drift from it (DEC-010 spirit). Unknown or not-yet-shipped
      * strategies are rejected at decoration time rather than silently emitting the wrong thing.
      */
-    redact(strategy: RedactStrategy, name?: string): ParameterDecorator {
+    redact(strategy: RedactStrategy, ...extra: never[]): ParameterDecorator {
         assertStrategy(strategy);
-        return recordParameter(makeMarking({redact: strategy}, name)) as ParameterDecorator;
+        refuseName(
+            '@Telemetry.redact(strategy)',
+            extra,
+            `Declare the parameter's name with @Name: @Name('accountId') @Telemetry.redact('${strategy}').`,
+        );
+        return recordParameter({disclose: {redact: strategy}}) as ParameterDecorator;
     },
 
     /**
      * Opt the return value INTO telemetry disclosure — the disclosure-side half of Q-23 (a return could not
-     * be `@Sensitive`-vetoed on the value path before, and could not opt in either). `name` is accepted for
-     * symmetry, though a return has no recovered name to override.
+     * be `@Sensitive`-vetoed on the value path before, and could not opt in either). The return is always
+     * emitted as `return` (`adorn.return` in OTel).
      */
-    result(name?: string): MethodDecorator {
-        const marking = makeMarking('value', name);
+    result(...extra: never[]): MethodDecorator {
+        refuseName(
+            '@Telemetry.result()',
+            extra,
+            "The return is always emitted as 'return'; drop the argument.",
+        );
+        const marking: TelemetryMarking = {disclose: 'value'};
         return function (target: object, propertyKey: MethodKey, descriptor?: PropertyDescriptor): void {
             if (!descriptor || typeof descriptor.value !== 'function') {
                 throw new TypeError('@Telemetry.result() must be applied to a method.');
