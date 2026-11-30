@@ -221,6 +221,9 @@ members it knows:
 | a `params` entry                | `stack`, `optional`, `closures`, `name`                                                                    |
 | a `requires` or `ensures` entry | `relation`, `closure`, `capture`, `id`, `description`                                                      |
 | `trust`                         | `input`, `output`                                                                                          |
+| a serialized descriptor         | `kind`, `constraint`, `params` (what `params` holds is the constraint's own, not checked)                  |
+
+An `enabledWhen` that is not a positive integer is refused too.
 
 A snapshot adorn wrote, stored with `JSON.stringify` and read back with `JSON.parse`, is always accepted.
 

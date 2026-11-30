@@ -63,3 +63,79 @@ Since DEC-137 the construction wrapper checks the value of a field the construct
 semantics), but it cannot put adorn's accessor back on it. A frozen field cannot be written again, so that case is
 closed; a writable non-configurable one accepts later invalid writes unchecked (`define2.js` in the review: `w.x = -1`
 is accepted). No property operation can intercept it; a development diagnostic at construction is possible.
+
+### FIX050-7 — `adorn/test` calls a class's recursive self-construction bug a generator defect
+**Kind:** bug (misclassification) · **Found:** RE-REVIEW-050 N1 · **Status:** OPEN, a design choice
+
+A constructor that constructs its own class with arguments its contract refuses is the class's bug, but the
+refusal is raised by the same wrapper the generated arguments went through, so the raiser alone cannot tell the two
+apart: `fuzzMethod` declines ("a defect in adorn/test") and `fuzzSequence`, which has no per-run decline, reports a
+`construction-crash` whose message still blames adorn/test (`addons/test/sequence.ts`, around line 613). Repro:
+
+```ts
+@Contract()
+class Tree {
+    child?: Tree;
+    constructor(@GreaterThanEqual(0) depth: number) {
+        if (depth > 0) this.child = new Tree(depth - 2); // depth 1 -> new Tree(-1)
+    }
+    get(@Between(0, 1) k: number): number {
+        return k;
+    }
+}
+fuzzMethod({target: Tree, method: 'get', numRuns: 100, seed: 1}); // declined: "refused generated arguments (params)"
+fuzzSequence(Tree, {numRuns: 50, seed: 1}); // construction-crash, message "a defect in adorn/test"
+```
+
+Options: tag the construction depth (the outermost `new` the oracle made versus a nested one) when the wrapper
+raises, so only the outermost refusal is a generator defect; or re-check the generated arguments against the band
+before blaming the generator.
+
+### FIX050-8 — `ADN0510` fires for a static holding `Object.create(Class.prototype)`
+**Kind:** false positive (advisory) · **Found:** RE-REVIEW-050 N3 · **Status:** OPEN
+
+`ADN0510` recognises an early instance by its prototype, so a sentinel built without the constructor is reported
+as "constructed while the class body was evaluated", though no constructor ran. Repro:
+
+```ts
+@Contract()
+class Proto {
+    static SENTINEL = Object.create(Proto.prototype);
+    constructor(@GreaterThanEqual(0) readonly n: number) {}
+}
+// ADN0510 [adorn] Proto: static 'SENTINEL' holds an instance constructed while the class body was evaluated ...
+```
+
+The diagnostic is advisory and the sentinel is rare. A fix needs a record of which objects the original
+constructor built (a `WeakSet` filled by a pre-install hook, which the legacy decorator protocol does not offer), or
+softer wording ("an object with the class's prototype").
+
+### FIX050-9 — `no-sensitive-to-adorn-sink` (ADN0505): class-level `@Sensitive` receivers, overrides, spread arguments
+**Kind:** false positives and a false negative · **Found:** RE-REVIEW-050 N7 · **Status:** OPEN
+
+Checked with the `runRule` harness of `tools/sensitive-flow/rule.test.ts` (each case after the file's `Sensitive`,
+`Log` and `class Customer { @Sensitive() ssn: string = ''; }` stubs):
+
+- **Class-level `@Sensitive` receiver class, reported (false positive):**
+  `@Sensitive() class Audit { @Log() write(entry: string): void {} }` with `a.write(c.ssn)` reports
+  `Audit.write(entry)`.
+- **Override of a base method whose parameter is marked, reported (false positive):**
+  `class Base { @Log() write(@Sensitive() entry: string): void {} }`,
+  `class Sub extends Base { @Log() write(entry: string): void {} }` with `a.write(c.ssn)` on a `Sub` reports
+  `Sub.write(entry)`, though the effective marking is inherited.
+- **Spread arguments, never classified (false negative):** `a.write(...[c.ssn])` into an unmarked `@Log`
+  parameter reports nothing.
+
+The analysis (`findCallFindings`) reads the receiving parameter's own decorators only and maps arguments by
+position. Fix: resolve the receiver's effective sensitivity (class level and the override chain), and treat a
+spread argument conservatively (report, or note it in the scope report).
+
+### FIX050-10 — The snapshot reader does not check a serialized descriptor's `params` members
+**Kind:** gap · **Found:** RE-REVIEW-050 N5 · **Status:** OPEN
+
+Since FIX2-050 the strict reader refuses an unknown member at a serialized descriptor's own level (`kind`,
+`constraint`, `params`) and a non-numeric `enabledWhen`. What `params` may hold is each constraint definition's
+business: the registry has no schema for it and `constraintFromJSON` clones the params as plain JSON without
+checking their keys, so a stored `{kind: 'number', constraint: 'integer', params: {inclusiv: true}}` in a params
+stack is accepted by `contractSnapshot(json)` as it stands (checked by a probe in FIX2-050). Refusing it cleanly needs each `ConstraintDefinition` to declare its params keys (an additive
+`paramKeys` member, then a check in `constraintFromJSON`), which touches every definition and custom constraints.
