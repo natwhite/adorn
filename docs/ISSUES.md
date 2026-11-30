@@ -152,3 +152,14 @@ never received (a false `postcondition-violation`), and a `...args` constructor 
 declined as a generator defect instead of reported as a `construction-crash`. Fixed by reading the class source
 (`declaresOwnConstructor`); a source that cannot say declines. The scanner does not recognise regular expression
 literals (FIX050-5's limit).
+
+### FIX050-12 — The typed plugin test linted the on-disk placeholder under `CI=true`
+**Kind:** bug (test harness) · **Found:** CI run 46394024275, the first CI run of DEC-131..134 · **Status:** FIXED (CI-FIX-050)
+
+`addons/eslint/plugin.test.ts` ("loads in ESLint and reports through the strict preset with type information")
+failed on every Node version in GitHub Actions with no messages at all, and passed locally. typescript-estree's
+`inferSingleRun` treats `CI=true` (set by GitHub Actions) as a one-shot CLI run and then builds the program from the
+files on disk, so the placeholder `fixtures/file.ts` (`export {};`) was type-checked instead of the text handed to
+`lintText`, and `adorn/typed-parameters` saw no adorn class. Reproduced locally with `$env:CI='true'`. Fixed by
+`disallowAutomaticSingleRunInference: true` in the test's parser options, as `@typescript-eslint/rule-tester` already
+sets (which is why `rules.test.ts` passed). The shipped plugin is unaffected: a real CLI run lints files on disk.
