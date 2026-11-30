@@ -24,7 +24,9 @@
  */
 
 import {
+    CONSTRUCTOR_KEY,
     ContractTarget,
+    findConstructorHost,
     getEffectiveParameterName,
     getParsedParameterName,
     MethodKey,
@@ -79,13 +81,19 @@ export interface ResolvedParameterName {
 /**
  * The name of parameter `index` of `target[key]` (DEC-123): the declared name in force (`@Name`, nearest
  * declaration on the prototype chain), else the name the method's source gives it, else `undefined`. Pass
- * `Class.prototype` for an instance method, the class for a static one.
+ * `Class.prototype` for an instance method, the class for a static one, and `(Class, 'constructor')` for a
+ * constructor parameter (DEC-128: read from the class's constructor band, own-scoped).
  */
 export function parameterNameOf(
     target: ContractTarget,
     key: MethodKey,
     index: number,
 ): ResolvedParameterName | undefined {
+    if (key === CONSTRUCTOR_KEY && typeof target === 'function') {
+        // The constructor band lives on a host of its own (DEC-128); a class with no constructor band has no name.
+        const host = findConstructorHost(target as Function);
+        return host === undefined ? undefined : parameterNameOf(host, key, index);
+    }
     const declared = getEffectiveParameterName(target, key, index);
     if (declared !== undefined) return {name: declared, source: 'declared'};
     const parsed = getParsedParameterName(target, key, index);

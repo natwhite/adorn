@@ -53,9 +53,9 @@ describe('an overridden method inherits its parent constraints (DEC-022)', () =>
         }
 
         expect(new Sub().send('long enough')).toBe('sub:long enough');
-        expect(() => new Sub().send('ab')).toThrow(/length greater than 5/);
+        expect(() => new Sub().send('ab')).toThrow(/length greater than or equal to 5/);
         // The base is untouched and still enforces for itself.
-        expect(() => new Base().send('ab')).toThrow(/length greater than 5/);
+        expect(() => new Base().send('ab')).toThrow(/length greater than or equal to 5/);
     });
 
     it('cannot be weakened by redeclaring a looser constraint', () => {
@@ -76,7 +76,7 @@ describe('an overridden method inherits its parent constraints (DEC-022)', () =>
         // The looser bound is not rejected — it is simply redundant. Weakening is unexpressible
         // rather than diagnosed, exactly as DEC-021 made it for fields, and for the same reason:
         // relative strength of two arbitrary predicates is undecidable in general.
-        expect(() => new Sub().send('ab')).toThrow(/length greater than 5/);
+        expect(() => new Sub().send('ab')).toThrow(/length greater than or equal to 5/);
         expect(new Sub().send('long enough')).toBe('long enough');
     });
 
@@ -223,7 +223,7 @@ describe('an overridden method inherits its parent constraints (DEC-022)', () =>
         }
 
         expect(new Sub().send('long enough')).toBe('sub:long enough');
-        expect(() => new Sub().send('ab')).toThrow(/length greater than 5/);
+        expect(() => new Sub().send('ab')).toThrow(/length greater than or equal to 5/);
     });
 
     it('leaves an un-overridden method to the base wrapper rather than double-wrapping it', () => {

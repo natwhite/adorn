@@ -109,6 +109,75 @@ describe('fuzzMethod without a subject (DEC-130)', () => {
         expect(result.finding?.message).toMatch(/Picky\.constructor threw: zero/);
     });
 
+    it("a base class refusing the subclass's super(...) arguments is the class's bug, not a generator defect", () => {
+        @Contract()
+        class Base {
+            @Enforce.greaterThanEqual(0) b: number;
+            constructor(@GreaterThanEqual(0) b: number) {
+                this.b = b;
+            }
+        }
+        @Contract()
+        class Sub extends Base {
+            constructor(@Between(0, 100) x: number) {
+                super(x - 50); // negative for x < 50
+            }
+            get(@Between(0, 1) k: number): number {
+                return k;
+            }
+        }
+        const result = fuzzMethod({target: Sub, method: 'get', numRuns: 100, seed: 1});
+        expect(result.declined).toBe(false);
+        expect(result.passed).toBe(false);
+        expect(result.finding?.type).toBe('construction-crash');
+        expect(result.finding?.message).toMatch(/^Sub\.constructor threw: .*Base\.constructor/);
+        expect(result.finding?.message).toMatch(/Raised by the construction contract of Base \(params\)/);
+        expect(result.finding?.message).not.toMatch(/defect in adorn\/test/);
+        const sequence = fuzzSequence(Sub, {numRuns: 20, seed: 1});
+        expect(sequence.passed).toBe(false);
+        expect(sequence.finding?.type).toBe('construction-crash');
+        expect(sequence.finding?.message).not.toMatch(/defect in adorn\/test/);
+    });
+
+    it('a nested contracted construction refusing its arguments is a construction-crash', () => {
+        @Contract()
+        class Child {
+            constructor(@GreaterThanEqual(0) readonly n: number) {}
+        }
+        @Contract()
+        class Parent {
+            child: Child;
+            constructor(@Between(0, 100) x: number) {
+                this.child = new Child(x - 50);
+            }
+            get(@Between(0, 1) k: number): number {
+                return k;
+            }
+        }
+        const result = fuzzMethod({target: Parent, method: 'get', numRuns: 100, seed: 1});
+        expect(result.declined).toBe(false);
+        expect(result.finding?.type).toBe('construction-crash');
+        expect(result.finding?.message).toMatch(/Raised by the construction contract of Child \(params\)/);
+    });
+
+    it("the class's own wrapper refusing generated arguments still declines as a generator defect", () => {
+        // A precondition that holds when the generator's filter reads it and fails when the wrapper does: the
+        // wrapper of the class under test refuses arguments the generator vouched for.
+        let reads = 0;
+        @Contract()
+        @Requires(() => reads++ % 2 === 0, 'flips')
+        class Flaky {
+            constructor(@Between(0, 1) readonly n: number) {}
+            get(@Between(0, 1) k: number): number {
+                return k;
+            }
+        }
+        const result = fuzzMethod({target: Flaky, method: 'get', numRuns: 20, seed: 1});
+        expect(result.declined).toBe(true);
+        expect(result.reason).toMatch(/Flaky\.constructor refused generated arguments \(requires\)/);
+        expect(result.reason).toMatch(/defect in adorn\/test/);
+    });
+
     it('generates within the construction @Requires', () => {
         const seen: number[][] = [];
         @Contract()

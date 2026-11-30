@@ -497,12 +497,17 @@ function installAllOn(host: object): void {
 export function rearmInstanceFields(instance: object, owner: object): void {
     for (const key of getEffectiveFieldKeys(owner)) {
         const own = Object.getOwnPropertyDescriptor(instance, key);
-        // Absent (nothing assigned yet), adorn's own slot, or a frozen field that cannot be replaced: nothing to
-        // re-arm. The invariant check still reads the value.
-        if (!own || !('value' in own) || own.configurable === false) continue;
+        // Absent (nothing assigned yet) or adorn's own slot (an accessor): nothing to re-arm.
+        if (!own || !('value' in own)) continue;
         const host = trampolineHostOf(owner, key);
         if (!host) continue;
-        assertFieldValue(host, key, own.value, rearmInstanceFields);
+        // The value is checked even when the field cannot be re-armed: a frozen instance (`Object.freeze(this)` in
+        // the constructor) or a non-configurable define holds a value no accessor saw, and in production this is the
+        // only check it gets. `undefined` is what a declaration without an initialiser defines: not a value anything
+        // stored, so it is left to the invariant, which says the field was not established (and which, under a plain
+        // subclass, lets the subclass's constructor still assign it, DEC-137).
+        if (own.value !== undefined) assertFieldValue(host, key, own.value, rearmInstanceFields);
+        if (own.configurable === false) continue;
         defineInstanceSlot(instance, host, key, own.value);
     }
 }
@@ -575,11 +580,61 @@ function warnDefinedFields(constructor: Function): void {
 function definesField(source: string, key: string): boolean {
     const name = key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     if (new RegExp(`defineProperty\\(\\s*this\\s*,\\s*(['"])${name}\\1`).test(source)) return true;
-    // A native field declaration starts a member: after `{`, `;`, `}` or a line break, then `key` and `;`, `=`
-    // (not `==`/`=>`) or the end of the line. `static` fields belong to the class, not to an instance.
-    return new RegExp(`(^|[{;}\\n])[ \\t]*(?:declare[ \\t]+)?${name}[ \\t]*(;|=(?![=>])|\\r?\\n)`, 'm').test(
-        source.slice(source.indexOf('{')),
-    );
+    // A native field declaration is a member of the class body, so it is read from the body's own level only: a
+    // statement `key = 2;` inside a method or the constructor is not one. A member starts after `{`, `;`, `}` or a
+    // line break, then `key` and `;`, `=` (not `==`/`=>`), `}` (the last member of a minified body) or the end of the
+    // line. `static` fields belong to the class, not to an instance.
+    return new RegExp(
+        `(^|[{;}\\n])[ \\t]*(?:declare[ \\t]+)?${name}[ \\t]*(;|=(?![=>])|\\}|\\r?\\n)`,
+        'm',
+    ).test(classBodyLevel(source));
+}
+
+/**
+ * The text of a class source at the class body's own level: from its opening `{`, with every nested block (a method
+ * or constructor body, an object literal, a static block) replaced by `{}`, and string, template and comment contents
+ * dropped, so a brace or a statement inside one cannot read as a member. Advisory only (`ADN0509`): a regular
+ * expression literal holding a brace can still mislead it.
+ */
+function classBodyLevel(source: string): string {
+    const start = source.indexOf('{');
+    if (start < 0) return '';
+    let out = '';
+    let depth = 0;
+    for (let i = start; i < source.length; i++) {
+        const ch = source[i];
+        const next = source[i + 1];
+        if (ch === '/' && next === '/') {
+            const end = source.indexOf('\n', i);
+            i = end < 0 ? source.length : end - 1;
+            continue;
+        }
+        if (ch === '/' && next === '*') {
+            const end = source.indexOf('*/', i + 2);
+            i = end < 0 ? source.length : end + 1;
+            continue;
+        }
+        if (ch === '"' || ch === "'" || ch === '`') {
+            let j = i + 1;
+            while (j < source.length && source[j] !== ch) j += source[j] === '\\' ? 2 : 1;
+            if (depth === 1) out += ch + ch;
+            i = j;
+            continue;
+        }
+        if (ch === '{') {
+            depth++;
+            if (depth <= 2) out += '{';
+            continue;
+        }
+        if (ch === '}') {
+            depth--;
+            if (depth <= 1) out += '}';
+            if (depth === 0) break;
+            continue;
+        }
+        if (depth === 1) out += ch;
+    }
+    return out;
 }
 
 // ---------------------------------------------------------------------------

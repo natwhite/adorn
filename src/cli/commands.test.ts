@@ -33,7 +33,7 @@ describe('docs — load then project', () => {
 
         expect(markdown).toContain('## Order');
         expect(markdown).toContain('### Order.place(sku, quantity)');
-        expect(markdown).toContain('a string of length greater than 3');
+        expect(markdown).toContain('a string of length greater than or equal to 3');
         expect(markdown).toContain('a number greater than 0');
         expect(markdown).toContain('a number less than or equal to 100');
     });

@@ -87,6 +87,14 @@ describe('the constructor snapshot and diff (DEC-130)', () => {
         expect(diff.verdict).toBe('compatible');
     });
 
+    it("refuses (Class.prototype, 'constructor'), naming the class form (DEC-137)", () => {
+        expect(() => contractSnapshot(AccountV1.prototype, 'constructor')).toThrow(
+            'contractSnapshot: the constructor contract is read from the class, not its prototype: ' +
+                "contractSnapshot(AccountV1, 'constructor') (DEC-130).",
+        );
+        expect(() => contractSnapshot({}, 'constructor')).toThrow(/read from the class, not its prototype/);
+    });
+
     it('round-trips a stored constructor snapshot', () => {
         const stored = JSON.parse(JSON.stringify(contractSnapshot(AccountV1, 'constructor')));
         expect(contractDiff(stored, contractSnapshot(AccountV2, 'constructor')).verdict).toBe('breaking');

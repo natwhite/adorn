@@ -86,7 +86,9 @@ describe('constraint enforcement', () => {
     });
 
     it('throws when a string constraint is violated', () => {
-        expect(() => task.test('short', 500)).toThrow(/expected a string of length greater than 10/);
+        expect(() => task.test('short', 500)).toThrow(
+            /expected a string of length greater than or equal to 10/,
+        );
     });
 
     it('throws when a number constraint is violated', () => {
@@ -405,7 +407,7 @@ describe('violation message formatting', () => {
         // restores the raw value for local debugging.
         expect(messageFor(() => new Task().test('short', 500))).toBe(
             "Value Error: Task.test(message, someNumber) parameter 'message' " +
-                'expected a string of length greater than 10 but received [REDACTED] instead',
+                'expected a string of length greater than or equal to 10 but received [REDACTED] instead',
         );
     });
 
@@ -471,7 +473,9 @@ describe('__decorate / Object.defineProperty interaction (DEC-005)', () => {
         // Behavioural evidence: constraints actually fire. If __decorate had
         // restored the original method, this call would succeed silently — which
         // is the precise failure mode DEC-005 warns about.
-        expect(() => new Task().test('short')).toThrow(/expected a string of length greater than 10/);
+        expect(() => new Task().test('short')).toThrow(
+            /expected a string of length greater than or equal to 10/,
+        );
     });
 
     it('never patches Object.defineProperty at all (P1.4)', () => {
@@ -582,7 +586,9 @@ describe('known defects pinned', () => {
         expect(() => new Task().test(null as any)).not.toThrow(TypeError);
         // what it now IS: a violation naming the parameter and the expectation
         expect(() => new Task().test(null as any)).toThrow(/parameter 'message'/);
-        expect(() => new Task().test(null as any)).toThrow(/expected a string of length greater than 10/);
+        expect(() => new Task().test(null as any)).toThrow(
+            /expected a string of length greater than or equal to 10/,
+        );
         // and the same for undefined, and for a value of the wrong type entirely
         expect(() => new Task().test(undefined as any)).toThrow(/parameter 'message'/);
         expect(() => new Task().test(12345 as any)).toThrow(/parameter 'message'/);

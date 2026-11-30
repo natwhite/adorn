@@ -14,11 +14,12 @@
  * ```
  *
  * Several rules read the type checker, so the config must be typed (`projectService` or `project`). The plugin's
- * dependencies (`@typescript-eslint/utils`, `eslint`, `typescript`) are optional peers: only this subpath loads
- * them, and the core (`require('adorn')`) never does (the isolation test, DEC-044/073).
+ * dependencies are `@typescript-eslint/utils` and `eslint`, both optional peers, and `typescript`, which is not
+ * declared (a typed lint needs the project's own compiler, and a peer range would conflict with it, DEC-132). Only
+ * this subpath loads them, and the core (`require('adorn')`) never does (the isolation test, DEC-044/073).
  *
  * Every rule carries its `ADN` catalogue id in `meta.docs.adornId` and as the prefix of every message, shared with
- * the runtime diagnostic codes (DEC-131) and the .NET analyzers. An opt-out of a strict default says why in an
+ * the runtime diagnostic codes (DEC-131) and reserved for a planned .NET analyzer set. An opt-out of a strict default says why in an
  * `// adorn-allow: <reason>` comment (DEC-133), checked by `justify-opt-out`.
  */
 

@@ -200,7 +200,7 @@ describe('@Contract() installation', () => {
 
         const task = new Task();
         expect(task.send('0123456789')).toBe('0123456789');
-        expect(() => task.send('short')).toThrow(/length greater than 10/);
+        expect(() => task.send('short')).toThrow(/length greater than or equal to 10/);
         expect(task.count(15)).toBe(15);
         expect(() => task.count(5)).toThrow(/greater than or equal to 10/);
         expect(() => task.count(25)).toThrow(/less than or equal to 20/);
@@ -257,7 +257,7 @@ describe('@Contract() installation', () => {
         }
 
         expect(Task.parse('abcd')).toBe('abcd');
-        expect(() => Task.parse('ab')).toThrow(/length greater than 3/);
+        expect(() => Task.parse('ab')).toThrow(/length greater than or equal to 3/);
     });
 
     it('names the CLASS in a static violation, not Function (BUG-12)', () => {
@@ -280,14 +280,14 @@ describe('@Contract() installation', () => {
         // which is what made the discrepancy easy to miss.
         expect(() => Task.parse('ab')).toThrow(
             "Value Error: Task.parse(input) parameter 'input' " +
-                'expected a string of length greater than 3 but received [REDACTED] instead',
+                'expected a string of length greater than or equal to 3 but received [REDACTED] instead',
         );
 
         // The instance form is asserted alongside it, so the two bands are pinned as agreeing rather
         // than as two independent facts.
         expect(() => new Task().run('ab')).toThrow(
             "Value Error: Task.run(input) parameter 'input' " +
-                'expected a string of length greater than 3 but received [REDACTED] instead',
+                'expected a string of length greater than or equal to 3 but received [REDACTED] instead',
         );
     });
 

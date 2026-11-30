@@ -380,7 +380,41 @@ function installConstruction(
     } else {
         sealMethod(host, CONSTRUCTOR_KEY);
     }
+    warnEarlyInstances(constructor);
     return wrapper;
+}
+
+/**
+ * A development diagnostic (DEC-137, `ADN0510`): a static of the class holds an instance its own static initialiser
+ * or `static {}` block constructed. Those run while the class body is evaluated, before `@Contract()` binds the class
+ * name to the construction wrapper, so `new Account(...)` there called the class as written and checked nothing at
+ * construction. The legacy decorator protocol gives no earlier hook, so this is reported, not prevented. Read from
+ * the statics' values (directly, or as an element of an array): an instance stored elsewhere is not seen.
+ */
+function warnEarlyInstances(constructor: Function): void {
+    const prototype: unknown = constructor.prototype;
+    if (prototype === null || typeof prototype !== 'object') return;
+    const early = (value: unknown) =>
+        value !== null && typeof value === 'object' && Object.getPrototypeOf(value) === prototype;
+    const found: string[] = [];
+    for (const key of Reflect.ownKeys(constructor)) {
+        const descriptor = Object.getOwnPropertyDescriptor(constructor, key);
+        if (!descriptor || !('value' in descriptor)) continue;
+        const value: unknown = descriptor.value;
+        if (early(value) || (Array.isArray(value) && value.some(early))) found.push(String(key));
+    }
+    if (found.length === 0) return;
+    const owner = constructor.name || '<anonymous class>';
+    const statics = found.map(key => `'${key}'`).join(', ');
+    reportDiagnostic(
+        'ADN0510',
+        `[adorn] ${owner}: static ${statics} holds an instance constructed while the class body was evaluated (a ` +
+            'static initialiser or static block), before @Contract() installed the construction wrapper, so its ' +
+            'constructor contract and field invariant were not checked (DEC-137).\n' +
+            `  Fix — construct it after the class declaration (\`${owner}.${found[0]} = new ${owner}(...)\`), or lazily ` +
+            'in a static getter.\n' +
+            '  (adorn development-mode diagnostic; silenced in production / setContractDiagnosticsEnabled(false).)',
+    );
 }
 
 /**

@@ -14,7 +14,7 @@ import * as ts from 'typescript';
 import {ESLintUtils, TSESLint, TSESTree} from '@typescript-eslint/utils';
 import type {ParserServices, ParserServicesWithTypeInformation} from '@typescript-eslint/utils';
 
-/** The docs every adorn rule carries: its catalogue id (shared with the .NET analyzers) and whether it needs types. */
+/** The docs every adorn rule carries: its catalogue id (reserved for a planned .NET analyzer set too) and whether it needs types. */
 export interface AdornRuleDocs {
     description: string;
     /** The `ADN` catalogue id (`docs/research/ts-lint-research.md` §b). Every message is prefixed with it. */

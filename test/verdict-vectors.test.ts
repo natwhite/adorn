@@ -694,6 +694,8 @@ interface ConstructionCase {
     fields: Record<string, FieldSpec>;
     args: Json[];
     body: {assign?: Array<[string, Json]>; throws?: true};
+    /** The verdict on the plain-subclass path, where it differs from `expect` (DEC-137). */
+    expectPlainSubclass?: ConstructionCase['expect'];
     expect:
         | {ok: true; value: Json}
         | {ok: false; band: 'body'}
@@ -805,9 +807,9 @@ describe('construction vectors (DEC-127..129), on every constructor path', () =>
             for (const c of group.cases) {
                 for (const path of ['decorator', 'spec', 'subclass'] as const) {
                     it(`${c.id} (${path})`, () => {
-                        const expected = c.expect.ok
-                            ? {...c.expect, value: decode(c.expect.value)}
-                            : c.expect;
+                        // A plain subclass's verdict differs where the case says so (DEC-137).
+                        const stated = (path === 'subclass' && c.expectPlainSubclass) || c.expect;
+                        const expected = stated.ok ? {...stated, value: decode(stated.value)} : stated;
                         expect({where: `${c.id} ${path}`, verdict: construct(c, path)}).toEqual({
                             where: `${c.id} ${path}`,
                             verdict: expected,
