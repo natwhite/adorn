@@ -62,6 +62,7 @@ import {
     getEffectiveParameterOptional,
     getFieldContractsForClass,
     getParameterInstallFacts,
+    ParameterInstallFacts,
     Postcondition,
     Precondition,
     CONSTRUCTOR_KEY,
@@ -1599,18 +1600,31 @@ export class ConstructionFailure {
  * The construction plan for `target`'s instance methods when no `subject` is given (DEC-130), or `undefined` when
  * its constructor cannot be driven: the class is not a construction wrapper (`@Contract()` kept it, so `new` checks
  * nothing and adorn cannot tell what it takes), or it is one with an uncontracted constructor that takes parameters.
- * A wrapper whose constructor takes none is constructed as `new Class()`. A position that cannot be generated
- * gives a `reason`.
+ * A wrapper whose constructor takes none is constructed as `new Class()`, unless a contracted ancestor's
+ * constructor band governs it: a subclass with no constructor band of its own and no parameters forwards its
+ * arguments to that ancestor, so the run plans from the ancestor's band, the constructor that actually runs. A
+ * position that cannot be generated, or an ancestor band that cannot be read, gives a `reason`.
  */
 export function planConstruction(
     target: Function,
     gapFill: Arbitrary<unknown>,
 ): {readonly plan?: ConstructionPlan; readonly reason?: string} | undefined {
     if (!isConstructionWrapper(target)) return undefined;
-    const host = findConstructorHost(target);
-    const facts = host ? getParameterInstallFacts(host, CONSTRUCTOR_KEY) : undefined;
-    const contract = host ? getEffectiveContract(host, CONSTRUCTOR_KEY) : undefined;
     const className = target.name || '(anonymous class)';
+    let host = findConstructorHost(target);
+    let facts = host ? getParameterInstallFacts(host, CONSTRUCTOR_KEY) : undefined;
+    // The wrapper whose constructor band the arguments are planned from: a refusal it raises is a generator defect.
+    let planned: Function = target;
+    if (!facts && target.length === 0) {
+        const inherited = inheritedConstructorBand(target, className);
+        if (inherited && 'reason' in inherited) return {reason: inherited.reason};
+        if (inherited) {
+            host = inherited.host;
+            facts = inherited.facts;
+            planned = inherited.wrapper;
+        }
+    }
+    const contract = host ? getEffectiveContract(host, CONSTRUCTOR_KEY) : undefined;
     let coverage: ParameterArbitrary[] = [];
     let pres: ReadonlyArray<Precondition> = [];
     let posts: ReadonlyArray<Postcondition> = [];
@@ -1648,7 +1662,7 @@ export function planConstruction(
         try {
             instance = new ctor(...args);
         } catch (error) {
-            throw constructionFailureOf(target, className, error);
+            throw constructionFailureOf(planned, className, error);
         }
         // The oracle's own check (DEC-034): a postcondition-mode run suppresses the wrapper's assert checks.
         const failure = checkInstanceInvariant(instance, owner);
@@ -1685,21 +1699,72 @@ export function planConstruction(
 }
 
 /**
- * Classify a throw from `new` (DEC-130) by the band the construction wrapper raised it in. Only `target`'s own
- * wrapper refusing the generated arguments is a generator defect: a refusal another wrapper raised (a base class
- * refusing the arguments the subclass passes to `super(...)`, a contracted class the body constructs) is the class's
- * own bug, reported as a `construction-crash`.
+ * The constructor band a wrapper with no band of its own and no parameters inherits (DEC-138): the
+ * nearest ancestor construction wrapper with a contracted constructor, which is the constructor its forwarded
+ * arguments reach. `undefined` when no ancestor wrapper has one (the class is constructed as `new Class()`); a
+ * `reason` when the ancestor band cannot be read: an ancestor wrapper with an uncontracted constructor that takes
+ * parameters, or a plain class between the two whose constructor takes parameters and so may not forward them as
+ * they came.
  */
-function constructionFailureOf(target: Function, className: string, error: unknown): ConstructionFailure {
+function inheritedConstructorBand(
+    target: Function,
+    className: string,
+):
+    | {readonly wrapper: Function; readonly host: object; readonly facts: ParameterInstallFacts}
+    | {readonly reason: string}
+    | undefined {
+    let opaque: Function | undefined;
+    for (
+        let c: unknown = Object.getPrototypeOf(target);
+        typeof c === 'function' && c !== Function.prototype;
+        c = Object.getPrototypeOf(c)
+    ) {
+        if (!isConstructionWrapper(c)) {
+            if (opaque === undefined && c.length > 0) opaque = c;
+            continue;
+        }
+        const host = findConstructorHost(c);
+        const facts = host ? getParameterInstallFacts(host, CONSTRUCTOR_KEY) : undefined;
+        const name = c.name || '(anonymous class)';
+        if (host && facts) {
+            if (opaque === undefined) return {wrapper: c, host, facts};
+            return {
+                reason:
+                    `${className} inherits the contracted constructor of ${name} through ` +
+                    `${opaque.name || '(anonymous class)'}, whose constructor takes parameters adorn cannot map to ` +
+                    `${name}'s: pass a subject, or contract ${className}'s constructor`,
+            };
+        }
+        if (c.length > 0) {
+            return {
+                reason:
+                    `${className} inherits the constructor of ${name}, which takes parameters but is not ` +
+                    `contracted: pass a subject, or contract ${name}'s constructor`,
+            };
+        }
+    }
+    return undefined;
+}
+
+/**
+ * Classify a throw from `new` (DEC-130) by the band the construction wrapper raised it in. Only the `planned`
+ * wrapper (the one whose constructor band the arguments were generated from) refusing them is a generator defect: a
+ * refusal another wrapper raised in its params or requires band (a base class refusing the arguments the subclass
+ * passes to `super(...)`, a contracted class the body constructs) is the class's own bug, reported as a
+ * `construction-crash`. An ensures or invariant refusal keeps its own finding type, whichever wrapper raised it.
+ */
+function constructionFailureOf(planned: Function, className: string, error: unknown): ConstructionFailure {
     const band = constructionBandOf(error);
     const message = error instanceof Error ? error.message : String(error);
     const raisedBy = constructionRaiserOf(error);
-    if (raisedBy !== undefined && raisedBy !== target && band !== undefined) {
+    if ((band === 'params' || band === 'requires') && raisedBy !== undefined && raisedBy !== planned) {
+        const raiserName = raisedBy.name || '(anonymous class)';
+        const raiser = raiserName === className ? `a different class also named ${className}` : raiserName;
         return new ConstructionFailure(false, {
             type: 'construction-crash',
             message:
                 `${className}.constructor threw: ${message}. Raised by the construction contract of ` +
-                `${raisedBy.name || '(anonymous class)'} (${band}), not ${className}'s own.`,
+                `${raiser} (${band}), not ${className}'s own.`,
         });
     }
     if (band === 'params' || band === 'requires') {

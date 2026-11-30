@@ -160,6 +160,131 @@ describe('fuzzMethod without a subject (DEC-130)', () => {
         expect(result.finding?.message).toMatch(/Raised by the construction contract of Child \(params\)/);
     });
 
+    it('a nested refusal by a different class of the same name says so (N2)', () => {
+        const makeNode = () => {
+            @Contract()
+            class Node {
+                constructor(@GreaterThanEqual(0) readonly n: number) {}
+            }
+            return Node;
+        };
+        const InnerNode = makeNode();
+        @Contract()
+        class Node {
+            inner: unknown;
+            constructor(@Between(0, 100) x: number) {
+                this.inner = new InnerNode(x - 50);
+            }
+            get(@Between(0, 1) k: number): number {
+                return k;
+            }
+        }
+        const result = fuzzMethod({target: Node, method: 'get', numRuns: 100, seed: 1});
+        expect(result.finding?.type).toBe('construction-crash');
+        expect(result.finding?.message).toMatch(
+            /Raised by the construction contract of a different class also named Node \(params\), not Node's own\./,
+        );
+    });
+
+    it('a subclass with no constructor of its own is planned from the contracted base constructor (S1)', () => {
+        @Contract()
+        class Base {
+            constructor(@GreaterThanEqual(0) readonly b: number) {}
+        }
+        @Contract()
+        class Sub extends Base {
+            @Enforce.greaterThanEqual(0) extra: number = 1;
+            get(@Between(0, 1) k: number): number {
+                return k;
+            }
+        }
+        const result = fuzzMethod({target: Sub, method: 'get', numRuns: 20, seed: 1});
+        expect(result.declined).toBe(false);
+        expect(result.passed).toBe(true);
+        expect(result.constructorCoverage?.map(p => p.constraints)).toEqual([['min']]);
+        const sequence = fuzzSequence(Sub, {numRuns: 20, seed: 1});
+        expect(sequence.declined).toBe(false);
+        expect(sequence.passed).toBe(true);
+
+        // Through a plain class in between that takes no parameters of its own: still the base band.
+        class Mid extends Base {}
+        @Contract()
+        class Leaf extends Mid {
+            @Enforce.greaterThanEqual(0) extra: number = 1;
+            get(@Between(0, 1) k: number): number {
+                return k;
+            }
+        }
+        expect(fuzzMethod({target: Leaf, method: 'get', numRuns: 20, seed: 1}).passed).toBe(true);
+    });
+
+    it('declines a subclass whose inherited constructor band cannot be read (S1)', () => {
+        @Contract()
+        class Opaque {
+            @Enforce.greaterThanEqual(0) n = 0;
+            constructor(readonly dependency: unknown) {}
+        }
+        @Contract()
+        class Sub extends Opaque {
+            @Enforce.greaterThanEqual(0) extra: number = 1;
+            get(@Between(0, 1) k: number): number {
+                return k;
+            }
+        }
+        const opaque = fuzzMethod({target: Sub, method: 'get', numRuns: 5, seed: 1});
+        expect(opaque.declined).toBe(true);
+        expect(opaque.reason).toMatch(
+            /Sub inherits the constructor of Opaque, which takes parameters but is not/,
+        );
+
+        @Contract()
+        class Base {
+            constructor(@GreaterThanEqual(0) readonly b: number) {}
+        }
+        class Mid extends Base {
+            constructor(scale: number) {
+                super(scale * 2);
+            }
+        }
+        @Contract()
+        class Leaf extends Mid {
+            @Enforce.greaterThanEqual(0) extra: number = 1;
+            get(@Between(0, 1) k: number): number {
+                return k;
+            }
+        }
+        const through = fuzzMethod({target: Leaf, method: 'get', numRuns: 5, seed: 1});
+        expect(through.declined).toBe(true);
+        expect(through.reason).toMatch(/Leaf inherits the contracted constructor of Base through Mid/);
+    });
+
+    it("a base class's @Ensures failing under a contracted subclass stays a postcondition-violation (S2)", () => {
+        @Contract()
+        @Ensures((self: {b: number}) => self.b < 50, 'b below 50')
+        class Base {
+            b: number;
+            constructor(@Between(0, 100) b: number) {
+                this.b = b;
+            }
+        }
+        @Contract()
+        class Sub extends Base {
+            constructor(@Between(0, 100) x: number) {
+                super(x);
+            }
+            get(@Between(0, 1) k: number): number {
+                return k;
+            }
+        }
+        const result = fuzzMethod({target: Sub, method: 'get', numRuns: 100, seed: 1});
+        expect(result.declined).toBe(false);
+        expect(result.finding?.type).toBe('postcondition-violation');
+        expect(result.finding?.message).toMatch(
+            /Base\.constructor did not satisfy the postcondition "b below 50"/,
+        );
+        expect(result.finding?.message).not.toMatch(/Raised by the construction contract/);
+    });
+
     it("the class's own wrapper refusing generated arguments still declines as a generator defect", () => {
         // A precondition that holds when the generator's filter reads it and fails when the wrapper does: the
         // wrapper of the class under test refuses arguments the generator vouched for.
