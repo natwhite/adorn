@@ -2044,7 +2044,7 @@ The operand helpers (`toOperand`, the own-property reader, `render`) moved from 
 **Context.** A rename does not change which positional call is accepted, but a named caller (a model sending tool arguments by name) breaks. The snapshot carried no names, so the diff could not see the break this whole lane is about.
 
 **Decision.**
-- **`ParamSnapshot.name?: string`**, written only for a declared name: a `contract()` slot's `name`, or a decorated parameter's `@Name` as installed. The installer records the declared name in force on each installed stack (`InstalledContract.params[i].name`), so the snapshot states what was installed (DEC-120); a method never installed reads the current declaration. A parsed name is never recorded. The format tag stays `adorn.contract/1` (unreleased, and `validated` ignores unknown keys); `validated` refuses a stored `name` that fails `assertParameterName` or repeats within the snapshot. A `null` (unchecked) position carries no name.
+- **`ParamSnapshot.name?: string`**, written only for a declared name: a `contract()` slot's `name`, or a decorated parameter's `@Name` as installed. The installer records the declared name in force on each installed stack (`InstalledContract.params[i].name`), so the snapshot states what was installed (DEC-120); a method never installed reads the current declaration. A parsed name is never recorded. The format tag stays `adorn.contract/1` (the format shipped in 0.4.0; `name` is an optional member and `validated` ignores unknown keys, so a 0.4.0 snapshot still reads; the tag rule is DEC-135); `validated` refuses a stored `name` that fails `assertParameterName` or repeats within the snapshot. A `null` (unchecked) position carries no name.
 - **Diff band `'name'`**, positions `name[i]` wherever either side declares a name: the old name kept or a name added is `compatible`; the old name renamed or dropped is `breaking`, `direction: 'renamed-input'`, `witness: {name: {before, after}}` (`after: null` when none). A reorder that keeps the names reads as two renames, a conservative `breaking`. `contractDiff(a, b, {calls: 'positional'})` reads names as labels: a changed name is `compatible` with `reason: 'positional callers'`. `calls` other than `'named'`/`'positional'` throws.
 - Names are position metadata, not part of a descriptor: they do not enter `normalise` / `sameNormalForm`.
 
@@ -2206,3 +2206,18 @@ The operand helpers (`toOperand`, the own-property reader, `render`) moved from 
 - Time: about 7 s for `examples/` and 10 s for `test/`, including the program build.
 
 **Verified.** Both CI steps exit 0 with `--max-warnings 0`; `npm run lint` stays at 0 errors.
+
+## DEC-135 — `adorn.contract/1` is a contract format version, not a tool version; 0.5.0 keeps `/1` and redefines it as the 0.5.0 shape
+**Status:** ACCEPTED (owner, 2026-11-29; lane PREP-050) · 0.5.0 · no code change · `CONTRACT_SNAPSHOT_FORMAT` stays `'adorn.contract/1'` (`src/Projections/contractDiff.ts:124`)
+
+**Context.** The snapshot format shipped in 0.4.0 as `adorn.contract/1`. 0.5.0 changes what a snapshot may hold: the optional `params[i].name` (DEC-125), and snapshots of a constructor (`contractSnapshot(Class, 'constructor')`, DEC-130). The tag had no stated rule for when it moves, so it could be read as "written by adorn 1.x", or as moving with every adorn release.
+
+**Decision.**
+- The tag names a **contract format version**, never the version of the tool that wrote the snapshot.
+- 0.5.0 keeps `adorn.contract/1` and redefines it as the 0.5.0 shape. The only member change since v0.4.0 is the optional `params[i].name`; a 0.4.0-written `/1` snapshot reads as a 0.5.0 snapshot with no declared names. Constructor snapshots are also new, in the same format.
+- While `/1` is a draft (until adorn declares it stable), its members and their meaning may change between adorn releases without a tag change.
+- Once `/1` is stable, any change to the member set or to a member's meaning moves the tag. That includes a built-in descriptor changing what it admits.
+- adorn keeps readers for earlier format versions and does the upgrade on its side. An importer branches on the format version, never on who produced the snapshot or on which release.
+- The shared contract format proposal adopted the same rule. Contracts are expected to be authored once (in Hence) and imported, so import is adorn's primary direction for the shared format.
+
+**Verified.** No code change. `CONTRACT_SNAPSHOT_FORMAT` is `'adorn.contract/1'` at `src/Projections/contractDiff.ts:124`, and `ParamSnapshot.name` is optional (DEC-125), so a snapshot without names still reads.

@@ -259,7 +259,7 @@ unchanged. Two adjustments [inference]:
 
 **Not yet shareable, and so the spec must come first (Phase 0):**
 
-1. **`adorn.descriptor/1`: the catalogue as a spec.** For each of the 38 identities found in `src/Contracts`
+1. **`adorn.descriptor/1`: the catalogue as a spec.** For each of the 41 identities found in `src/Contracts`
    (`between`, `fields`, `oneOf`, `relation.compare`, `time.timestamp`, ...; one test-only identity excluded), state
    the params schema, the predicate semantics and the `describe()` words (unpinned).
 
@@ -302,7 +302,7 @@ For scale: adorn `src/` is about 21k lines. `Core` is 6.7k, `Contracts` 3.8k, `P
 | Phase | Scope | Size |
 | --- | --- | --- |
 | 0 Spec (adorn repo) | Items 1 to 7 of section d, run by the TS suite | M (2 to 3) |
-| 1 Adorn.Core | Descriptor model plus 38 identities, rehydration, canonical JSON, verdict engine and bands, policy and trust, redaction, `Verify.Check` over `JsonElement`; passes the verdict, relation, string and descriptor vectors | L (4 to 6) |
+| 1 Adorn.Core | Descriptor model plus 41 identities, rehydration, canonical JSON, verdict engine and bands, policy and trust, redaction, `Verify.Check` over `JsonElement`; passes the verdict, relation, string and descriptor vectors | L (4 to 6) |
 | 2 Roslyn wedge | Attributes, G1, G2, G3, ADN0001 to 0013, 0018 to 0022, 0099, code fixes; analyzer perf budget | L (4 to 5) |
 | 3 Projections and tools | Adorn.Schema (G5), G6 for MCP and M.E.AI, ADN0020 and 0024; passes projection vectors | M (2 to 3) |
 | 4 Contract diff | Port of implication and diff, G7, ADN0015 to 0017, baseline files | L (4 to 6) |
@@ -374,7 +374,7 @@ a Roslyn floor that has stable interceptors (SDK 9.0.2xx or later; Axiform pins 
 
 | Phase | Acceptance (each checked by a named test or measurement) |
 | --- | --- |
-| 0 Spec | (a) `spec/descriptor-1.md` lists all 38 identities with params schema, domain and predicate; (b) `descriptors.json`, `projections.json`, `implication.json`, `diff.json` exist and the TS suite passes them; (c) a canonical-JSON rule is chosen by DEC, and TS `ToJSON` output equals the canonical bytes for every vector descriptor; (d) the `adorn.contract/1` snapshot spec is written; (e) a mutation of three rules (code-point length, exclusive bound, exact `Fields`) each fails a vector |
+| 0 Spec | (a) `spec/descriptor-1.md` lists all 41 identities with params schema, domain and predicate; (b) `descriptors.json`, `projections.json`, `implication.json`, `diff.json` exist and the TS suite passes them; (c) a canonical-JSON rule is chosen by DEC, and TS `ToJSON` output equals the canonical bytes for every vector descriptor; (d) the `adorn.contract/1` snapshot spec is written; (e) a mutation of three rules (code-point length, exclusive bound, exact `Fields`) each fails a vector |
 | 1 Core | Copies of all adorn vector files at recorded SHAs; 100% of verdict, relation, string and descriptor cases agree on the dynamic path and the fluent path; descriptor JSON round-trips byte for byte on every case; facts unchanged under disclosure `all` (DEC-111's check) |
 | 2 Roslyn wedge | (a) For a 20-method sample, G1's emitted descriptor JSON equals the TS `toJSON()` of the equivalent contract byte for byte (cross-language test reading a TS-written fixture); (b) every ADN rule in scope has positive and negative tests (Microsoft.CodeAnalysis.Testing) and its code fix has a test; (c) G2 wrappers pass the verdict vectors compiled in-memory per case; (d) analyzer plus generator add under 10% to the build time of a 500-member synthetic project, measured; (e) zero diagnostics on generated code |
 | Gate | Dogfood on one owner MCP server, chosen by the owner, in its own lane: the tool schema served equals the schema G5 emitted, an out-of-range tool call is refused before the body, and the owner judges the paradigm acceptable. Failure ends the build at the Phase 3 tool adapter (see "What would change the answer") |

@@ -153,13 +153,14 @@ no adorn test pins it]**. JS `sort()` and `<` on strings order by UTF-16 code un
 
 | Option | What it fixes | Consequences for adorn | Cross-language cost |
 | --- | --- | --- | --- |
-| RFC 8785 (JCS) | Key order (UTF-16 code-unit sort), number text (ECMAScript shortest round-trip), string escaping | Every in-process atom key and normal-form ordering changes (for example `between` serialises `{"max","min"}`, `relation.compare` `{"left","op","right"}`); stored snapshots stay readable because keys are recomputed on read **[inferred]**; numbers are IEEE doubles only, so integers past 2^53 cannot be identities | Libraries exist for .NET and Rust **[inferred]**; sort order matches JS's native string order, which the normal form already uses |
+| RFC 8785 (JCS) | Key order (UTF-16 code-unit sort), number text (ECMAScript shortest round-trip), string escaping | Every in-process atom key and normal-form ordering changes (for example `between` serialises `{"max","min"}`, `relation.compare` `{"left","op","right"}`); stored snapshots stay readable because keys are recomputed on read **[inferred]**; numbers are IEEE doubles; an integral double past 2^53 is written exactly, an integer that is not a double cannot be written by any JSON option (adorn's params are already finite doubles, `Descriptor.ts:546`, with `-0` mapped to `0` at `:555`) | Libraries exist for .NET and Rust **[inferred]**; key order matches JS `<` for comparing two strings, but normal-form ordering still changes, because the normal form sorts serialised texts whose key order JCS changes (`normalise.ts:90`, `:142`, `:234`; left column) |
 | Key-sorted JSON subset (spec-defined) | Whatever the spec writes | The spec must itself define number formatting, escaping and the key-order collation (UTF-16 vs code point vs UTF-8 bytes); without that it is not reproducible by rule | Each implementation writes its own encoder |
 | Deterministic CBOR (RFC 8949 section 4.2) | Binary layout, bytewise key order, preferred (shortest) number encoding | Distinguishes integer from float, and can encode `NaN`, `Infinity`, `-0`, `undefined` natively, which removes the need for F22 at the byte layer; descriptors would no longer be their JSON, so DEC-010's "the wire form is the descriptor" and every JSON-based reader (vectors, schemas) would need a JSON mapping alongside | Binary tooling; humans read vectors in JSON regardless **[inferred]** |
 
 **The peer proposal.** Per the brief, a peer project has proposed RFC 8785 as the byte layer with a separate semantic
-normal form defining equivalence. (Not found in this repository's docs; `docs/research/axiform-handoff-evaluation.md:64`
-records only "If ever needed, take RFC 8785, not Axiform's key order", and `docs/research/dotnet-port-research.md:269-274`
+normal form defining equivalence. (It is Axiform's RFC 0001, Shared Contract Format, Draft 4 at Axiform `ef97b637`,
+which is kept in the Axiform repository, not this one; `docs/research/axiform-handoff-evaluation.md:64` records only
+"If ever needed, take RFC 8785, not Axiform's key order", and `docs/research/dotnet-port-research.md:269-274`
 recommends JCS.) Assessment of `contractSnapshot` / `contractDiff` as that normal form, from the code:
 
 - **The snapshot is a serialised form, not a normal form.** `clauseOf` stores `relation.toJSON()` as written
@@ -233,7 +234,8 @@ plain doubles kept exact under 2^53 (`time.ts:159-196`); i64 in C#/Rust holds th
 language-neutral and vectored (`rule-time.json`, `rule-strings.json`).
 
 **Objects (DEC-114, DEC-116).** Exactness is "own enumerable keys not declared" (`object.ts:211-217`, `:278`); the
-first extra key reported in `path` is the first in JS own-key order (`object.ts:322-329`). C# and Rust inputs are
+first extra key reported in `path` is the first in JS own-key order (`firstExtraKey`, `object.ts:211-216`, called at
+`:322`). C# and Rust inputs are
 typed objects or JSON documents; the IL must define the key set of an input value and the order "first" means
 **[inferred]**. Decision S13.
 
@@ -491,7 +493,7 @@ by `Select-String` over `test/`, `src/**/*.test.ts`, `addons/**/*.test.ts`, plus
 
 **Consequences [inferred].**
 
-- adorn's own canonical `Email()` pattern is outside I-Regexp and outside Rust `regex` because of its two lookaheads.
+- adorn's own canonical `Email()` pattern is outside I-Regexp and outside Rust `regex` because of its three lookaheads (`string.ts:277-278`).
   The predicate can be ported as fixed code (as the named formats are), but the stored `email` params then name a
   pattern Rust cannot run, so `email` should be specified by its prose definition (`string.ts:257-273`) with the
   pattern as informational, or the params should drop the pattern (see S13).
@@ -529,7 +531,8 @@ Each has a recommended default where the evidence supports one. D9 itself is not
   (for example `{"$adorn": "object", "value": {...}}`); define the tag list as closed per spec version.
 - **S8. Integer vs float.** TS has one number type; C# and Rust have both. Open: does `oneOf([1])` accept `1.0`, does
   `integer` accept `2.0`, and are integers past 2^53 IL values. No default: it interacts with D9 (CBOR distinguishes
-  them; JCS cannot represent integers past 2^53 exactly).
+  them; under JCS numbers are IEEE doubles, so an integral double past 2^53 is written exactly, and an integer that is
+not a double cannot be written by any JSON option).
 - **S9. Absence.** `undefined`, missing key, trailing `undefined` argument, and `null`. Recommended default: the IL
   has `null` and "absent" only; `{"$adorn": "undefined"}` maps to "absent" where a slot or field is read, and the
   `Fields` rule (own key holding `undefined` is absent, `object.ts:268`) becomes the general rule. `Equal`'s
@@ -543,8 +546,11 @@ Each has a recommended default where the evidence supports one. D9 itself is not
   keep UTF-16 order (matches JS and .NET ordinal; Rust must compare via UTF-16), or code-point order (Rust native,
   changes TS behaviour for U+E000-U+FFFF vs supplementary). No evidence for a default beyond "pick one and vector it".
 - **S13. Object exactness and key enumeration.** Recommended default: an IL object value is a JSON object; its key
-  set is its members; "first extra key" means first in document order. This is a behaviour change only for
-  integer-like keys in TS **[inferred]**. `email` should be specified by its prose shape, with the pattern in params
+  set is its members; "first extra key" means the least undeclared key in UTF-16 code-unit order (JS `<`), which is
+  JCS's key order and .NET `StringComparer.Ordinal`; document order does not survive a JCS round trip. This is a
+  behaviour change from today's own-key order (`object.ts:211-216`) **[inferred]**. The key is visible only with
+  redaction off or in the `expected` text: `path` carries it as `"[REDACTED]"` by default (DEC-121;
+  `test/vectors/verdict.json:2140`). `email` should be specified by its prose shape, with the pattern in params
   treated as informational (section 5.2).
 - **S14. `url`.** WHATWG parsing (`string.ts:239-251`). Recommended default: specify `url` as WHATWG URL parsing plus
   the protocol allowlist, with vectors; an implementation without a WHATWG parser declares `url` unsupported in its

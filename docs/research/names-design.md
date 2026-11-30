@@ -190,7 +190,7 @@ add @Name('...') to each, e.g. @Name('location') @NotEmpty() location: string.
 
 ## 5. Stored forms and the diff
 
-- **Snapshot.** `ParamSnapshot.name?: string`, written only for a declared name. For a decorated method it is read from the install facts (DEC-120: the snapshot states what was installed), so the installer records the resolved declared names there. The format tag stays `adorn.contract/1`: it is unreleased, and `validated` ignores unknown keys (`contractDiff.ts:315-344`), so the field is additive. `validated` gains a check that `name`, when present, passes `assertParameterName` and is unique.
+- **Snapshot.** `ParamSnapshot.name?: string`, written only for a declared name. For a decorated method it is read from the install facts (DEC-120: the snapshot states what was installed), so the installer records the resolved declared names there. The format tag stays `adorn.contract/1`: the format shipped in 0.4.0, the field is optional, and `validated` ignores unknown keys (`contractDiff.ts:315-344`), so the field is additive. `validated` gains a check that `name`, when present, passes `assertParameterName` and is unique.
 - **Facts.** `ViolationFacts.parameterName` keeps its type and stays optional. The functional path now fills it from a slot name.
 - **Normal form.** Names are not part of a descriptor and do not enter `normalise` / `sameNormalForm`. They are position metadata, like `optional`.
 - **Diff.** A rename does not change what a positional call is accepted with, but a named caller (a model sending tool arguments) breaks. Options:

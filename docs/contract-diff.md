@@ -207,6 +207,12 @@ const fromMethod = contractSnapshot(Billing.prototype, 'charge'); // a decorated
 A snapshot built in this process keeps its closures, so a witness can be run against them. Stored JSON keeps only
 the fact that a closure was there (`{"closure": true}`), so a witness that would need it run becomes `unknown`.
 
+A snapshot's `format` (`adorn.contract/1`) is the version of the contract format, not of the adorn release that
+wrote it (DEC-135). 0.5.0 still writes `/1`: a snapshot stored by 0.4.0 reads as one with no declared names, and
+constructor snapshots use the same format. While `/1` is a draft its members may change between adorn releases;
+once it is declared stable, any change to its members or their meaning moves the tag, and adorn keeps reading the
+earlier versions. If you import snapshots, branch on `format`, never on which tool or release produced them.
+
 ## One descriptor
 
 `contractDiff` also compares two descriptors (or their JSON, or stacks of them). It treats them as an input by
