@@ -30,8 +30,10 @@ with the rest of the counterexample and are reported as `finding.constructorArgs
 every counterexample). A constructor that throws is a `construction-crash` finding; one that leaves a field breaking
 the class invariant is a `construction-invariant-violation`, checked by the oracle itself even when the wrapper's
 `'assert'` checks are suppressed. A construction that refuses generated arguments is a generator defect, and the run
-declines. A `@Contract()` subclass with no constructor of its own is built from the arguments its nearest
-contracted ancestor's constructor takes, since that is the constructor that runs. A class adorn cannot construct (no
+declines. A `@Contract()` subclass that is a class with no constructor member of its own is built from the arguments
+its nearest contracted ancestor's constructor takes, since that is the constructor that runs. adorn reads that from
+the class source (a constructor of its own with no parameters, such as `constructor() { super(10) }`, is not
+inherited through), and declines when the source cannot say. A class adorn cannot construct (no
 `@Contract()` wrapper, an uncontracted constructor with parameters, or one it inherits) still needs a `subject`, and a
 given `subject` always wins.
 

@@ -171,11 +171,14 @@ All notable changes to this project are documented here. The format is based on
 - **`ADN0509` reads a class body's own members only**: a statement `y = 2;` inside a method no longer reads as a
   field declaration, and a minified body's last member (`class M{a=1;y}`) is found. A brace in the `extends` clause
   (`extends mixin(Base, {...})`, `extends (() => {...})()`) no longer reads as the class body.
-- **`adorn/test` plans the construction of a subclass with no constructor of its own from its contracted ancestor's
-  constructor band**: an `@Contract()` subclass inheriting a contracted base constructor was constructed as
+- **`adorn/test` plans the construction of a class with no constructor member of its own from its contracted
+  ancestor's constructor band**: an `@Contract()` subclass inheriting a contracted base constructor was constructed as
   `new Sub()`, and the base's refusal of `undefined` was reported as a `construction-crash`. The run now generates
   the arguments the base constructor takes, and declines when that band cannot be read (an uncontracted ancestor
-  constructor that takes parameters, or a plain class in between whose constructor does).
+  constructor that takes parameters, a plain class in between whose own constructor does, or a class whose source
+  cannot say whether it has a constructor member). Whether a class has one is read from its source, not from
+  `length`: a parameterless constructor of its own (`constructor() { super(10) }`, `constructor(...args)`) is not
+  inherited through, and the class is built as `new Sub()`.
 - **A base class's `@Ensures` or invariant failing under a contracted subclass keeps its finding type** in
   `adorn/test` (`postcondition-violation`, `construction-invariant-violation`); only a params or requires refusal
   another class raised is reported as a `construction-crash`. A refusal by a different class of the same name says
