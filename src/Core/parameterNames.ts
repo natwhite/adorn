@@ -24,6 +24,7 @@
  */
 
 import {
+    classOfConstructorHost,
     CONSTRUCTOR_KEY,
     ContractTarget,
     findConstructorHost,
@@ -93,6 +94,16 @@ export function parameterNameOf(
         // The constructor band lives on a host of its own (DEC-128); a class with no constructor band has no name.
         const host = findConstructorHost(target as Function);
         return host === undefined ? undefined : parameterNameOf(host, key, index);
+    }
+    if (key === CONSTRUCTOR_KEY && classOfConstructorHost(target) === undefined) {
+        // `(Class.prototype, 'constructor')` names the class, not a method: read as a method it would answer
+        // `undefined` for every constructor. Refused with the spelling that reads it, as contractSnapshot refuses it.
+        const owner = (target as {constructor?: unknown}).constructor;
+        const name = typeof owner === 'function' && owner.name ? owner.name : 'Class';
+        throw new TypeError(
+            'parameterNameOf: a constructor parameter is read from the class, not its prototype: ' +
+                `parameterNameOf(${name}, 'constructor', index) (DEC-130).`,
+        );
     }
     const declared = getEffectiveParameterName(target, key, index);
     if (declared !== undefined) return {name: declared, source: 'declared'};

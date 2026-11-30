@@ -631,6 +631,22 @@ describe('markers on constructor parameters share one site (DEC-128)', () => {
         expect(parameterNameOf(Bare, CONSTRUCTOR_KEY, 0)).toBeUndefined();
     });
 
+    it("parameterNameOf(Class.prototype, 'constructor', i) throws, naming the class form (N6)", () => {
+        @Contract()
+        class Labelled {
+            constructor(@Name('label') @NotEmpty() readonly a: string) {}
+        }
+        expect(() => parameterNameOf(Labelled.prototype, CONSTRUCTOR_KEY, 0)).toThrow(
+            new TypeError(
+                'parameterNameOf: a constructor parameter is read from the class, not its prototype: ' +
+                    "parameterNameOf(Labelled, 'constructor', index) (DEC-130).",
+            ),
+        );
+        expect(() => parameterNameOf(Object.create(null) as object, CONSTRUCTOR_KEY, 0)).toThrow(
+            /parameterNameOf\(Class, 'constructor', index\)/,
+        );
+    });
+
     it('a marker alone does not type a constructor parameter', () => {
         expect(() => {
             @Contract()

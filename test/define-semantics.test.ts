@@ -197,6 +197,27 @@ describe('field contracts under useDefineForClassFields (DEC-129)', () => {
         expect(reported).toEqual(['[adorn] Minified']);
     });
 
+    it('starts the class body past a brace in the extends clause (ADN0509)', async () => {
+        diagnostics = [];
+        const mixin = (B: Ctor, _options: object) => class extends B {};
+        const HeritageBrace = new Function(
+            'mixin',
+            'return class HeritageBrace extends mixin(Object, {opt: 1}) { y = 1; }',
+        )(mixin) as Ctor;
+        Enforce.minLength(1)(HeritageBrace.prototype, 'y');
+        const HeritageIIFE = new Function(
+            'return class HeritageIIFE extends (() => { return Object; })() { y = 1; }',
+        )() as Ctor;
+        Enforce.minLength(1)(HeritageIIFE.prototype, 'y');
+        const HeritageArray = new Function(
+            'return class HeritageArray extends [Object, {a: 1}][0] { y = 1; }',
+        )() as Ctor;
+        Enforce.minLength(1)(HeritageArray.prototype, 'y');
+        await Promise.resolve();
+        const reported = diagnostics.filter(d => d.code === 'ADN0509').map(d => d.message.split(':')[0]);
+        expect(reported).toEqual(['[adorn] HeritageBrace', '[adorn] HeritageIIFE', '[adorn] HeritageArray']);
+    });
+
     it('under set semantics nothing is reported', async () => {
         diagnostics = [];
         load(false);
