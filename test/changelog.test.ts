@@ -1,5 +1,5 @@
 /**
- * The CHANGELOG's unreleased section reads as one list per heading, and its `ADN0510` entry states the condition the
+ * The CHANGELOG's 0.5.0 section reads as one list per heading, and its `ADN0510` entry states the condition the
  * diagnostic fires on, as `docs/decorators.md` does (0.5.0 re-review N4, N8).
  */
 
@@ -7,10 +7,10 @@ import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
 
 const changelog = readFileSync(join(__dirname, '..', 'CHANGELOG.md'), 'utf8').replace(/\r\n/g, '\n');
-const start = changelog.indexOf('## [Unreleased]');
-const unreleased = changelog.slice(start, changelog.indexOf('\n## [', start));
+const start = changelog.indexOf('## [0.5.0]');
+const unreleased = changelog.slice(start, changelog.indexOf('\n## [', start + 1));
 
-describe('CHANGELOG [Unreleased]', () => {
+describe('CHANGELOG [0.5.0]', () => {
     it('keeps each heading one list: no blank line between two entries (N8)', () => {
         const sections = unreleased.split(/\n### /).slice(1);
         expect(sections.length).toBeGreaterThan(0);

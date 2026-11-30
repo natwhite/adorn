@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [0.5.0] — 2026-11-30
+
 ### Added
 
 - **Declared parameter names** (DEC-123). `@Name('location')` on a parameter, and `name` on a `contract()` slot
@@ -601,6 +603,7 @@ drift by construction.
   `strict: true`.
 - Published from GitHub Actions via npm Trusted Publishing, with provenance.
 
+[0.5.0]: https://github.com/natwhite/adorn/releases/tag/v0.5.0
 [0.4.0]: https://github.com/natwhite/adorn/releases/tag/v0.4.0
 [0.3.0]: https://github.com/natwhite/adorn/releases/tag/v0.3.0
 [0.2.0]: https://github.com/natwhite/adorn/releases/tag/v0.2.0

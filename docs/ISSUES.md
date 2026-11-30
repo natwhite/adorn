@@ -163,3 +163,14 @@ files on disk, so the placeholder `fixtures/file.ts` (`export {};`) was type-che
 `lintText`, and `adorn/typed-parameters` saw no adorn class. Reproduced locally with `$env:CI='true'`. Fixed by
 `disallowAutomaticSingleRunInference: true` in the test's parser options, as `@typescript-eslint/rule-tester` already
 sets (which is why `rules.test.ts` passed). The shipped plugin is unaffected: a real CLI run lints files on disk.
+
+### FIX050-13 — A template literal nested in `${...}` misleads the class-source scanner
+
+Status: OPEN (found by the 0.5.0 re-review of FIX3; not a release blocker).
+`readClassBody` and `classBodyStart` (`src/Adapters/legacy/FieldDecoratorFactory.ts`) skip a template literal by
+scanning to the next backtick, so a template nested inside `${...}` returns its text to code. A brace or quote
+there can make `declaresOwnConstructor` read a parameterless constructor as absent, and the fuzzer then plans
+from the ancestor band and reports a false construction postcondition. Example: a method returning
+`` `${this.b > 1 ? `}` : ''}` `` ahead of `constructor() { super(10) }`. A quote inside a nested template leaves
+the body unclosed; the run then declines, but its reason says the source "is not class syntax", which is wrong.
+Root fix: track `${...}` nesting inside templates, as `parseParameters` (`src/Core/common.ts`) already does.
