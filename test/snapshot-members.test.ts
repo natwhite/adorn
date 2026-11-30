@@ -111,6 +111,30 @@ describe('unknown members are refused (DEC-136)', () => {
         expect(() => contractSnapshot(snap)).toThrow(/trust: unknown member 'middle'/);
     });
 
+    it("at a serialized descriptor's own level: a params stack, a relation, returns (N5)", () => {
+        const stack = base();
+        stack.params[0].stack[0].bound = 1;
+        expect(() => contractSnapshot(stack)).toThrow(/params\[0\]\.stack\[0\]: unknown member 'bound'/);
+        const relation = base();
+        relation.requires[0].relation.note = 'x';
+        expect(() => contractSnapshot(relation)).toThrow(
+            /requires\[0\]\.relation\[0\]: unknown member 'note'/,
+        );
+        const returned = stored(
+            contractSnapshot({params: [N.Integer()], returns: N.Integer()}),
+        ) as unknown as Record<string, any>;
+        expect(contractSnapshot(stored(returned))).toEqual(returned);
+        returned.returns[0].extra = true;
+        expect(() => contractSnapshot(returned)).toThrow(/returns\[0\]: unknown member 'extra'/);
+    });
+
+    it('refuses an enabledWhen that is not a positive integer (N5)', () => {
+        for (const enabledWhen of ['1', true, 0, -1, 1.5, null]) {
+            expect(() => contractSnapshot({...base(), enabledWhen})).toThrow(/\(enabledWhen\)/);
+        }
+        expect(contractSnapshot({...base(), enabledWhen: 2}).enabledWhen).toBe(2);
+    });
+
     it('contractDiff reads a stored side through the same strict reader', () => {
         const live = contractSnapshot(Account.prototype, 'deposit');
         expect(() => contractDiff({...base(), extra: 1} as never, live)).toThrow(/unknown member 'extra'/);

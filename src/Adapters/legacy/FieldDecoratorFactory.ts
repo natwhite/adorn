@@ -597,7 +597,7 @@ function definesField(source: string, key: string): boolean {
  * expression literal holding a brace can still mislead it.
  */
 function classBodyLevel(source: string): string {
-    const start = source.indexOf('{');
+    const start = classBodyStart(source);
     if (start < 0) return '';
     let out = '';
     let depth = 0;
@@ -635,6 +635,41 @@ function classBodyLevel(source: string): string {
         if (depth === 1) out += ch;
     }
     return out;
+}
+
+/**
+ * The index of a class source's body-opening `{`: the first `{` outside parentheses and brackets, past strings and
+ * comments, so a brace in the `extends` clause (`extends mixin(Base, {...})`, `extends (() => {...})()`) is not read
+ * as the body. `-1` when there is none.
+ */
+function classBodyStart(source: string): number {
+    let nesting = 0;
+    for (let i = 0; i < source.length; i++) {
+        const ch = source[i];
+        const next = source[i + 1];
+        if (ch === '/' && next === '/') {
+            const end = source.indexOf('\n', i);
+            if (end < 0) return -1;
+            i = end;
+            continue;
+        }
+        if (ch === '/' && next === '*') {
+            const end = source.indexOf('*/', i + 2);
+            if (end < 0) return -1;
+            i = end + 1;
+            continue;
+        }
+        if (ch === '"' || ch === "'" || ch === '`') {
+            let j = i + 1;
+            while (j < source.length && source[j] !== ch) j += source[j] === '\\' ? 2 : 1;
+            i = j;
+            continue;
+        }
+        if (ch === '(' || ch === '[') nesting++;
+        else if (ch === ')' || ch === ']') nesting--;
+        else if (ch === '{' && nesting === 0) return i;
+    }
+    return -1;
 }
 
 // ---------------------------------------------------------------------------

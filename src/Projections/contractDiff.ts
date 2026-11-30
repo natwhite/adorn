@@ -403,6 +403,7 @@ const SNAPSHOT_MEMBERS: ReadonlySet<string> = new Set([
 const PARAM_MEMBERS: ReadonlySet<string> = new Set(['stack', 'optional', 'closures', 'name']);
 const CLAUSE_MEMBERS: ReadonlySet<string> = new Set(['relation', 'closure', 'capture', 'id', 'description']);
 const TRUST_MEMBERS: ReadonlySet<string> = new Set(['input', 'output']);
+const SERIALIZED_MEMBERS: ReadonlySet<string> = new Set(['kind', 'constraint', 'params']);
 
 /**
  * Check a stored snapshot's shape; a malformed one throws rather than being read as something it is not. A member
@@ -418,6 +419,10 @@ function validated(v: ContractSnapshot): ContractSnapshot {
             if (!members.has(member)) bad(`${where}unknown member '${member}'`);
         }
     };
+    // A serialized descriptor is read at its own level: `kind`, `constraint`, `params`. What `params` may hold is the
+    // constraint definition's business, which the registry does not describe, so it is not checked here.
+    const knownSerialized = (list: ReadonlyArray<unknown>, where: string) =>
+        list.forEach((d, i) => known(d as object, SERIALIZED_MEMBERS, `${where}[${i}]: `));
     known(v, SNAPSHOT_MEMBERS, '');
     if (v.kind !== undefined && v.kind !== 'constructor') bad('kind');
     if (typeof v.arity !== 'number' || !Number.isInteger(v.arity) || v.arity < 0) bad('arity');
@@ -429,6 +434,7 @@ function validated(v: ContractSnapshot): ContractSnapshot {
         if (p === null) return;
         if (!isRecord(p) || !Array.isArray(p.stack) || !p.stack.every(isSerialized)) bad(`params[${i}]`);
         known(p, PARAM_MEMBERS, `params[${i}]: `);
+        knownSerialized(p.stack, `params[${i}].stack`);
         if (p.optional !== undefined && p.optional !== true && p.optional !== 'unknown')
             bad(`params[${i}].optional`);
         if (p.name !== undefined) {
@@ -453,10 +459,18 @@ function validated(v: ContractSnapshot): ContractSnapshot {
                     (c as {closure?: unknown}).closure === true);
             if (!ok) bad(`${band}[${i}]`);
             known(c, CLAUSE_MEMBERS, `${band}[${i}]: `);
+            const relation = (c as {relation?: unknown}).relation;
+            if (relation !== undefined) knownSerialized([relation], `${band}[${i}].relation`);
         });
     }
     if (v.returns !== undefined && (!Array.isArray(v.returns) || !v.returns.every(isSerialized)))
         bad('returns');
+    if (v.returns !== undefined) knownSerialized(v.returns, 'returns');
+    if (
+        v.enabledWhen !== undefined &&
+        (typeof v.enabledWhen !== 'number' || !Number.isInteger(v.enabledWhen) || v.enabledWhen < 1)
+    )
+        bad('enabledWhen');
     const isTrust = (t: unknown) => t === 'guard' || t === 'assert';
     if (v.trust !== undefined && (!isRecord(v.trust) || !isTrust(v.trust.input) || !isTrust(v.trust.output)))
         bad('trust');
