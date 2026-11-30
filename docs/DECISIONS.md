@@ -2206,3 +2206,21 @@ The operand helpers (`toOperand`, the own-property reader, `render`) moved from 
 - Time: about 7 s for `examples/` and 10 s for `test/`, including the program build.
 
 **Verified.** Both CI steps exit 0 with `--max-warnings 0`; `npm run lint` stays at 0 errors.
+
+## DEC-136 — A constructor snapshot carries `kind: 'constructor'`; the snapshot reader refuses an unknown member
+**Status:** ACCEPTED (owner, 2026-11-30; lane SNAPSHOT-050) · **BUILT** · 0.5.0 · `ContractSnapshot.kind`; `contractSnapshot(json)` and `contractDiff` throw on an unknown member; `contractDiff` throws on a constructor against a function or method. The format tag stays `adorn.contract/1` (a draft, DEC-135).
+
+**Context.** DEC-130 made `contractSnapshot(Class, 'constructor')` a snapshot with the same members as a method's, so stored JSON did not say whether it was a constructor's, and a constructor diffed against a method as if one were a new version of the other. The reader (`validated`) checked the members it knew and ignored the rest, so a misspelt member (`optinal`, `enabledWhn`) or one written by a newer adorn was dropped without a word, and the diff read a contract that was not the one stored.
+
+**Decision.**
+- **`kind`.** A snapshot from `contractSnapshot(Class, 'constructor')` carries `kind: 'constructor'`, emitted by `snapshotOfMethod` in `src/Projections/contractDiff.ts` (right after `format`). A function, `ContractSpec` or method snapshot has no `kind` member: absent means a function or method. A stored `kind` other than `'constructor'` is refused.
+- **Constructor against method.** `contractDiff` refuses, with a `TypeError`, two sides whose `kind` differs: a constructor against a function or method, either way, stored or live. A constructor's caller is `new`, not a call, so neither version's callers are the other's; reading the pair as a change would answer a question nobody asked. Two constructors diff as DEC-130 says; a function against a method diffs as before (both are calls).
+- **Unknown members.** `contractSnapshot(json)`, and so `contractDiff` on a stored side, refuses a member the format does not define, with a `TypeError` naming it (`... snapshot (unknown member 'extra')`, `(params[0]: unknown member 'optinal')`, `(requires[1]: unknown member 'note')`, `(trust: unknown member 'middle')`). The known members:
+  - top level: `format`, `kind`, `arity`, `extraArgs`, `params`, `requires`, `returns`, `ensures`, `enabledWhen`, `trust`;
+  - a `params` entry: `stack`, `optional`, `closures`, `name`;
+  - a `requires` or `ensures` entry: `relation`, `closure`, `capture`, `id`, `description`;
+  - `trust`: `input`, `output`.
+  A serialised descriptor inside a stack or a relation keeps its own reader (`constraintFromJSON`); this rule is the snapshot's members only.
+- **No tag change.** `adorn.contract/1` is a draft whose members may change between releases (DEC-135). A snapshot stored by 0.4.x has no unknown member and reads unchanged; constructor snapshots are new in 0.5.0 (DEC-130), so none was stored without `kind`.
+
+**Verified.** `test/snapshot-members.test.ts`: `kind` on a constructor snapshot and absent on method, `contract()` and spec snapshots; `JSON.parse(JSON.stringify(snapshot))` accepted by the reader for a constructor, a method and a function with a closure; a constructor against a method and against a function refused both ways, stored and live; an unknown `kind` refused; an unknown member refused at the top level, in a params entry, in a `requires` and an `ensures` entry, in `trust`, and through `contractDiff`. The existing snapshot tests and the soundness harness pass unchanged.

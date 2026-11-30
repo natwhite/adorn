@@ -204,6 +204,26 @@ const fromMethod = contractSnapshot(Billing.prototype, 'charge'); // a decorated
 - `contractSnapshot(json)` checks and returns a stored snapshot. `contractDiff` takes any of these on either side,
   so you can diff a stored release against a live function directly.
 
+### Constructor snapshots, and the members a snapshot may carry
+
+`contractSnapshot(Class, 'constructor')` reads the constructor contract (DEC-130), and its snapshot carries
+`kind: 'constructor'` (DEC-136). A function, spec or method snapshot has no `kind`. `contractDiff` diffs two
+constructor snapshots like any other pair, and refuses a constructor against a function or method with a
+`TypeError`: `new` is not a call, so one is not a new version of the other.
+
+The reader is strict (DEC-136): a stored snapshot with a member the format does not define is refused, with a
+`TypeError` naming it (`unknown member 'optinal'`, `params[0]: unknown member 'x'`), rather than read without it. The
+members it knows:
+
+| Where                           | Members                                                                                                    |
+| ------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| the snapshot                    | `format`, `kind`, `arity`, `extraArgs`, `params`, `requires`, `returns`, `ensures`, `enabledWhen`, `trust` |
+| a `params` entry                | `stack`, `optional`, `closures`, `name`                                                                    |
+| a `requires` or `ensures` entry | `relation`, `closure`, `capture`, `id`, `description`                                                      |
+| `trust`                         | `input`, `output`                                                                                          |
+
+A snapshot adorn wrote, stored with `JSON.stringify` and read back with `JSON.parse`, is always accepted.
+
 A snapshot built in this process keeps its closures, so a witness can be run against them. Stored JSON keeps only
 the fact that a closure was there (`{"closure": true}`), so a witness that would need it run becomes `unknown`.
 

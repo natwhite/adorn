@@ -161,6 +161,12 @@ export type ClauseSnapshot =
 export interface ContractSnapshot {
     readonly format: typeof CONTRACT_SNAPSHOT_FORMAT;
     /**
+     * What the contract is a contract of (DEC-136): `'constructor'` for `contractSnapshot(Class, 'constructor')`,
+     * absent for a function or a method. {@link contractDiff} refuses to compare a constructor with a function or
+     * method: a constructor's caller is `new`, not a call, so neither version's callers are the other's.
+     */
+    readonly kind?: 'constructor';
+    /**
      * The signature's length (DEC-115): how many arguments a call may pass. For a `contract()` function or a
      * {@link ContractSpec}, `params.length`; for a decorated method, what the installer enforces (the
      * parameters `Function.length` counts and every position a parameter decorator marks).
@@ -288,7 +294,7 @@ function hasMethod(target: object, key: MethodKey): boolean {
  * it, an override included) enforces nothing: its declared contract is read from the registry, `extraArgs` is
  * `'unknown'`, and the diff reads it as checking nothing.
  */
-function snapshotOfMethod(target: object, key: MethodKey): ContractSnapshot {
+function snapshotOfMethod(target: object, key: MethodKey, kind?: 'constructor'): ContractSnapshot {
     const facts = getParameterInstallFacts(target, key);
     const installed = facts?.installed;
     const method = getEffectiveContract(target, key);
@@ -354,6 +360,7 @@ function snapshotOfMethod(target: object, key: MethodKey): ContractSnapshot {
     // The signature the installer enforces (DEC-115); before installation nothing is enforced.
     const snapshot: ContractSnapshot = {
         format: CONTRACT_SNAPSHOT_FORMAT,
+        ...(kind ? {kind} : {}),
         arity: facts ? Math.max(facts.signature, size) : size,
         extraArgs: facts ? facts.extraArgs : 'unknown',
         params,
@@ -371,15 +378,48 @@ const isRecord = (v: unknown): v is Record<string, unknown> =>
 const isSerialized = (v: unknown): v is SerializedConstraint =>
     isRecord(v) && typeof v.constraint === 'string' && typeof v.kind === 'string' && isRecord(v.params);
 
+/**
+ * Whether a value claims to be a snapshot: it carries the format tag. Such a value is then read strictly by
+ * {@link validated}, never as a {@link ContractSpec}, so a stored snapshot with a stray member is refused rather than
+ * misread.
+ */
 function isSnapshot(v: unknown): v is ContractSnapshot {
     return isRecord(v) && v.format === CONTRACT_SNAPSHOT_FORMAT;
 }
 
-/** Check a stored snapshot's shape; a malformed one throws rather than being read as something it is not. */
+/** The members a snapshot, a params entry, a clause entry and the trust record may carry (DEC-136). */
+const SNAPSHOT_MEMBERS: ReadonlySet<string> = new Set([
+    'format',
+    'kind',
+    'arity',
+    'extraArgs',
+    'params',
+    'requires',
+    'returns',
+    'ensures',
+    'enabledWhen',
+    'trust',
+]);
+const PARAM_MEMBERS: ReadonlySet<string> = new Set(['stack', 'optional', 'closures', 'name']);
+const CLAUSE_MEMBERS: ReadonlySet<string> = new Set(['relation', 'closure', 'capture', 'id', 'description']);
+const TRUST_MEMBERS: ReadonlySet<string> = new Set(['input', 'output']);
+
+/**
+ * Check a stored snapshot's shape; a malformed one throws rather than being read as something it is not. A member
+ * the format does not define is refused, by name (DEC-136): a misspelt or newer member would otherwise be dropped
+ * without a word, and the diff would read a contract that is not the one stored.
+ */
 function validated(v: ContractSnapshot): ContractSnapshot {
-    const bad = (what: string) => {
+    const bad = (what: string): never => {
         throw new TypeError(`contractSnapshot: not a valid ${CONTRACT_SNAPSHOT_FORMAT} snapshot (${what})`);
     };
+    const known = (record: object, members: ReadonlySet<string>, where: string) => {
+        for (const member of Object.keys(record)) {
+            if (!members.has(member)) bad(`${where}unknown member '${member}'`);
+        }
+    };
+    known(v, SNAPSHOT_MEMBERS, '');
+    if (v.kind !== undefined && v.kind !== 'constructor') bad('kind');
     if (typeof v.arity !== 'number' || !Number.isInteger(v.arity) || v.arity < 0) bad('arity');
     if (v.extraArgs !== 'refuse' && v.extraArgs !== 'allow' && v.extraArgs !== 'unknown') bad('extraArgs');
     if (!Array.isArray(v.params) || !Array.isArray(v.requires) || !Array.isArray(v.ensures)) bad('bands');
@@ -388,6 +428,7 @@ function validated(v: ContractSnapshot): ContractSnapshot {
     v.params.forEach((p, i) => {
         if (p === null) return;
         if (!isRecord(p) || !Array.isArray(p.stack) || !p.stack.every(isSerialized)) bad(`params[${i}]`);
+        known(p, PARAM_MEMBERS, `params[${i}]: `);
         if (p.optional !== undefined && p.optional !== true && p.optional !== 'unknown')
             bad(`params[${i}].optional`);
         if (p.name !== undefined) {
@@ -411,6 +452,7 @@ function validated(v: ContractSnapshot): ContractSnapshot {
                 (isSerialized((c as {relation?: unknown}).relation) ||
                     (c as {closure?: unknown}).closure === true);
             if (!ok) bad(`${band}[${i}]`);
+            known(c, CLAUSE_MEMBERS, `${band}[${i}]: `);
         });
     }
     if (v.returns !== undefined && (!Array.isArray(v.returns) || !v.returns.every(isSerialized)))
@@ -418,6 +460,7 @@ function validated(v: ContractSnapshot): ContractSnapshot {
     const isTrust = (t: unknown) => t === 'guard' || t === 'assert';
     if (v.trust !== undefined && (!isRecord(v.trust) || !isTrust(v.trust.input) || !isTrust(v.trust.output)))
         bad('trust');
+    if (v.trust !== undefined) known(v.trust, TRUST_MEMBERS, 'trust: ');
     return v;
 }
 
@@ -431,7 +474,9 @@ function validated(v: ContractSnapshot): ContractSnapshot {
  *   class (`@Contract()`) first: until then a default parameter's optionality is `'unknown'`.
  * - `contractSnapshot(Class, 'constructor')`: the constructor contract (DEC-130), with `arity` the constructor's
  *   signature, so adding a required constructor parameter diffs as breaking. The field invariant is not in it.
- * - `contractSnapshot(snapshot)`: a snapshot, or its parsed JSON, checked and returned.
+ *   It carries `kind: 'constructor'` (DEC-136).
+ * - `contractSnapshot(snapshot)`: a snapshot, or its parsed JSON, checked and returned. A member the format does
+ *   not define, at the top level or in a params, clause or trust entry, is refused by name (DEC-136).
  */
 export function contractSnapshot(source: unknown, key?: MethodKey): ContractSnapshot {
     if (key !== undefined) {
@@ -441,7 +486,7 @@ export function contractSnapshot(source: unknown, key?: MethodKey): ContractSnap
         // `(Class, 'constructor')` is the constructor band (DEC-128, DEC-130), read from the class's constructor
         // host: what the construction wrapper was installed with. An uncontracted constructor checks nothing.
         if (key === CONSTRUCTOR_KEY && typeof source === 'function') {
-            return snapshotOfMethod(constructorHostOf(source as Function), key);
+            return snapshotOfMethod(constructorHostOf(source as Function), key, 'constructor');
         }
         return snapshotOfMethod(source as object, key);
     }
@@ -1341,7 +1386,8 @@ function namePositions(
  * Each side is a contract — a `contract()` function, a {@link ContractSpec}, a {@link ContractSnapshot} or its
  * parsed JSON (take a method's with `contractSnapshot(Class.prototype, 'method')`) — or, on both sides, a
  * single descriptor (or its JSON, or a stack), compared as an input by default (`{as: 'output'}` for a return).
- * See the module comment for what each position means and how it is decided.
+ * A constructor snapshot (`kind: 'constructor'`) diffs only against another constructor snapshot; a constructor
+ * against a function or method throws a `TypeError` (DEC-136). See the module comment for what each position means and how it is decided.
  */
 export function contractDiff(
     before: DiffSide,
@@ -1361,6 +1407,15 @@ export function contractDiff(
     }
     const b = contractSnapshot(before);
     const a = contractSnapshot(after);
+    // A constructor and a function or method are different kinds of contract (DEC-136): `new` is not a call, so
+    // what one version's callers pass says nothing about the other's. Refused rather than read as a change.
+    if (b.kind !== a.kind) {
+        const kindOf = (s: ContractSnapshot) =>
+            s.kind === 'constructor' ? 'a constructor' : 'a function or method';
+        throw new TypeError(
+            `contractDiff: cannot compare ${kindOf(b)} with ${kindOf(a)}; diff two constructors, or two functions or methods`,
+        );
+    }
     const positions = [
         ...inputPositions(b, a),
         ...namePositions(b, a, calls),
