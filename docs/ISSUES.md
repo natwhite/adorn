@@ -53,7 +53,9 @@ would then read the subclass's final state), or document the order.
 
 `classBodyLevel` (`src/Adapters/legacy/FieldDecoratorFactory.ts`) drops nested blocks, strings, templates and
 comments, but does not parse regular-expression literals, so `/{/` in a field initialiser can shift its depth. The
-diagnostic is advisory; a full parse is not worth a runtime dependency.
+diagnostic is advisory; a full parse is not worth a runtime dependency. Since FIX3-050 the same scanner also decides
+whether `adorn/test` inherits a constructor band (`declaresOwnConstructor`, FIX050-11), where a misread can plan the
+wrong band; the limit is documented on `classBodyStart`.
 
 ### FIX050-6 — A non-configurable own field is checked once, not on later writes
 **Kind:** limitation · **Found:** REVIEW-050-A S3 · **Status:** OPEN (inherent)
@@ -139,3 +141,14 @@ business: the registry has no schema for it and `constraintFromJSON` clones the 
 checking their keys, so a stored `{kind: 'number', constraint: 'integer', params: {inclusiv: true}}` in a params
 stack is accepted by `contractSnapshot(json)` as it stands (checked by a probe in FIX2-050). Refusing it cleanly needs each `ConstraintDefinition` to declare its params keys (an additive
 `paramKeys` member, then a check in `constraintFromJSON`), which touches every definition and custom constraints.
+
+### FIX050-11 — `adorn/test` inherited a constructor band through a parameterless constructor of the class's own
+**Kind:** bug (regression of DEC-138 S1) · **Found:** final 0.5.0 re-review · **Status:** FIXED (FIX3-050, DEC-138)
+
+The first cut of DEC-138 S1 treated `target.length === 0` as "no constructor of its own", but
+`constructor() { super(10) }`, `constructor(...args)` and `constructor(x = 5)` all have `length` 0. Such a subclass
+was planned from the base band: a base `@Ensures` tying a field to `Arg(0)` failed on a generated argument the base
+never received (a false `postcondition-violation`), and a `...args` constructor passing the base a bad value was
+declined as a generator defect instead of reported as a `construction-crash`. Fixed by reading the class source
+(`declaresOwnConstructor`); a source that cannot say declines. The scanner does not recognise regular expression
+literals (FIX050-5's limit).

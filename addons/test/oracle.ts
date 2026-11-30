@@ -89,6 +89,7 @@ import {REDACTED, shouldDiscloseValue} from '../../src/Core/redaction';
 // postcondition's `old` exactly as the wrapper does (no drift). Captured BEFORE the method runs, since
 // makeCall may mutate the arguments. Internal, like the redaction primitives above.
 import {captureOldState} from '../../src/Core/prestate';
+import {declaresOwnConstructor} from '../../src/Adapters/legacy/FieldDecoratorFactory';
 import {parameterNameOf} from '../../src/Core/parameterNames';
 // The class invariant (DEC-129): the one checker the construction wrapper and both fuzz drivers run.
 import {checkInstanceInvariant, constructionBandOf, constructionRaiserOf} from '../../src/Core/invariants';
@@ -1601,9 +1602,10 @@ export class ConstructionFailure {
  * its constructor cannot be driven: the class is not a construction wrapper (`@Contract()` kept it, so `new` checks
  * nothing and adorn cannot tell what it takes), or it is one with an uncontracted constructor that takes parameters.
  * A wrapper whose constructor takes none is constructed as `new Class()`, unless a contracted ancestor's
- * constructor band governs it: a subclass with no constructor band of its own and no parameters forwards its
- * arguments to that ancestor, so the run plans from the ancestor's band, the constructor that actually runs. A
- * position that cannot be generated, or an ancestor band that cannot be read, gives a `reason`.
+ * constructor band governs it: a class with no constructor member of its own forwards its arguments to that
+ * ancestor, so the run plans from the ancestor's band, the constructor that actually runs. A `length` of 0 does not
+ * say so (`constructor() { super(10) }`, `constructor(...args)` and `constructor(x = 5)` all have it): the class
+ * source does. A position that cannot be generated, or an ancestor band that cannot be read, gives a `reason`.
  */
 export function planConstruction(
     target: Function,
@@ -1699,12 +1701,15 @@ export function planConstruction(
 }
 
 /**
- * The constructor band a wrapper with no band of its own and no parameters inherits (DEC-138): the
- * nearest ancestor construction wrapper with a contracted constructor, which is the constructor its forwarded
- * arguments reach. `undefined` when no ancestor wrapper has one (the class is constructed as `new Class()`); a
- * `reason` when the ancestor band cannot be read: an ancestor wrapper with an uncontracted constructor that takes
- * parameters, or a plain class between the two whose constructor takes parameters and so may not forward them as
- * they came.
+ * The constructor band a wrapper with no band of its own inherits (DEC-138): the nearest ancestor construction
+ * wrapper with a contracted constructor, which is the constructor its forwarded arguments reach. It inherits only
+ * when its original class, and every plain class between it and that ancestor, is a class with no constructor member
+ * of its own (read from the class source), so the arguments arrive as they came. `undefined` when no ancestor
+ * wrapper has one, or a class on the way declares a constructor that takes no parameters (the class is constructed
+ * as `new Class()`); a `reason` when the ancestor band cannot be read: an ancestor wrapper with an uncontracted
+ * constructor that takes parameters, a plain class between the two whose own constructor takes parameters and so
+ * may not forward them as they came, or a class whose source cannot say whether it declares a constructor (a native
+ * class, a class downlevelled to an ES5 function): the run declines rather than guess.
  */
 function inheritedConstructorBand(
     target: Function,
@@ -1713,20 +1718,37 @@ function inheritedConstructorBand(
     | {readonly wrapper: Function; readonly host: object; readonly facts: ParameterInstallFacts}
     | {readonly reason: string}
     | undefined {
+    // The first plain class on the way up (the target's original class first) that may not forward its arguments:
+    // one with a constructor member of its own that takes parameters (`opaque`), or one whose source cannot say
+    // (`unread`). One with a constructor of its own that takes none ends the walk: its body chooses what reaches the
+    // ancestor (`constructor() { super(10) }`, `constructor(...args)`), so the target keeps its own empty band.
     let opaque: Function | undefined;
+    let unread: Function | undefined;
     for (
         let c: unknown = Object.getPrototypeOf(target);
         typeof c === 'function' && c !== Function.prototype;
         c = Object.getPrototypeOf(c)
     ) {
         if (!isConstructionWrapper(c)) {
-            if (opaque === undefined && c.length > 0) opaque = c;
+            if (opaque !== undefined || unread !== undefined) continue;
+            const own = declaresOwnConstructor(c);
+            if (own === undefined) unread = c;
+            else if (own && c.length === 0) return undefined;
+            else if (own) opaque = c;
             continue;
         }
         const host = findConstructorHost(c);
         const facts = host ? getParameterInstallFacts(host, CONSTRUCTOR_KEY) : undefined;
         const name = c.name || '(anonymous class)';
         if (host && facts) {
+            if (unread !== undefined) {
+                return {
+                    reason:
+                        `${className} may inherit the contracted constructor of ${name}, but adorn cannot read ` +
+                        `whether ${unread.name || '(anonymous class)'} declares a constructor of its own (its ` +
+                        `source is not class syntax): pass a subject, or contract ${className}'s constructor`,
+                };
+            }
             if (opaque === undefined) return {wrapper: c, host, facts};
             return {
                 reason:

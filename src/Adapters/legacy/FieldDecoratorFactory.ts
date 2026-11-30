@@ -591,14 +591,71 @@ function definesField(source: string, key: string): boolean {
 }
 
 /**
+ * Whether a class declares a `constructor` member of its own (DEC-138), read from its source at the class body's own
+ * level: `constructor(...)`, or the string-keyed `'constructor'(...)`, which is the class constructor too. Not a
+ * `static` method of that name, a computed `['constructor']` key (an ordinary method), or a member whose name only
+ * starts with the word (`constructorish`).
+ *
+ * The constructor a compiler writes for a class with no constructor member of its own, to run its field
+ * initializers below ES2022 (TypeScript and esbuild: `constructor() { super(...arguments); ... }`; Babel:
+ * `constructor(...args) { super(...args); ... }`), is not one: it forwards every argument as it came, as the
+ * implicit constructor does. Written by hand, that form is the same forwarding, and reads the same way.
+ *
+ * `undefined` when the source cannot tell: it is not class syntax (a native or bound function, a class downlevelled
+ * to an ES5 function), or its body cannot be read to its closing `}`. A regular expression literal holding a brace or
+ * a quote can still mislead it (see {@link classBodyStart}).
+ */
+export function declaresOwnConstructor(cls: Function): boolean | undefined {
+    let source: string;
+    try {
+        // The class's own source: a static `toString` (inherited from a base class included) is not its text.
+        source = String(Function.prototype.toString.call(cls));
+    } catch {
+        return undefined;
+    }
+    if (!/^\s*class\b/.test(source)) return undefined;
+    const body = readClassBody(source);
+    if (!body || !body.closed) return undefined;
+    const {text, blocks} = body;
+    // A member starts after `{`, `;`, `}` or a line break (a field ended by ASI); `static` may sit on the line before.
+    const member = /[{;}\n]\s*constructor\s*\(/g;
+    for (let match = member.exec(text); match; match = member.exec(text)) {
+        if (/\bstatic\s*$/.test(text.slice(0, match.index + 1))) continue;
+        const head = match.index + match[0].length;
+        // The forwarding form takes no parameters or one rest parameter; any other list is a constructor of its own.
+        const list = /^\s*(?:\.\.\.\s*([A-Za-z_$][\w$]*)\s*)?\)\s*\{/.exec(text.slice(head));
+        if (!list) return true;
+        // `blocks` holds the source index of each nested `{`; the body's is the last character `list` read.
+        const opened = text.slice(0, head + list[0].length).split('{').length - 2;
+        const statements = source
+            .slice(blocks[opened - 1] + 1)
+            .replace(/^(?:\s|\/\/[^\n]*|\/\*[\s\S]*?\*\/)*/, '');
+        const forwarded = list[1] === undefined ? 'arguments' : list[1].replace(/\$/g, '\\$');
+        return !new RegExp(`^\\s*super\\s*\\(\\s*\\.\\.\\.\\s*${forwarded}\\s*\\)`).test(statements);
+    }
+    return false;
+}
+
+/**
  * The text of a class source at the class body's own level: from its opening `{`, with every nested block (a method
  * or constructor body, an object literal, a static block) replaced by `{}`, and string, template and comment contents
- * dropped, so a brace or a statement inside one cannot read as a member. Advisory only (`ADN0509`): a regular
- * expression literal holding a brace can still mislead it.
+ * dropped, so a brace or a statement inside one cannot read as a member. A quoted string that is exactly
+ * `constructor` stays as the bare word, so the string-keyed `'constructor'() {}` reads as the constructor member it
+ * is. Advisory only: a regular expression literal holding a brace or a quote can still mislead it (see
+ * {@link classBodyStart}).
  */
 function classBodyLevel(source: string): string {
+    return readClassBody(source)?.text ?? '';
+}
+
+/**
+ * {@link classBodyLevel}'s text, with the source index of each nested block's `{` in the order the text holds them,
+ * and whether the scan reached the body's closing `}`. `undefined` when the source has no body.
+ */
+function readClassBody(source: string): {text: string; blocks: number[]; closed: boolean} | undefined {
     const start = classBodyStart(source);
-    if (start < 0) return '';
+    if (start < 0) return undefined;
+    const blocks: number[] = [];
     let out = '';
     let depth = 0;
     for (let i = start; i < source.length; i++) {
@@ -617,30 +674,36 @@ function classBodyLevel(source: string): string {
         if (ch === '"' || ch === "'" || ch === '`') {
             let j = i + 1;
             while (j < source.length && source[j] !== ch) j += source[j] === '\\' ? 2 : 1;
-            if (depth === 1) out += ch + ch;
+            if (depth === 1)
+                out += ch !== '`' && source.slice(i + 1, j) === 'constructor' ? 'constructor' : ch + ch;
             i = j;
             continue;
         }
         if (ch === '{') {
             depth++;
+            if (depth === 2) blocks.push(i);
             if (depth <= 2) out += '{';
             continue;
         }
         if (ch === '}') {
             depth--;
             if (depth <= 1) out += '}';
-            if (depth === 0) break;
+            if (depth === 0) return {text: out, blocks, closed: true};
             continue;
         }
         if (depth === 1) out += ch;
     }
-    return out;
+    return {text: out, blocks, closed: false};
 }
 
 /**
  * The index of a class source's body-opening `{`: the first `{` outside parentheses and brackets, past strings and
  * comments, so a brace in the `extends` clause (`extends mixin(Base, {...})`, `extends (() => {...})()`) is not read
  * as the body. `-1` when there is none.
+ *
+ * Not a full tokenizer: it does not recognise a regular expression literal, so a brace, bracket, parenthesis or
+ * quote inside one (`extends mixin(Base, /[(]/)`, a `'` in `/'/`) is read as code, which can misplace the body's
+ * start or swallow the text after it as a string. {@link classBodyLevel} shares the limitation.
  */
 function classBodyStart(source: string): number {
     let nesting = 0;
