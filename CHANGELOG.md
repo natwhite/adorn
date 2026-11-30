@@ -80,6 +80,9 @@ All notable changes to this project are documented here. The format is based on
   the order params, signature, requires, body, invariant, ensures, the trailing `undefined`, `extraArgs: 'allow'`, an
   optional field, a field-only wrapper), run on constructor decorators, the `construction` spec and a plain
   subclass. Existing groups, ids and the file's version are unchanged.
+- A static initialiser or static block that constructs its own `@Contract()` class (`static DEFAULT = new
+  Account(-5)`) gets development diagnostic `ADN0510` (DEC-137): it runs before the construction wrapper exists, so
+  nothing is checked at that construction.
 - **The lint covers constructors** (`adorn/eslint`). `typed-parameters` checks a contracted constructor's parameters
   and `installer-present` reports a constructor contract on a class without `@Contract()` (`missingConstructor`).
 
@@ -92,17 +95,13 @@ All notable changes to this project are documented here. The format is based on
   **Migration:** none for most code. Code that compares `Object.getPrototypeOf(Class.prototype)`, assigns statics
   through another binding than the class name, or needs the class as written uses
   `@Contract({construction: 'none'})` (refused when the constructor is contracted).
-- **`installContracts(Class, options)` returns the class to use** (DEC-127). **Migration:** `const Checked =
-  installContracts(Class)`, and construct `Checked`; `new Class()` on the class passed in checks nothing at
-  construction.
 - **A construction that leaves a required field contract unestablished throws** (DEC-129), an `Invariant Error`
-  naming the field. **Migration:** assign the field in the constructor (or initialise it), or mark it `@Optional()`.
+  naming the field, at the end of the most-derived `@Contract()` constructor (not under a plain subclass, DEC-137). **Migration:** assign the field in the constructor (or initialise it), or mark it `@Optional()`.
 - **A static member named `constructor` on a `@Contract()` class is refused** (DEC-128): `'constructor'` spells the
   constructor in the projections. **Migration:** rename it.
 - **`VerdictBand` gains `'invariant'` and `FindingType` gains `'construction-crash'` and
   `'construction-invariant-violation'`** (DEC-129, DEC-130). **Migration:** an exhaustive `switch` over either adds
   the new cases.
-
 - **A constructor snapshot carries `kind: 'constructor'`, and `contractDiff` refuses a constructor against a
   function or method** (DEC-136) with a `TypeError`; two constructors diff as before. A function or method snapshot
   has no `kind`. The format tag stays `adorn.contract/1`. **Migration:** diff a constructor snapshot only against
@@ -111,7 +110,6 @@ All notable changes to this project are documented here. The format is based on
   on a stored side, throw a `TypeError` naming the member, at the top level and in a `params`, `requires`/`ensures`
   or `trust` entry (`unknown member 'optinal'`). A snapshot adorn wrote reads unchanged. **Migration:** remove the
   member, or correct its spelling, in a hand-written or edited snapshot.
-
 - **`toolSchemaForMethod` keys each property by the declared `@Name`, and throws for a projected parameter without
   one** (DEC-124), naming each position and the fix. A name read from the source was renamed by a minifier (to
   different letters per build), and `arg{i}` keys are gone. A position known only from the source text (an untyped
@@ -137,8 +135,36 @@ All notable changes to this project are documented here. The format is based on
 - **A parameter list the parse cannot vouch for names nothing** (DEC-123): a method with a destructured parameter
   now labels its positions `arg{i}` in messages and documents (they used to quote fragments such as `{a`), and its
   facts carry no `parameterName`. **Migration:** declare `@Name` on such a method's parameters.
+- **`DiffBand` gains `'name'` and `DiffPosition.direction` gains `'renamed-input'`** (DEC-125), and renaming or
+  dropping a declared parameter name is now `breaking` (a 0.4.0 diff of the same pair was `compatible`).
+  **Migration:** an exhaustive `switch` over either adds the new case; a gate that diffed renamed parameters as
+  compatible now fails on them, or diffs with `{calls: 'positional'}`, which reads names as labels.
+- **`contractSnapshot(Class.prototype, 'constructor')` throws** (DEC-137): read as a method it was an empty
+  snapshot, so a diff of two was `compatible` across any constructor change. The `TypeError` names
+  `contractSnapshot(Class, 'constructor')`. **Migration:** pass the class.
+- **The `minLength` description reads "a string of length greater than or equal to n"** (DEC-137), as the check is
+  inclusive; it read "greater than n". Messages, facts' `expectation` and documents change with it. **Migration:**
+  update a test or a host that matches the old wording.
 
 ### Fixed
+
+- **A plain subclass of a `@Contract()` class may establish a base field after `super()`** (DEC-137, a regression
+  in this release's DEC-129). The base class's wrapper refused `class Circle extends Shape { constructor() {
+  super(); this.name = 'circle'; } }` with "did not establish field 'name'" because it runs as `super(...)`
+  returns; it now refuses only an established field holding an invalid value there, naming the class constructed
+  (`Shape.constructor (constructing Circle)`), and an assignment the subclass makes is checked by the field's
+  accessor as before.
+- **A field holding an invalid value on a frozen instance is refused** (DEC-137): `Object.freeze(this)` in a
+  `@Contract()` constructor under define semantics left the value unchecked, in production too.
+- **`adorn/test` reports a refusal raised by another class's construction contract as the class's bug** (DEC-137): a
+  base class refusing the arguments a subclass passes to `super(...)`, or a contracted class the constructor body
+  builds, was reported as "a defect in adorn/test"; it is now a `construction-crash` naming the class whose
+  contract refused. A refusal by the class's own wrapper still declines as a generator defect.
+- **`parameterNameOf(Class, 'constructor', i)` reads the constructor band** (DEC-128); it returned `undefined`.
+- **`no-sensitive-to-adorn-sink` (ADN0505) accepts a receiving parameter marked `@Sensitive`**, the fix its own message
+  names: `Audit.write(@Sensitive() entry)` under `@Log` was still reported.
+- **`ADN0509` reads a class body's own members only**: a statement `y = 2;` inside a method no longer reads as a
+  field declaration, and a minified body's last member (`class M{a=1;y}`) is found.
 
 - **Field contracts are enforced under `useDefineForClassFields`** (DEC-129), the TypeScript default from
   `target: ES2022`. A class field definition defined an own data property on each instance that shadowed adorn's
@@ -162,6 +188,18 @@ All notable changes to this project are documented here. The format is based on
   `formatSequenceReport` described a position typed only `Defined()` as gap-filled and "undecorated"; it now reads
   `typed Defined() (any value except undefined) — drawn from gapFill, undefined excluded`. Generation is unchanged.
 
+### Changed
+
+- **`adorn/test` generates the named formats, literal text and time values** (DEC-122). `Format(...)`'s named
+  formats, `StartsWith`/`EndsWith`/`Contains` (composed with each other, with `MinLength`/`MaxLength` and with a
+  stacked character-class format) and `TimeContracts.Date`/`Timestamp`/`Duration` (exact milliseconds within their
+  bounds, in every spelling the readers accept; stacked ones over the intersection of their bounds) now generate
+  instead of declining or starving. `Email()` is built from its stated shape and `DateTime()` reaches offsets,
+  lower-case `t`/`z`, long fractions and leap seconds at 23:59:60 UTC; both now report `parametric`. A
+  `TimeContracts` comparison with a literal plans boundary candidates. Unsatisfiable or overlapping literal stacks,
+  mixed time kinds and disjoint time bounds decline with the reason. Soundness is unchanged; the same seed may
+  draw different inputs for these identities.
+
 ### Documentation
 
 - **The snapshot format tag is a format version** (DEC-135). `adorn.contract/1` names a contract format version,
@@ -177,18 +215,6 @@ All notable changes to this project are documented here. The format is based on
   passes the signature check, as `inner(a)` would. A body that reads `arguments.length` still sees the difference.
 - `docs/TESTING-EXTENSIONS.md` no longer says a validating subclass avoids the static-`#private` trap: neither a
   subclass nor a Proxy does (`docs/research/ctor-design.md` §2.1).
-
-### Changed
-
-- **`adorn/test` generates the named formats, literal text and time values** (DEC-122). `Format(...)`'s named
-  formats, `StartsWith`/`EndsWith`/`Contains` (composed with each other, with `MinLength`/`MaxLength` and with a
-  stacked character-class format) and `TimeContracts.Date`/`Timestamp`/`Duration` (exact milliseconds within their
-  bounds, in every spelling the readers accept; stacked ones over the intersection of their bounds) now generate
-  instead of declining or starving. `Email()` is built from its stated shape and `DateTime()` reaches offsets,
-  lower-case `t`/`z`, long fractions and leap seconds at 23:59:60 UTC; both now report `parametric`. A
-  `TimeContracts` comparison with a literal plans boundary candidates. Unsatisfiable or overlapping literal stacks,
-  mixed time kinds and disjoint time bounds decline with the reason. Soundness is unchanged; the same seed may
-  draw different inputs for these identities.
 
 ## [0.4.0] — 2026-11-28
 

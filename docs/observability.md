@@ -145,6 +145,12 @@ static companion: a pure registry read reporting the disclosure each parameter a
 executed. The build-time [sensitive-flow detector](schemas.md#the-sensitive-flow-detector) catches `@Sensitive`
 values that reach an adorn emitter.
 
+```ts
+import {generateTelemetryReport, telemetryForClass} from 'adorn/privacy';
+
+const report = telemetryForClass(PaymentService); // one class, as data
+console.log(generateTelemetryReport()); // every contracted class, rendered with its scanned denominator
+```
 > **The `@Sensitive` primitive-parameter gap is permanent.** `transfer(ssn: string)` must be marked on the
 > parameter; JavaScript's value semantics destroy the link to a `@Sensitive` field. A method *return* likewise
 > can't be directly `@Sensitive`; `@Telemetry.result()` gives the opt-in half, the veto half needs class-level

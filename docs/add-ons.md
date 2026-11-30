@@ -121,8 +121,8 @@ export default tseslint.config(
 );
 ```
 
-Every message starts with its `ADN` id, the same id the runtime's development diagnostics carry
-(`setContractDiagnosticsSink((message, {code}) => ...)`) and the .NET analyzers use.
+Every message starts with its `ADN` id, the same id the runtime's [development diagnostics](decorators.md#development-diagnostics) carry
+(`setContractDiagnosticsSink((message, {code}) => ...)`), in the catalogue a planned .NET analyzer set is to share.
 
 | Rule | Id | `recommended` | `strict` | Reports |
 | --- | --- | --- | --- | --- |
