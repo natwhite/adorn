@@ -9,6 +9,18 @@ import * as path from 'path';
 import plugin, {boundary, configs, recommendedRules, rules, strictRules} from './index';
 import {FIXTURES} from './tester';
 
+/**
+ * The typed parser options for linting text as `fixtures/file.ts`. `disallowAutomaticSingleRunInference` keeps
+ * typescript-estree from inferring a single CLI run from `CI=true` (which GitHub Actions sets): in that mode it
+ * builds the program from the files on disk, so the placeholder `fixtures/file.ts` is type-checked instead of the
+ * text handed to `lintText`, and every typed rule sees nothing. `@typescript-eslint/rule-tester` sets the same flag.
+ */
+const typedParserOptions = {
+    project: './tsconfig.json',
+    tsconfigRootDir: FIXTURES,
+    disallowAutomaticSingleRunInference: true,
+};
+
 describe('the adorn/eslint plugin (DEC-132)', () => {
     it('every rule carries an ADN id, and every message is prefixed with it', () => {
         for (const [name, rule] of Object.entries(rules)) {
@@ -93,7 +105,7 @@ describe('the adorn/eslint plugin (DEC-132)', () => {
                     files: ['**/*.ts'],
                     languageOptions: {
                         parser: require('@typescript-eslint/parser'),
-                        parserOptions: {project: './tsconfig.json', tsconfigRootDir: FIXTURES},
+                        parserOptions: typedParserOptions,
                     },
                 },
                 configs.strict as never,
@@ -117,7 +129,7 @@ describe('the adorn/eslint plugin (DEC-132)', () => {
                     files: ['**/*.ts'],
                     languageOptions: {
                         parser: require('@typescript-eslint/parser'),
-                        parserOptions: {project: './tsconfig.json', tsconfigRootDir: FIXTURES},
+                        parserOptions: typedParserOptions,
                     },
                     linterOptions: {reportUnusedDisableDirectives: 'off'},
                 },
