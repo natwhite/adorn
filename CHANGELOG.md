@@ -155,6 +155,13 @@ All notable changes to this project are documented here. The format is based on
 
 ### Documentation
 
+- **The snapshot format tag is a format version** (DEC-135). `adorn.contract/1` names a contract format version,
+  never the adorn release that wrote it. 0.5.0 keeps `/1` and redefines it as the 0.5.0 shape: the only member change
+  since 0.4.0 is the optional `params[i].name`, so a 0.4.0 snapshot reads as one with no declared names; constructor
+  snapshots are also new. While `/1` is a draft its members may change between releases without a tag change; once
+  it is declared stable, any change to the member set or to a member's meaning (including a built-in descriptor
+  changing what it admits) moves the tag. adorn keeps readers for earlier format versions, so an importer branches
+  on the format version, never on the producer or the release.
 - **0.4.0 note on forwarding wrappers** (DEC-115, DEC-119). The 0.4.0 entries say a trailing `undefined` is not
   counted against the signature; precisely, the whole trailing run of explicit `undefined` arguments is left out.
   So an `(...args)` wrapper that forwards `inner(a, undefined, undefined)` to a one-parameter method or `contract()`

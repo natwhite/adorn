@@ -98,9 +98,8 @@ read them as unknown descriptors.
 ## Counts
 
 - 41 definitions: 34 value identities and 7 relation identities, matching the 41 `defineConstraint<` calls.
-- `docs/research/dotnet-port-research.md:305` and `:377` say "38 identities". That count predates at least
-  `defined` and `function` (DEC-117) or excludes some family; the spec should use the generated list, not a number
-  in prose (see S2 in the main document).
+- `docs/research/dotnet-port-research.md` said "38 identities" (`:262`, `:305`, `:377`); it now says 41. The spec
+  should still use the generated list, not a number in prose (see S2 in the main document).
 
 ## Capability summary
 
