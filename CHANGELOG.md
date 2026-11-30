@@ -103,6 +103,15 @@ All notable changes to this project are documented here. The format is based on
   `'construction-invariant-violation'`** (DEC-129, DEC-130). **Migration:** an exhaustive `switch` over either adds
   the new cases.
 
+- **A constructor snapshot carries `kind: 'constructor'`, and `contractDiff` refuses a constructor against a
+  function or method** (DEC-136) with a `TypeError`; two constructors diff as before. A function or method snapshot
+  has no `kind`. The format tag stays `adorn.contract/1`. **Migration:** diff a constructor snapshot only against
+  another constructor snapshot.
+- **The snapshot reader refuses a member it does not know** (DEC-136): `contractSnapshot(json)`, and `contractDiff`
+  on a stored side, throw a `TypeError` naming the member, at the top level and in a `params`, `requires`/`ensures`
+  or `trust` entry (`unknown member 'optinal'`). A snapshot adorn wrote reads unchanged. **Migration:** remove the
+  member, or correct its spelling, in a hand-written or edited snapshot.
+
 - **`toolSchemaForMethod` keys each property by the declared `@Name`, and throws for a projected parameter without
   one** (DEC-124), naming each position and the fix. A name read from the source was renamed by a minifier (to
   different letters per build), and `arg{i}` keys are gone. A position known only from the source text (an untyped
