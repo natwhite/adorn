@@ -14,6 +14,7 @@ import {
     RelationContracts as R,
     Requires,
 } from '../../index';
+import {declaresOwnConstructor} from '../../src/Adapters/legacy/FieldDecoratorFactory';
 import {fuzzClass, fuzzMethod, fuzzSequence} from './index';
 
 describe('fuzzMethod without a subject (DEC-130)', () => {
@@ -258,6 +259,98 @@ describe('fuzzMethod without a subject (DEC-130)', () => {
         expect(through.reason).toMatch(/Leaf inherits the contracted constructor of Base through Mid/);
     });
 
+    it('a subclass with a zero-parameter constructor of its own does not inherit the base band (DEC-138)', () => {
+        // `Sub.length` is 0, yet its constructor chooses the base's argument: the base @Ensures ties a field to
+        // Arg(0), which only holds for the argument the base actually received (10), not a generated one.
+        @Contract()
+        @Ensures(R.Equal(R.Result('b'), R.Arg(0)))
+        class Base {
+            b: number;
+            constructor(@Between(0, 100) b: number) {
+                this.b = b;
+            }
+        }
+        @Contract()
+        class Sub extends Base {
+            constructor() {
+                super(10);
+            }
+            @Enforce.greaterThanEqual(0) extra: number = 1;
+            get(@Between(0, 1) k: number): number {
+                return k;
+            }
+        }
+        expect(Sub.length).toBe(0);
+        const result = fuzzMethod({target: Sub, method: 'get', numRuns: 30, seed: 1});
+        expect(result.declined).toBe(false);
+        expect(result.passed).toBe(true);
+        expect(result.constructorCoverage).toEqual([]);
+        expect(fuzzSequence(Sub, {numRuns: 20, seed: 1}).passed).toBe(true);
+
+        // A plain class in between with its own `constructor() { super(42) }`: the leaf inherits nothing either.
+        class Mid extends Base {
+            constructor() {
+                super(42);
+            }
+        }
+        @Contract()
+        class Leaf extends Mid {
+            @Enforce.greaterThanEqual(0) extra: number = 1;
+            get(@Between(0, 1) k: number): number {
+                return k;
+            }
+        }
+        const through = fuzzMethod({target: Leaf, method: 'get', numRuns: 30, seed: 1});
+        expect(through.declined).toBe(false);
+        expect(through.passed).toBe(true);
+        expect(through.constructorCoverage).toEqual([]);
+    });
+
+    it('a rest-parameter constructor passing the base a bad value is a construction-crash (DEC-138)', () => {
+        @Contract()
+        class Base {
+            constructor(@Between(0, 100) readonly b: number) {}
+        }
+        @Contract()
+        class Sub extends Base {
+            constructor(...args: number[]) {
+                super(args[0] - 10);
+            }
+            @Enforce.greaterThanEqual(0) extra: number = 1;
+            get(@Between(0, 1) k: number): number {
+                return k;
+            }
+        }
+        const result = fuzzMethod({target: Sub, method: 'get', numRuns: 30, seed: 1});
+        expect(result.declined).toBe(false);
+        expect(result.finding?.type).toBe('construction-crash');
+        expect(result.finding?.message).toMatch(/Raised by the construction contract of Base \(params\)/);
+        expect(result.finding?.message).not.toMatch(/defect in adorn\/test/);
+    });
+
+    it('a constructor that only forwards its arguments still inherits the base band (DEC-138)', () => {
+        @Contract()
+        class Base {
+            constructor(@GreaterThanEqual(0) readonly b: number) {}
+        }
+        // The form a compiler writes for field initializers when a class has no constructor of its own.
+        @Contract()
+        class Sub extends Base {
+            constructor(...args: [number]) {
+                super(...args);
+                this.extra = 1;
+            }
+            @Enforce.greaterThanEqual(0) extra: number;
+            get(@Between(0, 1) k: number): number {
+                return k;
+            }
+        }
+        const result = fuzzMethod({target: Sub, method: 'get', numRuns: 20, seed: 1});
+        expect(result.declined).toBe(false);
+        expect(result.passed).toBe(true);
+        expect(result.constructorCoverage?.map(p => p.constraints)).toEqual([['min']]);
+    });
+
     it("a base class's @Ensures failing under a contracted subclass stays a postcondition-violation (S2)", () => {
         @Contract()
         @Ensures((self: {b: number}) => self.b < 50, 'b below 50')
@@ -386,5 +479,39 @@ describe('fuzzSequence without a subject (DEC-130)', () => {
         expect(result.declined).toBe(false);
         expect(result.passed).toBe(false);
         expect(result.finding?.constructorArgs).toEqual([0]);
+    });
+});
+
+describe('declaresOwnConstructor (DEC-138)', () => {
+    // Class sources built at run time, so their text is exactly what the scanner reads (no compiler in between).
+    const classOf = (source: string): Function => new Function(`return (${source});`)() as Function;
+
+    it.each([
+        ['class A { constructor(x) { this.x = x; } }', true],
+        ['class A extends Object { constructor() { super(10); } }', true],
+        ['class A extends Object { constructor(...args) { super(args[0] - 10); } }', true],
+        ['class A extends Object { constructor(x = 5) { super(x); } }', true],
+        ["class A extends Object { 'constructor'() { super(1); } }", true],
+        [
+            'class A extends Object { constructor() { /* forward */ super(...arguments); this.x = 1; } }',
+            false,
+        ],
+        ['class A extends Object { constructor(...rest) { super(...rest); this.x = 1; } }', false],
+        ['class A { x = 1; constructorish() { return 1; } }', false],
+        ['class A { static constructor() { return 1; } }', false],
+        ["class A { ['constructor']() { return 1; } }", false],
+        ['class A { m() { class B { constructor() {} } return B; } }', false],
+        ["class A { s = 'constructor() {'; }", false],
+    ])('%s -> %s', (source, expected) => {
+        expect(declaresOwnConstructor(classOf(source))).toBe(expected);
+    });
+
+    it('cannot tell from a source that is not class syntax', () => {
+        expect(
+            declaresOwnConstructor(function Legacy(this: {x: number}) {
+                this.x = 1;
+            }),
+        ).toBeUndefined();
+        expect(declaresOwnConstructor(Map)).toBeUndefined();
     });
 });
