@@ -39,10 +39,13 @@ const DOC_FILES = [
     'docs/contract-diff.md',
 ];
 
-// 1. Extract every adorn import statement from fenced ts/typescript code blocks (handles multi-line
-//    import lists and `import type`).
-const blockRe = /```(?:ts|typescript)\r?\n([\s\S]*?)```/g;
-const importRe = /^[ \t]*import\s+(?:type\s+)?[\s\S]*?from\s*['"](adorn(?:\/[\w-]+)?)['"];?/gm;
+// 1. Extract every adorn import statement from fenced ts/typescript and js/javascript/mjs/cjs code blocks
+//    (handles multi-line import lists and `import type`). The `adorn/eslint` config example is a js block.
+const blockRe = /```(?:ts|typescript|js|javascript|mjs|cjs)\r?\n([\s\S]*?)```/g;
+// The import clause may span lines but never crosses another `from '...'`, so a non-adorn import above an adorn one
+// (`import tseslint from 'typescript-eslint'`) is not swallowed into it.
+const importRe =
+    /^[ \t]*import\s+(?:type\s+)?(?:(?!\bfrom\s*['"])[\s\S])*?from\s*['"](adorn(?:\/[\w-]+)?)['"];?/gm;
 const imports = [];
 for (const rel of DOC_FILES) {
     const text = readFileSync(join(repo, rel), 'utf8');
@@ -61,6 +64,19 @@ const specifiers = [...new Set(imports.map(i => i.specifier))].sort();
 console.log(
     `Extracted ${imports.length} adorn import statement(s) across entry points: ${specifiers.join(', ')}`,
 );
+// Every published entry point is imported by at least one documented example, so a subpath whose guide example
+// lives in a fence this script does not read (as `adorn/eslint`'s js block once did) fails here, not silently.
+const {exports: exportMap} = JSON.parse(readFileSync(join(repo, 'package.json'), 'utf8'));
+const entryPoints = Object.keys(exportMap)
+    .filter(key => key !== './package.json')
+    .map(key => (key === '.' ? 'adorn' : `adorn/${key.slice(2)}`));
+const undocumented = entryPoints.filter(entry => !specifiers.includes(entry));
+if (undocumented.length > 0) {
+    console.error(
+        `No documented example imports ${undocumented.join(', ')}: extraction missed a fence, failing loudly.`,
+    );
+    process.exit(1);
+}
 
 // 2. Build dist, then pack the tarball. We never parse npm's stdout: the `prepare` lifecycle script
 //    prints to stdout during pack (even with --ignore-scripts on some npm versions), which would corrupt

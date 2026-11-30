@@ -8,7 +8,13 @@
 
 import * as ts from 'typescript';
 import * as adorn from '../index';
-import {flushContractDiagnostics, setContractDiagnosticsEnabled, setContractDiagnosticsSink} from '../index';
+import {
+    Enforce,
+    flushContractDiagnostics,
+    setContractDiagnosticsEnabled,
+    setContractDiagnosticsSink,
+    setEnforcementMode,
+} from '../index';
 import type {AdornDiagnostic} from '../index';
 
 const FIXTURE = `
@@ -38,6 +44,31 @@ export class Checked {
 
 export class Bare {
     @Enforce.greaterThanEqual(0) balance = 0;
+}
+
+@Contract()
+export class Frozen {
+    @Enforce.greaterThanEqual(0) x: number;
+    constructor(x: number) {
+        this.x = x;
+        Object.freeze(this);
+    }
+}
+
+@Contract()
+export abstract class Shape {
+    @Enforce.minLength(1) name!: string;
+}
+
+export class Circle extends Shape {
+    constructor() {
+        super();
+        this.name = 'circle';
+    }
+}
+
+export class Square extends Shape {
+    name = 'square';
 }
 `;
 
@@ -125,6 +156,45 @@ describe('field contracts under useDefineForClassFields (DEC-129)', () => {
         const bare = new fixture.Bare();
         bare.balance = -1;
         expect(bare.balance).toBe(-1);
+    });
+
+    it('a frozen instance holding an invalid value is refused, in production too', () => {
+        setEnforcementMode('production');
+        try {
+            expect(() => new fixture.Frozen(-1)).toThrow(
+                /Frozen\.x expected a number greater than or equal to 0/,
+            );
+            expect(new fixture.Frozen(1).x).toBe(1);
+        } finally {
+            setEnforcementMode('auto');
+        }
+        expect(() => new fixture.Frozen(-1)).toThrow(/Frozen\.x expected/);
+    });
+
+    it('a plain subclass assigns a declared base field after super() (DEC-137)', () => {
+        const circle = new fixture.Circle();
+        expect(circle.name).toBe('circle');
+        expect(() => {
+            circle.name = '';
+        }).toThrow(/Shape\.name expected/);
+        // The plain subclass's own field definition shadows the accessor again: not covered (no wrapper of its own).
+        const square = new fixture.Square();
+        expect(square.name).toBe('square');
+        square.name = '';
+        expect(square.name).toBe('');
+    });
+
+    it('reads a native field declaration at the class body level only (ADN0509)', async () => {
+        diagnostics = [];
+        const Minified = new Function('return class Minified{a=1;y}')() as Ctor;
+        Enforce.minLength(1)(Minified.prototype, 'y');
+        const Local = new Function(
+            "return class Local { m() { let y;\ny = 2;\nreturn y; } s = '}y;'; }",
+        )() as Ctor;
+        Enforce.minLength(1)(Local.prototype, 'y');
+        await Promise.resolve();
+        const reported = diagnostics.filter(d => d.code === 'ADN0509').map(d => d.message.split(':')[0]);
+        expect(reported).toEqual(['[adorn] Minified']);
     });
 
     it('under set semantics nothing is reported', async () => {

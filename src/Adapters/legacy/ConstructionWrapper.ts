@@ -25,6 +25,15 @@
  * only when it is the nearest wrapper at or above `new.target`: inside `new Sub()` (Sub contracted) the base wrapper
  * checks the base constructor's contract on the `super(...)` arguments and leaves the invariant to Sub's wrapper,
  * which checks every field on the chain once Sub's constructor has run.
+ *
+ * Under a plain (uncontracted) subclass the base wrapper is the nearest, but it runs as `super(...)` returns, before
+ * the subclass's constructor body and field initialisers, which may still assign a base field. So there it refuses
+ * only an established field holding an invalid value, and passes over one still `undefined` (DEC-137); an assignment
+ * the subclass makes later goes through the field's accessor, which checks the value. The subclass's own
+ * `@Contract()` restores the full invariant at the end of its constructor.
+ *
+ * A constructor that returns a different object (`return {...}`) hands that object to the wrapper as `this`: the
+ * class's field accessors are put on it and the invariant is read from it, as from an instance (DEC-137).
  */
 
 import {
@@ -146,7 +155,7 @@ export function buildConstructionWrapper(original: Function, plan: ConstructionP
                     if (violation instanceof ViolationError) {
                         observe(state, {...violation.facts, trust, blame: 'caller'}, violation);
                     }
-                    markConstructionBand(violation, 'params');
+                    markConstructionBand(violation, 'params', wrapper);
                     applyViolationPolicy(violation, callerSite);
                 }
             }
@@ -168,7 +177,7 @@ export function buildConstructionWrapper(original: Function, plan: ConstructionP
             {...clauseIdentity(outcome.failed), parameterIndex: RETURN_INDEX, trust, blame: 'caller'},
             error,
         );
-        markConstructionBand(error, 'requires');
+        markConstructionBand(error, 'requires', wrapper);
         applyViolationPolicy(error, callerSite);
     };
 
@@ -179,12 +188,16 @@ export function buildConstructionWrapper(original: Function, plan: ConstructionP
             try {
                 rearmInstanceFields(instance, prototype);
             } catch (error) {
-                markConstructionBand(error, 'invariant');
+                markConstructionBand(error, 'invariant', wrapper);
                 throw error;
             }
             if (shouldEnforce(POSTCONDITION_TRUST)) {
-                const failure = checkInstanceInvariant(instance, prototype);
-                if (failure) refuseInvariant(state, failure);
+                // Under a plain (uncontracted) subclass, `super(...)` is returning and the subclass's constructor has
+                // yet to run: it may still assign a base field, through the accessor, which checks the value. So only
+                // an established field is checked here (DEC-137); the subclass's own @Contract() checks the rest.
+                const plainSubclass = newTarget !== wrapper;
+                const failure = checkInstanceInvariant(instance, prototype, {establishedOnly: plainSubclass});
+                if (failure) refuseInvariant(state, failure, newTarget);
             }
         }
         if (posts.length > 0 && shouldEnforce(POSTCONDITION_TRUST)) {
@@ -201,7 +214,7 @@ export function buildConstructionWrapper(original: Function, plan: ConstructionP
                     },
                     error,
                 );
-                markConstructionBand(error, 'ensures');
+                markConstructionBand(error, 'ensures', wrapper);
                 applyViolationPolicy(error, calleeSite);
             }
         }
@@ -210,13 +223,20 @@ export function buildConstructionWrapper(original: Function, plan: ConstructionP
         }
     };
 
-    const refuseInvariant = (state: ConstructionState, failure: InvariantFailure) => {
+    const refuseInvariant = (state: ConstructionState, failure: InvariantFailure, newTarget: Function) => {
         const field = typeof failure.field === 'symbol' ? failure.field.toString() : String(failure.field);
         const expectation = failure.constraint.describe();
+        // The class being constructed, which is not this wrapper's class under a plain subclass (DEC-137). An
+        // unestablished field is refused only when this wrapper's class is the one constructed, so `site` names the
+        // most-derived class either way.
+        const site =
+            newTarget === wrapper
+                ? `${owner}.constructor`
+                : `${owner}.constructor (constructing ${ownerNameOf(newTarget)})`;
         const message = failure.unestablished
-            ? `Invariant Error: ${owner}.constructor did not establish field '${field}': expected ${expectation}, ` +
+            ? `Invariant Error: ${site} did not establish field '${field}': expected ${expectation}, ` +
               'but it is undefined. Assign it in the constructor, or mark it @Optional() (DEC-129).'
-            : `Invariant Error: ${owner}.constructor left field '${field}' invalid: expected ${expectation} but ` +
+            : `Invariant Error: ${site} left field '${field}' invalid: expected ${expectation} but ` +
               `received ${shouldDiscloseValue(failure.sensitive) ? String(failure.value) : REDACTED} (DEC-129).`;
         const error = new ViolationError(message, {
             constraint: failure.constraint.constraint,
@@ -227,7 +247,7 @@ export function buildConstructionWrapper(original: Function, plan: ConstructionP
             parameterIndex: RETURN_INDEX,
         });
         observe(state, {...error.facts, trust: POSTCONDITION_TRUST, blame: 'callee'}, error);
-        markConstructionBand(error, 'invariant');
+        markConstructionBand(error, 'invariant', wrapper);
         applyViolationPolicy(error, calleeSite);
     };
 

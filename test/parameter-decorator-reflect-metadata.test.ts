@@ -116,7 +116,9 @@ describe('core pipeline behaves identically on the Reflect.decorate branch', () 
 
     it('enforces constraints and passes valid calls through', () => {
         expect(task.test('0123456789', 500)).toBe('hello:0123456789:500');
-        expect(() => task.test('short', 500)).toThrow(/expected a string of length greater than 10/);
+        expect(() => task.test('short', 500)).toThrow(
+            /expected a string of length greater than or equal to 10/,
+        );
         expect(() => task.test('0123456789', 5)).toThrow(/expected a number greater than or equal to 100/);
     });
 
@@ -136,7 +138,7 @@ describe('core pipeline behaves identically on the Reflect.decorate branch', () 
         expect(message).toBe(
             "Value Error: Task.test(message, someNumber) parameter 'message' " +
                 // Value redacted by default (BUG-19); the signature/formatting is the subject here.
-                'expected a string of length greater than 10 but received [REDACTED] instead',
+                'expected a string of length greater than or equal to 10 but received [REDACTED] instead',
         );
     });
 
@@ -220,7 +222,9 @@ describe('__decorate / Object.defineProperty interaction on the Reflect.decorate
         expect(installed.length).toBe(1); // the original's arity (DEC-119)
         expect(installed.name).toBe('test');
         expect(installed.toString()).toContain('test(message)');
-        expect(() => new Task().test('short')).toThrow(/expected a string of length greater than 10/);
+        expect(() => new Task().test('short')).toThrow(
+            /expected a string of length greater than or equal to 10/,
+        );
     });
 
     it('never patches Object.defineProperty on this branch either (P1.4)', () => {

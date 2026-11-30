@@ -474,7 +474,7 @@ function validated(v: ContractSnapshot): ContractSnapshot {
  *   class (`@Contract()`) first: until then a default parameter's optionality is `'unknown'`.
  * - `contractSnapshot(Class, 'constructor')`: the constructor contract (DEC-130), with `arity` the constructor's
  *   signature, so adding a required constructor parameter diffs as breaking. The field invariant is not in it.
- *   It carries `kind: 'constructor'` (DEC-136).
+ *   It carries `kind: 'constructor'` (DEC-136). `(Class.prototype, 'constructor')` throws, naming this spelling.
  * - `contractSnapshot(snapshot)`: a snapshot, or its parsed JSON, checked and returned. A member the format does
  *   not define, at the top level or in a params, clause or trust entry, is refused by name (DEC-136).
  */
@@ -487,6 +487,17 @@ export function contractSnapshot(source: unknown, key?: MethodKey): ContractSnap
         // host: what the construction wrapper was installed with. An uncontracted constructor checks nothing.
         if (key === CONSTRUCTOR_KEY && typeof source === 'function') {
             return snapshotOfMethod(constructorHostOf(source as Function), key, 'constructor');
+        }
+        // `(Class.prototype, 'constructor')` names the class itself, not a method: read as a method it is an empty
+        // snapshot, and a diff of two of them is `compatible` across any constructor change. Refused, with the
+        // spelling that reads the constructor contract.
+        if (key === CONSTRUCTOR_KEY) {
+            const owner = (source as {constructor?: unknown}).constructor;
+            const name = typeof owner === 'function' && owner.name ? owner.name : 'Class';
+            throw new TypeError(
+                `contractSnapshot: the constructor contract is read from the class, not its prototype: ` +
+                    `contractSnapshot(${name}, 'constructor') (DEC-130).`,
+            );
         }
         return snapshotOfMethod(source as object, key);
     }

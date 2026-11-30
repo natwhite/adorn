@@ -382,7 +382,7 @@ describe('coexisting with parameter contracts', () => {
     it('enforces the parameter contract on the same class', () => {
         const task = new Task();
 
-        expect(() => task.run('abc')).toThrow(/length greater than 5/);
+        expect(() => task.run('abc')).toThrow(/length greater than or equal to 5/);
         expect(task.run('abcdef')).toBe('abcdef@1');
     });
 

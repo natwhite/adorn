@@ -2397,7 +2397,7 @@
     "paths": {
       "decorator": "A class built from the case: a constructor declaring one parameter per params slot, one parameter constraint per descriptor, @Optional() on an optional slot, @Requires and @Ensures on the class, a field decorator per field (with @Optional() for an optional one), and @Contract() (with extraArgs when the spec has it). The body assigns each listed field in order.",
       "spec": "The same class with no parameter decorators and no class clauses: the spec passed as @Contract({construction: spec}).",
-      "subclass": "The decorator class, extended by a plain subclass with an implicit constructor: new Sub(...args) gets the same verdict."
+      "subclass": "The decorator class, extended by a plain subclass with an implicit constructor: new Sub(...args) gets the same verdict, or the case's expectPlainSubclass where it has one. The base class's wrapper runs as super(...) returns, before the subclass constructor, so it does not refuse a field still undefined there (DEC-137)."
     },
     "encoding": "A field is a serialised descriptor or {descriptor, optional}. A body assigns [field, value] pairs, where {arg: i} is argument i; or throws. An ok verdict carries the instance as JSON. An invariant failure names its field and has no index.",
     "groups": [
@@ -2846,6 +2846,12 @@
                 }
               },
               "blame": "callee"
+            },
+            "expectPlainSubclass": {
+              "ok": true,
+              "value": {
+                "balance": 1
+              }
             }
           },
           {
@@ -2958,6 +2964,24 @@
                 "constraint": "minLength",
                 "params": {
                   "minLength": 3
+                }
+              },
+              "blame": "callee"
+            },
+            "expectPlainSubclass": {
+              "ok": false,
+              "band": "ensures",
+              "index": 0,
+              "facts": {
+                "constraint": "relation.compare",
+                "params": {
+                  "op": "eq",
+                  "left": {
+                    "ref": ["result", "balance"]
+                  },
+                  "right": {
+                    "ref": ["args", 0]
+                  }
                 }
               },
               "blame": "callee"

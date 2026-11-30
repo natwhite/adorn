@@ -89,7 +89,7 @@ describe('rendering the ported built-in constraints', () => {
             identity: 'minLength',
             kind: 'string',
             params: {minLength: 10},
-            expectation: 'a string of length greater than 10',
+            expectation: 'a string of length greater than or equal to 10',
         },
     ];
 
@@ -210,7 +210,7 @@ describe('a method with several parameters', () => {
                 '',
                 '| Parameter | Type | Constraint | Expectation |',
                 '| --- | --- | --- | --- |',
-                '| `message` (0) | `String` | `minLength` | a string of length greater than 10 |',
+                '| `message` (0) | `String` | `minLength` | a string of length greater than or equal to 10 |',
                 '| `count` (1) | `Number` | `min` | a number greater than or equal to 1 |',
                 '| `count` (1) | `Number` | `max` | a number less than or equal to 100 |',
                 '| `retries` (2) | `Number` | `greaterThan` | a number greater than 0 |',
@@ -391,7 +391,7 @@ describe('contracted fields', () => {
                 '',
                 '| Parameter | Type | Constraint | Expectation |',
                 '| --- | --- | --- | --- |',
-                '| `message` (0) | `String` | `minLength` | a string of length greater than 10 |',
+                '| `message` (0) | `String` | `minLength` | a string of length greater than or equal to 10 |',
                 '',
                 '### Fields',
                 '',
@@ -614,7 +614,7 @@ describe('walking the registry (DEC-011)', () => {
 
         expect(markdown).toContain('## Task');
         expect(markdown).toContain('### Task.send(message)');
-        expect(markdown).toContain('a string of length greater than 10');
+        expect(markdown).toContain('a string of length greater than or equal to 10');
     });
 
     it('accepts a title override', () => {

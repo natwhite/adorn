@@ -86,7 +86,7 @@ describe('BUG-14 — parameter names reach the registry from the real decorator 
         expect(thrown).toBe(
             "Value Error: Order.place(sku, quantity) parameter 'sku' " +
                 // Value redacted by default (BUG-19 / DEC-PII-1); the parameter naming is the subject here.
-                'expected a string of length greater than 3 but received [REDACTED] instead',
+                'expected a string of length greater than or equal to 3 but received [REDACTED] instead',
         );
     });
 

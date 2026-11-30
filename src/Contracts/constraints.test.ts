@@ -19,7 +19,7 @@ const legacy = {
     greaterThanEqual: (constraint: number, value: number) =>
         `Value Error: ${SIGNATURE} expected a number greater than or equal to ${constraint} but received ${value} instead`,
     stringMinLength: (constraint: number, value: string) =>
-        `Value Error: ${SIGNATURE} expected a string of length greater than ${constraint} but received '${value}' instead`,
+        `Value Error: ${SIGNATURE} expected a string of length greater than or equal to ${constraint} but received '${value}' instead`,
 };
 
 // These fixtures pin the message *wording* — the `legacy.*` strings include the received value. Since
@@ -856,13 +856,22 @@ describe('projection readiness', () => {
             'between: expects a number between 1 and 10 (inclusive)',
             'integer: expects an integer',
             'multipleOf: expects a multiple of 3',
-            'minLength: expects a string of length greater than 3',
+            'minLength: expects a string of length greater than or equal to 3',
             'maxLength: expects a string of length less than or equal to 8',
             'notEmpty: expects a non-empty string',
             'matches: expects a string matching /^a+$/',
             'email: expects an email address',
             'url: expects a URL using http or https',
         ]);
+    });
+});
+
+describe('minLength states the boundary it enforces (DEC-137)', () => {
+    it('is inclusive, and says so', () => {
+        const d = MinLength(3);
+        expect(d.describe()).toBe('a string of length greater than or equal to 3');
+        expect(d.predicate('abc')).toBe(true);
+        expect(d.predicate('ab')).toBe(false);
     });
 });
 

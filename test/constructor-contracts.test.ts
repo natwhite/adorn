@@ -23,10 +23,12 @@ import {
     setAssertEnforcement,
     setContractDiagnosticsEnabled,
     setContractDiagnosticsSink,
+    setEnforcementMode,
     setObservationSink,
     StringMinLength,
 } from '../index';
-import {getContractedClasses} from '../introspection';
+import type {AdornDiagnostic} from '../index';
+import {getContractedClasses, parameterNameOf} from '../introspection';
 import type {ObservationEvent} from '../observe';
 import {
     CONSTRUCTOR_KEY,
@@ -276,7 +278,7 @@ describe('the field invariant at construction (DEC-129)', () => {
         const error = thrown(() => new Forgetful(1));
         expect(error.message).toBe(
             "Invariant Error: Forgetful.constructor did not establish field 'owner': expected a string of length " +
-                'greater than 3, but it is undefined. Assign it in the constructor, or mark it @Optional() (DEC-129).',
+                'greater than or equal to 3, but it is undefined. Assign it in the constructor, or mark it @Optional() (DEC-129).',
         );
         expect(constructionBandOf(error)).toBe('invariant');
     });
@@ -413,6 +415,80 @@ describe('inheritance (DEC-127)', () => {
         expect(() => make(Plain, '')).toThrow(/Base\.constructor\(tag\) parameter 'tag'/);
     });
 
+    describe('a plain subclass establishes a base field after super() (DEC-137)', () => {
+        @Contract()
+        abstract class Shape {
+            @Enforce.minLength(1) name!: string;
+        }
+        class Circle extends Shape {
+            constructor() {
+                super();
+                this.name = 'circle';
+            }
+        }
+        class Square extends Shape {
+            name = 'square';
+        }
+        class Blank extends Shape {
+            constructor(name: string) {
+                super();
+                this.name = name;
+            }
+        }
+
+        it.each(['development', 'production'] as const)('in %s mode', mode => {
+            setEnforcementMode(mode);
+            try {
+                expect(new Circle().name).toBe('circle');
+                expect(new Square().name).toBe('square');
+            } finally {
+                setEnforcementMode('auto');
+            }
+        });
+
+        it('the value the subclass assigns is still checked, on assignment', () => {
+            expect(() => new Blank('')).toThrow(
+                /Shape\.name expected a string of length greater than or equal to 1/,
+            );
+            const circle = new Circle();
+            expect(() => {
+                circle.name = '';
+            }).toThrow(/Shape\.name expected/);
+        });
+
+        it('a field the base established with an invalid value is refused, naming the class constructed', () => {
+            @Contract()
+            class Odd {
+                @Enforce.greaterThanEqual(0) x!: number;
+                constructor() {
+                    // An own accessor adorn did not install: no assignment reaches the field's check.
+                    Object.defineProperty(this, 'x', {get: () => -7, configurable: true, enumerable: true});
+                }
+            }
+            class Leaf extends Odd {}
+            expect(() => new Leaf()).toThrow(
+                "Invariant Error: Odd.constructor (constructing Leaf) left field 'x' invalid: expected a number " +
+                    'greater than or equal to 0 but received [REDACTED] (DEC-129).',
+            );
+            expect(() => new Odd()).toThrow(/^Invariant Error: Odd\.constructor left field 'x' invalid/);
+        });
+
+        it("the subclass's own @Contract() checks the base field at the end of its constructor", () => {
+            @Contract()
+            class Forgot extends Shape {
+                constructor() {
+                    super();
+                }
+            }
+            expect(() => new Forgot()).toThrow(
+                /^Invariant Error: Forgot\.constructor did not establish field 'name'/,
+            );
+            class PlainForgot extends Shape {}
+            // Not refused: the base wrapper runs before the subclass constructor could assign it.
+            expect(new PlainForgot().name).toBeUndefined();
+        });
+    });
+
     it('a constructor contract is not inherited (a subclass constructor is a new signature)', () => {
         @Contract()
         class Free extends Base {
@@ -538,6 +614,23 @@ describe('markers on constructor parameters share one site (DEC-128)', () => {
         expect(getParameterSensitivity(host, CONSTRUCTOR_KEY, 0)).toEqual({level: 'sensitive'});
     });
 
+    it("parameterNameOf(Class, 'constructor', i) reads the constructor band (DEC-128)", () => {
+        @Contract()
+        class Labelled {
+            constructor(
+                @Name('label') @NotEmpty() readonly a: string,
+                @GreaterThanEqual(0) readonly count: number,
+            ) {}
+        }
+        expect(parameterNameOf(Labelled, CONSTRUCTOR_KEY, 0)).toEqual({name: 'label', source: 'declared'});
+        expect(parameterNameOf(Labelled, CONSTRUCTOR_KEY, 1)).toEqual({name: 'count', source: 'parsed'});
+        expect(parameterNameOf(Labelled, CONSTRUCTOR_KEY, 2)).toBeUndefined();
+        class Bare {
+            constructor(readonly a: string) {}
+        }
+        expect(parameterNameOf(Bare, CONSTRUCTOR_KEY, 0)).toBeUndefined();
+    });
+
     it('a marker alone does not type a constructor parameter', () => {
         expect(() => {
             @Contract()
@@ -565,5 +658,55 @@ describe('markers on constructor parameters share one site (DEC-128)', () => {
         expect(messages.join('\n')).toMatch(
             /Contracts on Forgot are NOT being enforced[\s\S]*declared on: constructor/,
         );
+    });
+});
+
+describe('construction the wrapper cannot see or reshapes (DEC-137)', () => {
+    it('reports a static initialiser that constructed the class before @Contract() wrapped it (ADN0510)', () => {
+        const seen: AdornDiagnostic[] = [];
+        setContractDiagnosticsEnabled(true);
+        setContractDiagnosticsSink((_message, diagnostic) => seen.push(diagnostic));
+        try {
+            @Contract()
+            class Acc {
+                static DEFAULT: Acc = new Acc(-5);
+                static ALL: Acc[] = [new Acc(1)];
+                static LIMIT = 3;
+                constructor(@GreaterThanEqual(0) readonly opening: number) {}
+            }
+            // Constructed by the class as written: nothing was checked.
+            expect(Acc.DEFAULT.opening).toBe(-5);
+            expect(() => new Acc(-5)).toThrow(/Acc\.constructor\(opening\) parameter 'opening'/);
+            @Contract()
+            class Fine {
+                constructor(@GreaterThanEqual(0) readonly opening: number) {}
+            }
+            void Fine;
+        } finally {
+            setContractDiagnosticsSink(null);
+            setContractDiagnosticsEnabled(false);
+        }
+        const early = seen.filter(d => d.code === 'ADN0510');
+        expect(early).toHaveLength(1);
+        expect(early[0].message).toMatch(
+            /^\[adorn\] Acc: static 'DEFAULT', 'ALL' holds an instance constructed while the class body was evaluated/,
+        );
+        expect(early[0].message).toMatch(/Acc\.DEFAULT = new Acc\(\.\.\.\)/);
+    });
+
+    it('a constructor that returns another object has the class field rules applied to that object', () => {
+        @Contract()
+        class Ret {
+            @Enforce.greaterThanEqual(0) x!: number;
+            constructor(@GreaterThanEqual(0) a: number) {
+                return {x: a - 2} as unknown as Ret;
+            }
+        }
+        expect(() => new Ret(1)).toThrow(/Ret\.x expected a number greater than or equal to 0/);
+        const made = new Ret(3);
+        expect(made).not.toBeInstanceOf(Ret);
+        expect(() => {
+            made.x = -1;
+        }).toThrow(/Ret\.x expected/);
     });
 });

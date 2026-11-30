@@ -14,7 +14,7 @@ import {globalSlot} from './singletons';
 
 /**
  * The stable code of a development diagnostic (DEC-131). Codes share the `ADN` catalogue the build-time lint
- * (`adorn/eslint`) and the .NET analyzers use, so one id names one problem wherever it is found:
+ * (`adorn/eslint`) uses, and that a planned .NET analyzer set is to share, so one id names one problem wherever it is found:
  *
  * - `ADN0001`: a parameter of a contracted method has no type (a defaulted or rest parameter past the signature).
  * - `ADN0002`: an unsatisfiable constraint stack (a container stacked with a primitive enum/const).
@@ -24,11 +24,13 @@ import {globalSlot} from './singletons';
  * - `ADN0508`: a parameter decorator on a rest parameter, which types only the first argument it collects (DEC-119).
  * - `ADN0509`: a contracted class field defined with [[Define]] semantics on a class no construction wrapper covers,
  *   so the field contract is bypassed on every instance (DEC-129).
+ * - `ADN0510`: a static of a `@Contract()` class holds an instance its static initialiser or static block constructed
+ *   before the construction wrapper was installed, so nothing was checked at that construction (DEC-137).
  *
  * The message text is unchanged by the code and stays free text; a host routes or counts by `code`.
  */
 export type DiagnosticCode =
-    'ADN0001' | 'ADN0002' | 'ADN0502' | 'ADN0503' | 'ADN0507' | 'ADN0508' | 'ADN0509';
+    'ADN0001' | 'ADN0002' | 'ADN0502' | 'ADN0503' | 'ADN0507' | 'ADN0508' | 'ADN0509' | 'ADN0510';
 
 /** A development diagnostic as data: its stable {@link DiagnosticCode} and its human-readable message. */
 export interface AdornDiagnostic {

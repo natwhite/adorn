@@ -35,11 +35,22 @@ export interface InvariantFailure {
 /** The band of a construction a refusal came from (DEC-127): what the fuzzer reads to tell a refusal from a defect. */
 export type ConstructionBand = 'params' | 'requires' | 'invariant' | 'ensures';
 
-const bandOfError = new WeakMap<object, ConstructionBand>();
+interface ConstructionTag {
+    readonly band: ConstructionBand;
+    /** The construction wrapper that raised the error. */
+    readonly raisedBy: Function;
+}
 
-/** Tag an error the construction wrapper raised with its band (DEC-127). Package-internal. */
-export function markConstructionBand(error: unknown, band: ConstructionBand): void {
-    if (error !== null && typeof error === 'object') bandOfError.set(error, band);
+const tagOfError = new WeakMap<object, ConstructionTag>();
+
+/**
+ * Tag an error the construction wrapper `raisedBy` raised with its band (DEC-127). Package-internal. The first tag
+ * stands: an error a nested construction raised keeps the wrapper that raised it as it passes through another.
+ */
+export function markConstructionBand(error: unknown, band: ConstructionBand, raisedBy: Function): void {
+    if (error !== null && typeof error === 'object' && !tagOfError.has(error)) {
+        tagOfError.set(error, {band, raisedBy});
+    }
 }
 
 /**
@@ -47,18 +58,35 @@ export function markConstructionBand(error: unknown, band: ConstructionBand): vo
  * throw included). Package-internal: `adorn/test` reads it to classify a construction failure.
  */
 export function constructionBandOf(error: unknown): ConstructionBand | undefined {
-    return error !== null && typeof error === 'object' ? bandOfError.get(error) : undefined;
+    return error !== null && typeof error === 'object' ? tagOfError.get(error)?.band : undefined;
+}
+
+/**
+ * The construction wrapper that raised `error`, or `undefined` when no wrapper did. Package-internal: `adorn/test`
+ * reads it so a refusal raised by another class's wrapper (a base class refusing `super(...)` arguments, a nested
+ * `new Child(...)` in the body) is a finding against the class, not a generator defect.
+ */
+export function constructionRaiserOf(error: unknown): Function | undefined {
+    return error !== null && typeof error === 'object' ? tagOfError.get(error)?.raisedBy : undefined;
 }
 
 /**
  * The first field of `instance` that breaks the invariant read from `owner` (a prototype: the class whose effective
  * field contracts apply), or `undefined` when every one holds. Fields are visited in the registry's order (the
  * class's own first, then inherited ones), each against its constraints base-most first.
+ *
+ * With `establishedOnly`, a field holding `undefined` is passed over: the base wrapper of a plain subclass checks
+ * only what is established when `super(...)` returns, because the subclass's constructor has yet to run (DEC-137).
  */
-export function checkInstanceInvariant(instance: object, owner: object): InvariantFailure | undefined {
+export function checkInstanceInvariant(
+    instance: object,
+    owner: object,
+    options?: {readonly establishedOnly?: boolean},
+): InvariantFailure | undefined {
+    const establishedOnly = options?.establishedOnly === true;
     for (const field of getEffectiveFieldKeys(owner)) {
         const value = (instance as Record<FieldKey, unknown>)[field];
-        if (value === undefined && getEffectiveFieldOptional(owner, field)) continue;
+        if (value === undefined && (establishedOnly || getEffectiveFieldOptional(owner, field))) continue;
         for (const constraint of getEffectiveFieldConstraints(owner, field)) {
             if (constraint.predicate(value)) continue;
             return {

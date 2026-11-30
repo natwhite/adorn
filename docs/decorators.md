@@ -102,8 +102,7 @@ A build-time linter that cross-checks the two is a plausible future, but is not 
 - **`@Contract()` may return a subclass** (DEC-127). When there is something to check at construction (a
   constructor contract or an instance field contract) the class name is bound to a validating subclass, so
   `Class.prototype` is the subclass's and the original is its parent. `instanceof`, `name`, `length`,
-  `a.constructor === Class` and `design:paramtypes` are kept. `installContracts(Class)` returns the class to use.
-  See [Constructor contracts](#constructor-contracts).
+  `a.constructor === Class` and `design:paramtypes` are kept. See [Constructor contracts](#constructor-contracts).
 - **A `static #private` member blocks a class decorator** (TS18036 — TypeScript's own limitation, though the
   error blames the decorator). Move the static private to module scope, or use `@Validate()` per method.
   Instance `#private` members are fine.
@@ -242,8 +241,17 @@ class Account {
   one written above it would run after the install, and is refused.
 - **Inheritance:** a constructor contract is not inherited (a subclass constructor is a new signature). The base
   class's contract still checks the arguments its constructor receives through `super(...)`. The invariant is
-  checked once, at the end of the most-derived contracted constructor, over every field on the chain; a plain
-  subclass of a contracted class gets its own fields checked at construction only with `@Contract()` of its own.
+  checked once, at the end of the most-derived contracted constructor, over every field on the chain. Under a plain
+  (uncontracted) subclass the base class's check runs as `super(...)` returns, before the subclass's constructor, so
+  it refuses an established base field holding an invalid value but not one still `undefined`: the subclass may
+  assign it after `super()`, through the field's accessor, which checks the value (DEC-137). A plain subclass's own
+  fields, and a base field it never assigns, are checked at construction only with `@Contract()` on the subclass.
+- **Statics built in the class body are not checked** (DEC-137). A static initialiser or `static {}` block runs
+  before `@Contract()` replaces the class binding, so `static DEFAULT = new Account(-5)` constructs the class as
+  written. adorn reports it as development diagnostic `ADN0510` (an instance of the class held by a static, directly
+  or in an array); construct it after the class declaration, or lazily in a static getter.
+- **A constructor that returns another object** (`return {...}`) gets the class's field rules on that object: the
+  accessors are put on it and the invariant reads it (DEC-137).
 - **Opting out:** `@Contract({construction: 'none'})` keeps the class as written (no subclass, nothing checked at
   `new`), for a framework that keys on class identity. It is refused when the constructor is contracted; validate
   construction with a `static of(...)` decorated with `@Validate()` instead.
@@ -544,6 +552,23 @@ possible); `setObservationVerbosity`, `setValueDisclosure` / `getValueDisclosure
 > the `*Contracts` descriptors, and `Verify.check` — is pure and carries no ambient state, so it is
 > concurrency-safe regardless.
 
+## Development diagnostics
+
+A development diagnostic is a warning, never a refusal: it is off under `NODE_ENV=production` and with
+`setContractDiagnosticsEnabled(false)`, and it reaches the sink with a stable code as data
+(`setContractDiagnosticsSink((message, {code}) => ...)`, DEC-131). The `adorn/eslint` rules share the catalogue
+([Add-ons](add-ons.md#adorneslint--build-time-contract-lint)).
+
+| Code | Reported when |
+| --- | --- |
+| `ADN0001` | a parameter of a contracted method has no type: an untyped defaulted or rest parameter past the signature |
+| `ADN0002` | a constraint stack no value can satisfy (a container stacked with a primitive enum or const), on the installer and on `toolSchemaFrom` |
+| `ADN0502` | a `contract()` required slot that a defaulted parameter's default can never reach |
+| `ADN0503` | parameter constraints or clauses on a class no `@Contract()` or `@Validate()` installs |
+| `ADN0507` | a `@Telemetry` opt-in on a value `@Sensitive` vetoes (the value stays redacted) |
+| `ADN0508` | a parameter decorator on a rest parameter, which types only the first argument it collects |
+| `ADN0509` | a contracted class field defined with [[Define]] semantics on a class no construction wrapper covers |
+| `ADN0510` | a static of a `@Contract()` class holds an instance the class body constructed before the wrapper existed |
 ## Known limitations
 
 - **A name read from source is a label, never a key** (DEC-123). Without `@Name`, a parameter is labelled by the name
@@ -560,7 +585,10 @@ possible); `setObservationVerbosity`, `setValueDisclosure` / `getValueDisclosure
   the subclass, and a `static #private` member cannot be read through it (TypeScript refuses that combination
   anyway, TS18036). `@Contract({construction: 'none'})` keeps the class as written.
 - **Field contracts without `@Contract()` under define semantics** are not checked (DEC-129, `ADN0509`); see
-  [Field constraints](#field-constraints).
+  [Field constraints](#field-constraints). This includes a plain subclass that redeclares or initialises a contracted
+  base field (`name = 'square'`): its own definition shadows the accessor again. Put `@Contract()` on the subclass.
+- **An instance a static initialiser constructs** is not checked (DEC-137, `ADN0510`); see
+  [Constructor contracts](#constructor-contracts).
 - **The `@Sensitive` primitive-parameter gap is permanent.** `transfer(ssn: string)` must be marked on the
   parameter; JavaScript's value semantics destroy the link to a `@Sensitive` field. A method *return* likewise
   can't be directly `@Sensitive`; `@Telemetry.result()` gives the opt-in half, the veto half needs class-level

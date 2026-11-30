@@ -468,6 +468,11 @@ export function findCallFindings(
         const target = isRestTarget ? last : params[i];
         if (!target || !ts.isParameter(target)) continue;
 
+        // A receiving parameter marked @Sensitive is redacted by every adorn emitter it reaches (and a
+        // @Telemetry opt-in on it is vetoed, ADN0507): the fix the leak message names. Neither a leak nor a
+        // flow out of adorn's scope.
+        if (isSensitiveMarked(target)) continue;
+
         const sink = classifySink(target);
         if (sink.sink) {
             findings.push({

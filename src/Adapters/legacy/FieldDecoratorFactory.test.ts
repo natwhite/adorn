@@ -249,7 +249,7 @@ describe('the accessor — BUG-1', () => {
             widget.label = 'ab';
         }).toThrow(
             // Value redacted by default (BUG-19); this test pins the field naming in the message.
-            'Value Error: Widget.label expected a string of length greater than 3 but received [REDACTED] instead',
+            'Value Error: Widget.label expected a string of length greater than or equal to 3 but received [REDACTED] instead',
         );
     });
 

@@ -90,7 +90,7 @@ import {REDACTED, shouldDiscloseValue} from '../../src/Core/redaction';
 import {captureOldState} from '../../src/Core/prestate';
 import {parameterNameOf} from '../../src/Core/parameterNames';
 // The class invariant (DEC-129): the one checker the construction wrapper and both fuzz drivers run.
-import {checkInstanceInvariant, constructionBandOf} from '../../src/Core/invariants';
+import {checkInstanceInvariant, constructionBandOf, constructionRaiserOf} from '../../src/Core/invariants';
 // The assert-trust gate — read/restored around a postcondition-mode run so the driver can obtain the
 // settled return value to check it independently. See the header note ("How the settled value ...").
 import {getAssertEnforcement, setAssertEnforcement} from '../../src/Core/Configuration';
@@ -1648,7 +1648,7 @@ export function planConstruction(
         try {
             instance = new ctor(...args);
         } catch (error) {
-            throw constructionFailureOf(className, error);
+            throw constructionFailureOf(target, className, error);
         }
         // The oracle's own check (DEC-034): a postcondition-mode run suppresses the wrapper's assert checks.
         const failure = checkInstanceInvariant(instance, owner);
@@ -1684,10 +1684,24 @@ export function planConstruction(
     };
 }
 
-/** Classify a throw from `new` (DEC-130) by the band the construction wrapper raised it in. */
-function constructionFailureOf(className: string, error: unknown): ConstructionFailure {
+/**
+ * Classify a throw from `new` (DEC-130) by the band the construction wrapper raised it in. Only `target`'s own
+ * wrapper refusing the generated arguments is a generator defect: a refusal another wrapper raised (a base class
+ * refusing the arguments the subclass passes to `super(...)`, a contracted class the body constructs) is the class's
+ * own bug, reported as a `construction-crash`.
+ */
+function constructionFailureOf(target: Function, className: string, error: unknown): ConstructionFailure {
     const band = constructionBandOf(error);
     const message = error instanceof Error ? error.message : String(error);
+    const raisedBy = constructionRaiserOf(error);
+    if (raisedBy !== undefined && raisedBy !== target && band !== undefined) {
+        return new ConstructionFailure(false, {
+            type: 'construction-crash',
+            message:
+                `${className}.constructor threw: ${message}. Raised by the construction contract of ` +
+                `${raisedBy.name || '(anonymous class)'} (${band}), not ${className}'s own.`,
+        });
+    }
     if (band === 'params' || band === 'requires') {
         return new ConstructionFailure(true, {
             type: 'construction-crash',

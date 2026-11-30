@@ -523,11 +523,9 @@ export const minLengthConstraint = defineConstraint<MinLengthParams, string>({
     kind: 'string',
     constraint: 'minLength',
     derive: atLeastLength,
-    // Wording preserved verbatim from the original closure. It says "greater than" while the check
-    // is inclusive — inaccurate, and now inconsistent with `maxLength` below, but every existing
-    // error string is pinned by a parity test and message rework belongs to P3.1. Changing it here
-    // would be the same kind of smuggled behaviour change P1.0 refused to make to the predicates.
-    describe: params => `a string of length greater than ${params.minLength}`,
+    // Inclusive, as the check is (`minLength(3)` accepts `'abc'`), and worded as `maxLength` below is. The 0.4.0
+    // wording, "greater than", said the opposite of the boundary the predicate draws (DEC-137).
+    describe: params => `a string of length greater than or equal to ${params.minLength}`,
     schema: params => ({type: 'string', minLength: params.minLength}),
 });
 

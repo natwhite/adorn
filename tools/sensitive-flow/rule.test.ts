@@ -103,6 +103,21 @@ describe('rule — no-sensitive-to-adorn-sink (report-only adapter)', () => {
         expect(reports).toHaveLength(0);
     });
 
+    it('does not report a @Sensitive value reaching a receiving parameter marked @Sensitive (the fix it names)', () => {
+        const marked = `
+function Sensitive(): any { return () => {}; }
+function Log(): any { return () => {}; }
+class Customer { @Sensitive() ssn: string = ''; }
+class Audit { @Log() write(@Sensitive() entry: string): void { void entry; } }
+`;
+        expect(runRule(`${marked}\nfunction h(c: Customer, a: Audit): void { a.write(c.ssn); }`)).toEqual([]);
+        // The same call into the unmarked receiver is still reported.
+        const unmarked = marked.replace('@Sensitive() entry', 'entry');
+        const reports = runRule(`${unmarked}\nfunction h(c: Customer, a: Audit): void { a.write(c.ssn); }`);
+        expect(reports).toHaveLength(1);
+        expect(reports[0].data?.source).toBe('Customer.ssn');
+    });
+
     it('is report-only: declares no fixer', () => {
         expect(noSensitiveToAdornSink.meta.fixable).toBeUndefined();
     });
