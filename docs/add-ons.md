@@ -175,8 +175,11 @@ A step may change, and read outside its inputs, only the world its contract decl
 enforces the set: `contract({effects})` or `@Effects([...])`, each capability `{world, access, scope}` in the
 vocabulary of Hence's `hence.contract/0` file (`files`, `clock`, `randomness`, `environment`, `network`,
 `observability`, ...; `read`, `write`, `create`, `delete`, `send`, `receive`; `{paths: ['results/**']}` or
-`{unscoped: '<why>'}`). A step reaches the world only through a capability bag its caller passes as an argument;
-each use is checked against the declaration, and a use outside it fails the `effects` band, blamed on the callee.
+`{unscoped: '<why>'}`). A step reaches the world through a capability bag its caller passes as a direct argument;
+each use is checked against the declaration, and a use outside it fails the `effects` band, blamed on the callee. A
+bag (or one of its members) found anywhere else in the call (inside an options object, an array or a Map, or in a
+field of `this`, such as a constructor-injected `this.caps`) cannot be guarded, so the call fails the `effects` band
+before it runs (`unguardedCapability`, DEC-142): pass the bag as its own argument.
 This add-on supplies the Node capabilities and a reader of a Hence contract file. It has no dependency.
 
 ```ts
@@ -197,18 +200,33 @@ save(nodeCapabilities({files: {root: process.cwd()}})); // passes
 ```
 
 - **What is checked.** Writes semantics: a write to an undeclared place fails even if it writes back what was there;
-  `write` (changing a file that exists) does not give `create` (making one). File scopes match the resolved real path
-  (links and junctions resolved first) against glob patterns under the files capability's root; a path outside the
-  root is outside every scope. A use still pending when the step settles did not finish in it, and fails. A refusal
-  the step catches still fails the call.
+  `write` (changing a file that exists) does not give `create` (making one), and each is done in the mode judged, so
+  a second concurrent create of one file fails rather than overwrite it. File scopes match the resolved real path
+  (links and junctions resolved first) against glob patterns under the files capability's root; a delete is judged
+  by the entry it takes away (a link is its own place, not its target's). A path outside the root is outside every
+  scope, `unscoped` included: `unscoped` means anywhere under the root of the files capability the caller passed,
+  never beyond it. The Node capability refuses a write through a file with more than one name (a hard link: some
+  name may lie outside the scope) and, on Windows, a path naming an alternate data stream (`notes.txt:x.log`); those
+  refusals throw from the use, so the step fails in the body, and nothing is written. A network request does not
+  follow a redirect: the 3xx comes back with `location`, and following it is a new request, checked against the
+  declared hosts (an IPv6 host is written `[::1]` or `::1`, with or without a port). On Windows, environment
+  variable names are matched without case. Preconditions and `old` captures receive the guarded bag, so their uses
+  are judged too. A use still pending when the step settles did not finish in it, and fails; a use after it settled
+  (a returned generator or closure that is called later) is refused. A refusal the step catches still fails the call.
 - **Reaction and verdict.** The default policy refuses the use (it is not done) and throws; `'warn'` or a suppressing
   handler lets it go ahead, logged, and `contract.checked` still reports `band: 'effects'`. The band runs at every
   trust level: production mode and `disableGuardEnforcement()` do not strip it.
 - **Declaring.** `effects: []` claims the step has no effects. An absent `effects` states nothing: nothing is
   checked, and the snapshot (`adorn.contract/1`, which gains an `effects` member) does not claim the set is empty.
 - **A Hence contract.** `henceContractEffects(JSON.parse(text))` reads the capabilities of a `hence.contract/0`
-  file, so `contract({params, effects: henceContractEffects(file)}, step)` enforces exactly what Hence states.
+  file, so `contract({params, effects: henceContractEffects(file)}, step)` enforces the worlds, access and scopes
+  Hence states, as narrowed above (an `unscoped` files capability stays under the root). It refuses what Hence's own
+  reader refuses about a capability's `kind` and `order`: an unknown value, or a `read` that gives `write`,
+  `create`, `delete` or `run` (`kind-disagrees-access`). Worlds the bag has no capability for (`rows`, `programs`,
+  `secrets`, ...) can be declared but nothing exercises them.
 - **What is not seen.** A step that reaches the world without the bag (importing `fs`, calling `Date.now` or
   `fetch`, `eval`, a dynamic `import()`) is not seen here; closing those channels is a lint's job, and a step that
   holds such an escape hatch has an unknown effect set, never an empty one. A bag must come from `capabilities()` or
-  `nodeCapabilities()`: a plain object is not recognised.
+  `nodeCapabilities()`: a plain object is not recognised. A bag reached through a closure, a module variable, a
+  getter, a WeakMap or a private `#field` is not seen either; the search of the arguments and `this` stops after
+  100,000 objects and then fails the call rather than guess.
