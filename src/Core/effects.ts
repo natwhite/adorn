@@ -15,7 +15,9 @@
  * (DEC-027, the 5/5 boundary failures), and adorn reads the clock itself. A step reaches the world through a
  * capability bag (`files`, `clock`, `randomness`, `environment`, `network`, `observability`) its caller passes as an
  * argument, made with {@link capabilities}. Each call gets its own guarded copy of every bag argument, which checks
- * each use against the declared set before doing it, and logs it. A use outside the set is a violation of the
+ * each use against the declared set before doing it, and logs it; the guard is in place before the preconditions and
+ * `old` captures run. A bag, or a member of one, reachable from the arguments or `this` other than as a direct
+ * argument cannot be guarded, so the call fails before it runs (DEC-142). A use outside the set is a violation of the
  * `effects` band, blamed on the callee, with writes semantics: a write to an undeclared place is a violation even when
  * it writes back what was there. A use still pending when the call settles did not finish in the step, and is a
  * violation too. Code that reaches the world without a capability (an `import 'fs'`) is not seen: closing those
@@ -286,29 +288,67 @@ function glob(pattern: string): RegExp {
     return compiled;
 }
 
+/**
+ * A host as `{host, port}`: `host` lower-cased, an IPv6 address in brackets as a URL writes it (`[::1]`), `port`
+ * absent when none is given. A bracketed address may carry a port (`[::1]:8080`); an unbracketed one with more than
+ * one `:` is an IPv6 address without a port (`::1`) (DEC-142).
+ */
+function splitHost(text: string): {readonly host: string; readonly port?: string} {
+    const s = text.toLowerCase();
+    if (s.startsWith('[')) {
+        const close = s.indexOf(']');
+        if (close !== -1) {
+            const rest = s.slice(close + 1);
+            const host = ipv6(s.slice(0, close + 1));
+            return rest.startsWith(':') ? {host, port: rest.slice(1)} : {host};
+        }
+    }
+    const colons = s.split(':').length - 1;
+    if (colons > 1) return {host: ipv6(`[${s}]`)};
+    if (colons === 1) {
+        const colon = s.indexOf(':');
+        return {host: s.slice(0, colon), port: s.slice(colon + 1)};
+    }
+    return {host: s};
+}
+
+/** An IPv6 address in the form a URL gives it (`[0:0:0:0:0:0:0:1]` is `[::1]`), or as written when it is not one. */
+function ipv6(bracketed: string): string {
+    try {
+        return new URL(`http://${bracketed}/`).hostname;
+    } catch {
+        return bracketed;
+    }
+}
+
 /** Whether a declared host (`host` or `host:port`) reaches the place `host:port` (or `host` when no port is known). */
 function hostMatches(declared: string, place: string): boolean {
-    const d = declared.toLowerCase();
-    if (d.indexOf(':') !== -1) return d === place;
-    const colon = place.lastIndexOf(':');
-    return (colon === -1 ? place : place.slice(0, colon)) === d;
+    const d = splitHost(declared);
+    const p = splitHost(place);
+    if (d.host !== p.host) return false;
+    return d.port === undefined || d.port === p.port;
 }
 
 /** One use of a capability: what it did, where, through which operation. */
 export interface EffectUse {
-    readonly world: EffectWorld;
-    readonly access: EffectAccess;
+    /** `'any'` for a capability found where it cannot be guarded (DEC-142): any use of it would be unseen. */
+    readonly world: EffectWorld | 'any';
+    readonly access: EffectAccess | 'any';
     /**
      * The place: a root-relative real path for `files` (`undefined` when it resolves outside the capability's root),
-     * `host:port` for `network`, a variable name, a log channel, `wall`/`monotonic`, `seeded`/`cryptographic`.
+     * `host:port` for `network`, a variable name, a log channel, `wall`/`monotonic`, `seeded`/`cryptographic`; for
+     * an unguarded capability, where in the call it was found (`argument 0.caps`, `this.caps`).
      */
     readonly place: string | undefined;
     /** The capability operation, such as `files.write`. */
     readonly operation: string;
+    /** The environment's names ignore case (Windows), so a variable is matched without it (DEC-142). */
+    readonly caseless?: true;
 }
 
 function scopeAllows(effect: NormalEffect, use: EffectUse): boolean {
-    // A files place outside the capability's root is outside every scope: the capability reaches only its root.
+    // A files place outside the capability's root is outside every scope, `unscoped` included: the files world a
+    // capability gives is its root, chosen by the caller who made it (DEC-139 decision 5, DEC-142).
     if (use.world === 'files' && use.place === undefined) return false;
     if ('unscoped' in effect.scope) return true;
     const member = Object.keys(effect.scope)[0];
@@ -316,13 +356,18 @@ function scopeAllows(effect: NormalEffect, use: EffectUse): boolean {
     const place = use.place as string;
     if (use.world === 'files') return places.some(p => glob(p).test(place));
     if (use.world === 'network' || use.world === 'service') return places.some(p => hostMatches(p, place));
+    if (use.caseless) return places.some(p => p.toUpperCase() === place.toUpperCase());
     return places.indexOf(place) !== -1;
 }
 
 /** Whether the declared set permits one use: same world, the access given, the place in scope. */
 export function permits(effects: ReadonlyArray<NormalEffect>, use: EffectUse): boolean {
     return effects.some(
-        e => e.world === use.world && e.access.indexOf(use.access) !== -1 && scopeAllows(e, use),
+        e =>
+            e.world === use.world &&
+            use.access !== 'any' &&
+            e.access.indexOf(use.access) !== -1 &&
+            scopeAllows(e, use),
     );
 }
 
@@ -331,18 +376,29 @@ export function permits(effects: ReadonlyArray<NormalEffect>, use: EffectUse): b
 // ---------------------------------------------------------------------------
 
 /**
+ * How a write may change the world (DEC-142): `'create'` makes a file and fails if one is there; `'write'` changes a
+ * file that is there and fails if none is. A guarded bag passes the access it judged, so the place cannot change
+ * between the judgement and the write (a second concurrent create fails).
+ */
+export type FileWriteMode = 'create' | 'write';
+
+/**
  * A file system rooted at one directory. Paths are relative to the root (or absolute); `locate` resolves one to its
  * real path, symbolic links and junctions resolved first (DEC-139 item 5), and returns it relative to the root's real
  * path with `/` separators, or `undefined` when it lies outside the root. A path that does not exist yet resolves
- * through its nearest existing ancestor. `write` to a path that exists is a `write`; to one that does not, a `create`.
+ * through its nearest existing ancestor. `locateEntry` is the place of the entry a path names: its parent resolved,
+ * its final name kept, so a link is its own place, not its target's (what `remove` takes away, DEC-142). `write` to a
+ * path that exists is a `write`; to one that does not, a `create`; `mode` makes the write fail when the path is not
+ * as judged.
  */
 export interface FilesCapability {
     locate(path: string): string | undefined;
+    locateEntry(path: string): string | undefined;
     exists(path: string): boolean;
     read(path: string): Promise<string>;
     readSync(path: string): string;
-    write(path: string, data: string): Promise<void>;
-    writeSync(path: string, data: string): void;
+    write(path: string, data: string, mode?: FileWriteMode): Promise<void>;
+    writeSync(path: string, data: string, mode?: FileWriteMode): void;
     remove(path: string): Promise<void>;
     removeSync(path: string): void;
 }
@@ -359,8 +415,12 @@ export interface RandomnessCapability {
     next(): number;
 }
 
-/** Environment variables: `get` reads one, `set` writes one. */
+/**
+ * Environment variables: `get` reads one, `set` writes one. `namesIgnoreCase` says the environment's names ignore
+ * case (Windows), so a declared `PATH` reaches `Path` (DEC-142); absent, names are matched exactly.
+ */
 export interface EnvironmentCapability {
+    readonly namesIgnoreCase?: boolean;
     get(name: string): string | undefined;
     set(name: string, value: string): void;
 }
@@ -372,10 +432,14 @@ export interface NetworkRequest {
     readonly body?: string;
 }
 
-/** What a network request received, read in full before it settles. */
+/**
+ * What a network request received, read in full before it settles. A redirect is not followed (DEC-142): its status
+ * (3xx) comes back with `location`, and a step that follows it makes a new request, checked against its hosts.
+ */
 export interface NetworkResponse {
     readonly status: number;
     readonly body: string;
+    readonly location?: string;
 }
 
 /** The network: `request` sends to a host and receives its answer (both `send` and `receive`). */
@@ -391,7 +455,8 @@ export interface ObservabilityCapability {
 /**
  * The capability bag a step receives (DEC-139): one member per kind of world adorn can guard, each optional. A bag
  * passed to a contracted step must come from {@link capabilities}; a plain object is not recognised, so its uses are
- * not seen.
+ * not seen. It is guarded only as a direct argument: a bag (or one of its members) found anywhere else in the call's
+ * arguments or on `this` fails the call (DEC-142).
  */
 export interface Capabilities {
     readonly files?: FilesCapability;
@@ -403,7 +468,17 @@ export interface Capabilities {
 }
 
 const OPERATIONS: Readonly<Record<keyof Capabilities, ReadonlyArray<string>>> = {
-    files: ['locate', 'exists', 'read', 'readSync', 'write', 'writeSync', 'remove', 'removeSync'],
+    files: [
+        'locate',
+        'locateEntry',
+        'exists',
+        'read',
+        'readSync',
+        'write',
+        'writeSync',
+        'remove',
+        'removeSync',
+    ],
     clock: ['now', 'monotonic'],
     randomness: ['next'],
     environment: ['get', 'set'],
@@ -411,12 +486,29 @@ const OPERATIONS: Readonly<Record<keyof Capabilities, ReadonlyArray<string>>> = 
     observability: ['write'],
 };
 
-/** Process-global (DEC-095): a bag made by one loaded copy of adorn is recognised by another. */
-const BAGS = globalSlot('effects', () => ({
-    bags: new WeakSet<object>(),
-    /** A guarded bag's innermost raw bag, for the guard's own queries (`locate`, `exists`), which are not uses. */
-    raw: new WeakMap<object, Capabilities>(),
-}));
+/**
+ * The brand every bag carries, a non-enumerable own member of the frozen bag: `Symbol.for`, so a bag made by one
+ * loaded copy of adorn is recognised by another (DEC-095). It holds no reference to anything; it cannot be taken off
+ * a frozen bag, and forging it only gets an object guarded (DEC-142).
+ */
+const BRAND = Symbol.for('adorn.effects.bag.v1');
+
+/**
+ * A guarded bag's innermost raw bag, for the guard's own queries (`locate`, `locateEntry`, `exists`), which are not
+ * uses. Module-private, never on `globalThis` (DEC-142): step code reaching it would hold an unguarded bag. A bag
+ * guarded by another loaded copy of adorn is not in it, so that copy's guard answers the queries, as uses.
+ */
+const RAW = new WeakMap<object, Capabilities>();
+
+/** The world of every capability object a bag holds (raw or guarded), to find one handed over outside its bag. */
+const MEMBERS = new WeakMap<object, keyof Capabilities>();
+
+/** Brand, freeze and register a bag. */
+function seal(bag: Record<string, unknown>): Capabilities {
+    Object.defineProperty(bag, BRAND, {value: true});
+    for (const key of Object.keys(bag)) MEMBERS.set(bag[key] as object, key as keyof Capabilities);
+    return Object.freeze(bag) as Capabilities;
+}
 
 /**
  * Make a capability bag a contracted step can be handed (DEC-139). Every member must be a capability adorn knows
@@ -449,27 +541,120 @@ export function capabilities<C extends Capabilities>(bag: C): C {
                 );
             }
         }
+        if (key === 'environment') {
+            const fold = (cap as {namesIgnoreCase?: unknown}).namesIgnoreCase;
+            if (fold !== undefined && typeof fold !== 'boolean') {
+                throw new TypeError('capabilities: environment.namesIgnoreCase must be a boolean (DEC-142)');
+            }
+        }
     }
-    const made = Object.freeze({...bag});
-    BAGS.bags.add(made);
-    return made as C;
+    return seal({...bag}) as C;
 }
 
 /** Whether `value` is a bag made by {@link capabilities} (or a guarded copy of one). */
 export function isCapabilities(value: unknown): value is Capabilities {
-    return !!value && typeof value === 'object' && BAGS.bags.has(value as object);
+    if (!value || typeof value !== 'object') return false;
+    const brand = Object.getOwnPropertyDescriptor(value, BRAND);
+    return !!brand && brand.value === true;
 }
 
 function rawOf(bag: Capabilities): Capabilities {
-    return BAGS.raw.get(bag) ?? bag;
+    return RAW.get(bag) ?? bag;
+}
+
+/** The most objects one call's arguments and `this` are walked through looking for a bag (DEC-142). */
+export const REACH_LIMIT = 100_000;
+
+/** A bag, or a member of one, found where a call cannot guard it. */
+interface Unguarded {
+    readonly where: string;
+    readonly world: EffectWorld | 'any';
+    readonly why: 'bag' | 'member' | 'limit' | 'unreadable';
+}
+
+const segment = (key: PropertyKey): string =>
+    typeof key === 'symbol'
+        ? `[${String(key)}]`
+        : /^[A-Za-z_$][\w$]*$/.test(key as string)
+          ? `.${key as string}`
+          : `[${JSON.stringify(key)}]`;
+
+/**
+ * Every bag, or member of one, reachable from a call's arguments and `this` other than as a direct argument
+ * (DEC-142). Walks own data members (getters are not run) of objects and arrays, the entries of a Map or Set, with
+ * cycles cut; a function's closure, a getter, a WeakMap and a private `#field` cannot be looked into. Past
+ * {@link REACH_LIMIT} objects, or where an object cannot be read (a Proxy that throws), it cannot decide, and says so.
+ */
+function findUnguarded(args: ReadonlyArray<unknown>, self: unknown): Unguarded[] {
+    const found: Unguarded[] = [];
+    const seen = new Set<object>();
+    const stack: Array<[unknown, string]> = [];
+    let stopped = false;
+    const note = (value: unknown, where: string): boolean => {
+        if (isCapabilities(value)) {
+            found.push({where, world: 'any', why: 'bag'});
+            return true;
+        }
+        const world = MEMBERS.get(value as object);
+        if (world) {
+            found.push({where, world: world as EffectWorld, why: 'member'});
+            return true;
+        }
+        return false;
+    };
+    args.forEach((a, i) => {
+        if (!a || typeof a !== 'object' || isCapabilities(a)) return;
+        if (!note(a, `argument ${i}`)) stack.push([a, `argument ${i}`]);
+    });
+    if (self && self !== globalThis && (typeof self === 'object' || typeof self === 'function')) {
+        if (!note(self, 'this')) stack.push([self, 'this']);
+    }
+    while (stack.length && !stopped) {
+        const [value, where] = stack.pop() as [object, string];
+        if (seen.has(value)) continue;
+        seen.add(value);
+        if (seen.size > REACH_LIMIT) {
+            found.push({where, world: 'any', why: 'limit'});
+            stopped = true;
+            break;
+        }
+        const visit = (child: unknown, at: string): void => {
+            if (!child || typeof child !== 'object') return;
+            if (!note(child, at) && !seen.has(child)) stack.push([child, at]);
+        };
+        try {
+            if (value instanceof Map) {
+                for (const [k, v] of value) {
+                    visit(k, `${where} (a Map key)`);
+                    visit(v, `${where} (a Map value)`);
+                }
+                continue;
+            }
+            if (value instanceof Set) {
+                for (const v of value) visit(v, `${where} (a Set entry)`);
+                continue;
+            }
+            if (ArrayBuffer.isView(value) || value instanceof ArrayBuffer || value instanceof Date) continue;
+            for (const key of Reflect.ownKeys(value)) {
+                const d = Object.getOwnPropertyDescriptor(value, key);
+                if (d && 'value' in d) visit(d.value, `${where}${segment(key)}`);
+            }
+        } catch {
+            found.push({where, world: 'any', why: 'unreadable'});
+        }
+    }
+    return found;
 }
 
 // ---------------------------------------------------------------------------
 // The frame: one call's guard
 // ---------------------------------------------------------------------------
 
-/** Why a use is a violation. */
-export type EffectViolationReason = 'undeclared' | 'unfinished' | 'after-step';
+/**
+ * Why a use is a violation. `'unguarded'` (DEC-142): the call was handed a bag, or a member of one, where it cannot
+ * be guarded (inside an argument, or on `this`), so its uses would not be seen; the call fails before the step runs.
+ */
+export type EffectViolationReason = 'undeclared' | 'unfinished' | 'after-step' | 'unguarded';
 
 /** One violation of the frame, in the order it happened. */
 export interface EffectViolation {
@@ -502,8 +687,29 @@ export class EffectFrame {
         private readonly react: EffectReaction,
     ) {}
 
-    /** The arguments with every capability bag replaced by a guarded copy (a new array). */
-    guardArgs(args: ReadonlyArray<unknown>): unknown[] {
+    /**
+     * The arguments with every capability bag replaced by a guarded copy (a new array). A bag, or a member of one,
+     * reachable from an argument or from `self` (the call's `this`) other than as a direct argument cannot be
+     * guarded: each is recorded as an `'unguarded'` violation, not yet reported, and the caller fails the call before
+     * the step runs (DEC-142).
+     */
+    guardArgs(args: ReadonlyArray<unknown>, self?: unknown): unknown[] {
+        for (const u of findUnguarded(args, self)) {
+            const operation =
+                u.why === 'limit'
+                    ? `call (more than ${REACH_LIMIT} objects reachable: not decided)`
+                    : u.why === 'unreadable'
+                      ? 'call (an object that could not be read: not decided)'
+                      : u.why === 'member'
+                        ? 'call (a capability outside its bag)'
+                        : 'call (a capability bag that is not a direct argument)';
+            this.violations.push({
+                use: Object.freeze({world: u.world, access: 'any', place: u.where, operation}),
+                reason: 'unguarded',
+                refused: false,
+                reported: false,
+            });
+        }
         return args.map(a => (isCapabilities(a) ? this.guard(a) : a));
     }
 
@@ -578,7 +784,9 @@ export class EffectFrame {
             access: EffectAccess,
             place: string | undefined,
             operation: string,
-        ) => Object.freeze({world, access, place, operation});
+            caseless?: boolean,
+        ): EffectUse =>
+            Object.freeze({world, access, place, operation, ...(caseless ? {caseless: true as const} : {})});
         const text = (value: unknown, what: string): string => {
             if (typeof value !== 'string') throw new TypeError(`${what} must be a string`);
             return value;
@@ -587,13 +795,25 @@ export class EffectFrame {
             const f = bag.files;
             const raw = base.files as FilesCapability;
             const place = (p: unknown, op: string) => raw.locate(text(p, `files.${op}: the path`));
-            // Writes semantics (DEC-139): changing a place that exists is `write`, making one is `create`.
-            const changing = (p: unknown) =>
-                raw.exists(text(p, 'files.write: the path')) ? 'write' : 'create';
+            // What `remove` takes away is the entry the path names, a link itself rather than its target (DEC-142).
+            const entry = (p: unknown, op: string) => raw.locateEntry(text(p, `files.${op}: the path`));
+            // Writes semantics (DEC-139): changing a place that exists is `write`, making one is `create`. A mode the
+            // step states is the access judged; either way the write is done in that mode, so it fails rather than
+            // turn into the other access between the judgement and the write (DEC-142).
+            const changing = (p: unknown, mode: unknown): FileWriteMode => {
+                if (mode === 'create' || mode === 'write') return mode;
+                if (mode !== undefined)
+                    throw new TypeError("files.write: the mode must be 'create' or 'write'");
+                return raw.exists(text(p, 'files.write: the path')) ? 'write' : 'create';
+            };
             out.files = Object.freeze({
                 locate: (p: string) =>
                     this.runSync([use('files', 'read', place(p, 'locate'), 'files.locate')], () =>
                         f.locate(p),
+                    ),
+                locateEntry: (p: string) =>
+                    this.runSync([use('files', 'read', entry(p, 'locateEntry'), 'files.locateEntry')], () =>
+                        f.locateEntry(p),
                     ),
                 exists: (p: string) =>
                     this.runSync([use('files', 'read', place(p, 'exists'), 'files.exists')], () =>
@@ -605,20 +825,25 @@ export class EffectFrame {
                     this.runSync([use('files', 'read', place(p, 'readSync'), 'files.readSync')], () =>
                         f.readSync(p),
                     ),
-                write: (p: string, d: string) =>
-                    this.runAsync([use('files', changing(p), place(p, 'write'), 'files.write')], () =>
-                        f.write(p, d),
-                    ),
-                writeSync: (p: string, d: string) =>
-                    this.runSync([use('files', changing(p), place(p, 'writeSync'), 'files.writeSync')], () =>
-                        f.writeSync(p, d),
-                    ),
+                write: (p: string, d: string, mode?: FileWriteMode) => {
+                    const access = changing(p, mode);
+                    return this.runAsync([use('files', access, place(p, 'write'), 'files.write')], () =>
+                        f.write(p, d, access),
+                    );
+                },
+                writeSync: (p: string, d: string, mode?: FileWriteMode) => {
+                    const access = changing(p, mode);
+                    return this.runSync(
+                        [use('files', access, place(p, 'writeSync'), 'files.writeSync')],
+                        () => f.writeSync(p, d, access),
+                    );
+                },
                 remove: (p: string) =>
-                    this.runAsync([use('files', 'delete', place(p, 'remove'), 'files.remove')], () =>
+                    this.runAsync([use('files', 'delete', entry(p, 'remove'), 'files.remove')], () =>
                         f.remove(p),
                     ),
                 removeSync: (p: string) =>
-                    this.runSync([use('files', 'delete', place(p, 'removeSync'), 'files.removeSync')], () =>
+                    this.runSync([use('files', 'delete', entry(p, 'removeSync'), 'files.removeSync')], () =>
                         f.removeSync(p),
                     ),
             } satisfies FilesCapability);
@@ -642,7 +867,9 @@ export class EffectFrame {
         }
         if (bag.environment) {
             const e = bag.environment;
+            const fold = (base.environment as EnvironmentCapability).namesIgnoreCase === true;
             out.environment = Object.freeze({
+                ...(fold ? {namesIgnoreCase: true} : {}),
                 get: (name: string) =>
                     this.runSync(
                         [
@@ -651,6 +878,7 @@ export class EffectFrame {
                                 'read',
                                 text(name, 'environment.get: the name'),
                                 'environment.get',
+                                fold,
                             ),
                         ],
                         () => e.get(name),
@@ -663,6 +891,7 @@ export class EffectFrame {
                                 'write',
                                 text(name, 'environment.set: the name'),
                                 'environment.set',
+                                fold,
                             ),
                         ],
                         () => e.set(name, value),
@@ -701,9 +930,8 @@ export class EffectFrame {
                     ),
             } satisfies ObservabilityCapability);
         }
-        const guarded = Object.freeze(out) as Capabilities;
-        BAGS.bags.add(guarded);
-        BAGS.raw.set(guarded, base);
+        const guarded = seal(out);
+        RAW.set(guarded, base);
         return guarded;
     }
 }
@@ -734,9 +962,9 @@ const shownPlace = (use: EffectUse): string => {
 };
 
 /** What the declaration allows in one world, in words: the expectation a violation reports. */
-export function describeDeclared(effects: ReadonlyArray<NormalEffect>, world: EffectWorld): string {
+export function describeDeclared(effects: ReadonlyArray<NormalEffect>, world: EffectWorld | 'any'): string {
     if (effects.length === 0) return 'no effects';
-    const inWorld = effects.filter(e => e.world === world);
+    const inWorld = world === 'any' ? effects : effects.filter(e => e.world === world);
     if (inWorld.length === 0) return `no ${world} effect`;
     return inWorld
         .map(e => {
@@ -745,7 +973,7 @@ export function describeDeclared(effects: ReadonlyArray<NormalEffect>, world: Ef
                 member === 'unscoped'
                     ? 'unscoped'
                     : `${member} ${((e.scope as Record<string, ReadonlyArray<string>>)[member] ?? []).join(', ')}`;
-            return `${world} ${e.access.join('/')} (${where})`;
+            return `${e.world} ${e.access.join('/')} (${where})`;
         })
         .join('; ');
 }
@@ -754,6 +982,7 @@ const CONSTRAINT: Readonly<Record<EffectViolationReason, string>> = {
     undeclared: 'undeclaredEffect',
     unfinished: 'unfinishedEffect',
     'after-step': 'effectAfterStep',
+    unguarded: 'unguardedCapability',
 };
 
 /** The value-free facts of an effects violation: blamed on the callee, at guard trust (it is never stripped). */
@@ -783,6 +1012,12 @@ export function effectMessage(
     const {world, access, operation} = v.use;
     const what = `${world} ${access} at ${shownPlace(v.use)} (${operation})`;
     const allowed = describeDeclared(declared, world);
+    if (v.reason === 'unguarded') {
+        return (
+            `Capability not guarded: ${site} was handed a capability at ${shownPlace(v.use)} (${operation}); ` +
+            `pass the bag made by capabilities() as a direct argument, so each use is checked against ${allowed} (DEC-142)`
+        );
+    }
     if (v.reason === 'unfinished') {
         return `Effect not finished in the step: ${site} left ${what} pending when it settled (DEC-139)`;
     }

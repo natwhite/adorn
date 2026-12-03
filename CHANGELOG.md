@@ -30,6 +30,18 @@ All notable changes to this project are documented here. The format is based on
   (ADN0515), clauses that write (ADN0516) and a step that declares no `effects` (ADN0517). `effectsFiles(globs)` judges
   helper modules with no step of their own. Off in `recommended` and `strict`; no `adorn-allow` opt-out.
 
+### Changed
+
+- **The frame rule's corrections** (DEC-142, from Hence REVIEW-FR3). A capability bag, or one of its members, found
+  anywhere in a call other than as a direct argument (inside an options object, an array, a Map, or a field of
+  `this`) fails the `effects` band before the step runs (`unguardedCapability`). The guard is in place before
+  preconditions and `old` captures. The raw bag is no longer reachable through the process-global singleton slot.
+  A delete is judged by the entry it removes (`FilesCapability.locateEntry`); a write is done in the mode judged
+  (`FileWriteMode`: `nodeCapabilities` creates with `wx`, writes with `r+`); the Node files capability refuses a write
+  through a hard link and, on Windows, a path naming an alternate data stream; the Node network capability does not
+  follow redirects (`NetworkResponse.location`). IPv6 hosts match with or without brackets and port; on Windows,
+  environment names match without case (`EnvironmentCapability.namesIgnoreCase`). `henceContractEffects` requires
+  `kind` and `order` and refuses a `read` capability that gives a changing access (`kind-disagrees-access`).
 ## [0.5.0] — 2026-11-30
 
 ### Added

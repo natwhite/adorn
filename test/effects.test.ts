@@ -331,12 +331,28 @@ describe('after the step', () => {
 describe('what is not seen', () => {
     it('a plain object that did not come from capabilities() is not guarded', () => {
         const world = memoryWorld();
-        const raw = {...memoryCapabilities(world)};
+        const plain = {
+            files: {writeSync: (p: string, d: string) => void world.files.set(p, d)},
+        } as unknown as Capabilities;
         const fn = contract({params: one, effects: []}, (caps: Capabilities) =>
             caps.files!.writeSync('x', '1'),
         );
-        expect(() => fn(raw)).not.toThrow();
+        expect(() => fn(plain)).not.toThrow();
         expect(world.files.get('x')).toBe('1');
+    });
+
+    it("a copy of a bag's members is a capability outside its bag, and fails the call (DEC-142)", () => {
+        const world = memoryWorld();
+        const copy = {...memoryCapabilities(world)};
+        const fn = contract.checked({params: one, effects: []}, (caps: Capabilities) =>
+            caps.files!.writeSync('x', '1'),
+        );
+        expect(fn(copy)).toMatchObject({
+            ok: false,
+            band: 'effects',
+            facts: {constraint: 'unguardedCapability'},
+        });
+        expect(world.files.has('x')).toBe(false);
     });
 
     it('capabilities() refuses a member it does not guard, or one missing an operation', () => {

@@ -1,7 +1,8 @@
 /**
  * `@Effects([...])` (DEC-139): the frame rule on a decorated method, the twin of `contract({effects})`.
  *
- * The method's capability-bag arguments (made by `capabilities()`) are guarded for each call; a use outside the
+ * The method's capability-bag arguments (made by `capabilities()`) are guarded for each call; a bag held anywhere
+ * else (inside an argument, or in a field of `this`) cannot be guarded and fails the call (DEC-142). A use outside the
  * declared set is reported when it happens and routed through the violation policy, blamed on the callee: the
  * default `'throw'` refuses it (the use is not done), `'warn'` or a suppressing handler lets it go ahead, logged. A
  * refused use the method caught is raised again when the call settles, and a use still pending then did not finish in
@@ -52,12 +53,21 @@ export function Effects(effects: ReadonlyArray<EffectCapability>): MethodDecorat
             try {
                 applyViolationPolicy(error, site);
             } catch (e) {
+                v.refused = true;
                 thrown.add(e);
                 throw e;
             }
         };
         const frame = new EffectFrame(declared, report);
-        const guarded = frame.guardArgs(context.args);
+        // The method's `this` is searched too: a bag held in a field (`this.caps`) cannot be guarded, so the call
+        // fails before the method runs (DEC-142).
+        const guarded = frame.guardArgs(context.args, context.thisArg);
+        try {
+            for (const v of frame.violations) report(v);
+        } catch (error) {
+            frame.close();
+            throw error;
+        }
         for (let i = 0; i < guarded.length; i++) context.args[i] = guarded[i];
         return settle(proceed, s => {
             frame.close();
