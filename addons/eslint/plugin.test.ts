@@ -6,7 +6,16 @@
 import {ESLint} from 'eslint';
 import * as fs from 'fs';
 import * as path from 'path';
-import plugin, {boundary, configs, recommendedRules, rules, strictRules} from './index';
+import plugin, {
+    boundary,
+    configs,
+    EFFECTS_RULE_NAMES,
+    effectsFiles,
+    effectsRules,
+    recommendedRules,
+    rules,
+    strictRules,
+} from './index';
 import {FIXTURES} from './tester';
 
 /**
@@ -48,6 +57,13 @@ describe('the adorn/eslint plugin (DEC-132)', () => {
             'installer-present': 'ADN0503',
             'no-sensitive-to-adorn-sink': 'ADN0505',
             'contract-coverage': 'ADN0506',
+            'no-ambient-effect': 'ADN0511',
+            'no-escape-hatch': 'ADN0512',
+            'no-module-state': 'ADN0513',
+            'explicit-locale': 'ADN0514',
+            'no-recursion': 'ADN0515',
+            'pure-clauses': 'ADN0516',
+            'effects-declared': 'ADN0517',
         });
     });
 
@@ -72,9 +88,14 @@ describe('the adorn/eslint plugin (DEC-132)', () => {
         expect(recommendedRules['adorn/justify-opt-out']).toBe('warn');
         expect(recommendedRules['adorn/contract-coverage']).toBe('off');
         expect(recommendedRules['adorn/optional-matches-ts']).toEqual(['error', {defaults: false}]);
+        const effects = new Set(EFFECTS_RULE_NAMES.map(n => `adorn/${n}`));
         for (const [rule, level] of Object.entries(strictRules)) {
-            expect([rule, Array.isArray(level) ? level[0] : level]).toEqual([rule, 'error']);
+            // The effects rules are a separate opt-in (DEC-140): off in both presets.
+            const expected = effects.has(rule) ? 'off' : 'error';
+            expect([rule, Array.isArray(level) ? level[0] : level]).toEqual([rule, expected]);
         }
+        for (const rule of effects)
+            expect([rule, recommendedRules[rule as keyof typeof recommendedRules]]).toEqual([rule, 'off']);
         expect(strictRules['adorn/optional-matches-ts']).toEqual(['error', {defaults: true}]);
     });
 
@@ -94,6 +115,19 @@ describe('the adorn/eslint plugin (DEC-132)', () => {
         expect(plugin.boundary).toBe(boundary);
         expect(() => boundary([])).toThrow(TypeError);
         expect(() => boundary(['' as string])).toThrow(TypeError);
+    });
+
+    it('effects: every effects rule an error, nothing else; effectsFiles(globs) judges every file it reaches', () => {
+        expect(configs.effects.plugins.adorn).toBe(plugin);
+        expect(Object.keys(effectsRules).sort()).toEqual(EFFECTS_RULE_NAMES.map(n => `adorn/${n}`).sort());
+        for (const level of Object.values(effectsRules)) expect(level).toBe('error');
+        expect(configs.effects.rules).toBe(effectsRules);
+        const scoped = effectsFiles(['src/steps/**']);
+        expect(scoped.files).toEqual(['src/steps/**']);
+        for (const level of Object.values(scoped.rules)) expect(level).toEqual(['error', {scope: 'all'}]);
+        expect(plugin.effectsFiles).toBe(effectsFiles);
+        expect(() => effectsFiles([])).toThrow(TypeError);
+        expect(() => effectsFiles(['' as string])).toThrow(TypeError);
     });
 
     it('loads in ESLint and reports through the strict preset with type information', async () => {

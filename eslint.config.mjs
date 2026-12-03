@@ -52,6 +52,13 @@ const ADORN_RULE_NAMES = [
     'installer-present',
     'no-sensitive-to-adorn-sink',
     'contract-coverage',
+    'no-ambient-effect',
+    'no-escape-hatch',
+    'no-module-state',
+    'explicit-locale',
+    'no-recursion',
+    'pure-clauses',
+    'effects-declared',
 ];
 const adornRuleNames = {
     rules: Object.fromEntries(

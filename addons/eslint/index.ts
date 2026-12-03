@@ -10,6 +10,7 @@
  *     ...tseslint.configs.recommended,
  *     {languageOptions: {parserOptions: {projectService: true, tsconfigRootDir: import.meta.dirname}}},
  *     adorn.configs.recommended, // or adorn.configs.strict, or ...adorn.boundary(['src/api/**'])
+ *     adorn.configs.effects, // the frame rule's static half (DEC-140); adorn.effectsFiles([...]) for helper modules
  * );
  * ```
  *
@@ -28,9 +29,16 @@ import {noSensitiveToAdornSink} from '../../tools/sensitive-flow/rule';
 import {clauseBelowValidate} from './rules/clause-below-validate';
 import {contractCoverage} from './rules/contract-coverage';
 import {contractSpecShape} from './rules/contract-spec-shape';
+import {effectsDeclared} from './rules/effects-declared';
+import {explicitLocale} from './rules/explicit-locale';
 import {installerPresent} from './rules/installer-present';
 import {justifyOptOut} from './rules/justify-opt-out';
+import {noAmbientEffect} from './rules/no-ambient-effect';
+import {noEscapeHatch} from './rules/no-escape-hatch';
+import {noModuleState} from './rules/no-module-state';
+import {noRecursion} from './rules/no-recursion';
 import {noOptionalOnRequired, optionalMatchesTs} from './rules/optional-matches-ts';
+import {pureClauses} from './rules/pure-clauses';
 import {relationInSignature} from './rules/relation-in-signature';
 import {shapeFieldsTyped} from './rules/shape-fields-typed';
 import {typedParameters} from './rules/typed-parameters';
@@ -68,10 +76,36 @@ export const rules = {
     'installer-present': installerPresent,
     'no-sensitive-to-adorn-sink': sensitiveFlow,
     'contract-coverage': contractCoverage,
+    'no-ambient-effect': noAmbientEffect,
+    'no-escape-hatch': noEscapeHatch,
+    'no-module-state': noModuleState,
+    'explicit-locale': explicitLocale,
+    'no-recursion': noRecursion,
+    'pure-clauses': pureClauses,
+    'effects-declared': effectsDeclared,
 } satisfies Record<string, TSESLint.RuleModule<string, readonly unknown[]>>;
 
 export type RuleName = keyof typeof rules;
 type RuleLevels = Record<`adorn/${RuleName}`, TSESLint.SharedConfig.RuleEntry>;
+
+/** The effects rules (DEC-140): off in `recommended` and `strict`, on in `configs.effects` and `effectsFiles()`. */
+export const EFFECTS_RULE_NAMES = [
+    'no-ambient-effect',
+    'no-escape-hatch',
+    'no-module-state',
+    'explicit-locale',
+    'no-recursion',
+    'pure-clauses',
+    'effects-declared',
+] as const satisfies readonly RuleName[];
+type EffectsRuleName = (typeof EFFECTS_RULE_NAMES)[number];
+type EffectsRuleLevels = Record<`adorn/${EffectsRuleName}`, TSESLint.SharedConfig.RuleEntry>;
+
+const effectsLevels = (entry: TSESLint.SharedConfig.RuleEntry): EffectsRuleLevels =>
+    Object.fromEntries(EFFECTS_RULE_NAMES.map(n => [`adorn/${n}`, entry])) as EffectsRuleLevels;
+
+/** The effects rules held off in `recommended` and `strict`: they are a separate opt-in (DEC-140). */
+const EFFECTS_OFF = effectsLevels('off');
 
 /**
  * `recommended`: the code is wrong whatever your style. Each rule moves a runtime refusal, or a contract that is
@@ -90,6 +124,7 @@ export const recommendedRules: RuleLevels = {
     'adorn/installer-present': 'error',
     'adorn/no-sensitive-to-adorn-sink': 'error',
     'adorn/contract-coverage': 'off',
+    ...EFFECTS_OFF,
 };
 
 /**
@@ -109,21 +144,33 @@ export const strictRules: RuleLevels = {
     'adorn/installer-present': 'error',
     'adorn/no-sensitive-to-adorn-sink': 'error',
     'adorn/contract-coverage': 'error',
+    ...EFFECTS_OFF,
 };
+
+/**
+ * `effects`: the frame rule's static half (DEC-140). Each rule is an error in a file that declares a contracted step
+ * (a `contract()`/`contract.checked()` call, or `@Effects`, `@Contract`, `@Validate`) and silent elsewhere: the
+ * file reaches the world only through the step's capability bag (ADN0511), has no escape hatch (ADN0512), no hidden
+ * mutable state (ADN0513), names its locale and time zone (ADN0514), does not recurse (ADN0515), keeps its clauses
+ * pure (ADN0516), and declares every step's effects (ADN0517). There is no `adorn-allow` for these (Adorn DEC-139
+ * decision 4). A pass is a static check of the files linted, never proof that a step has no other effect.
+ */
+export const effectsRules: EffectsRuleLevels = effectsLevels('error');
 
 /** A flat-config object: what `configs.recommended`, `configs.strict` and `boundary()` hand ESLint. */
 export interface AdornFlatConfig {
     name: string;
     files?: string[];
     plugins: {adorn: AdornPlugin};
-    rules: RuleLevels;
+    rules: RuleLevels | EffectsRuleLevels;
 }
 
 export interface AdornPlugin {
     meta: {name: string};
     rules: typeof rules;
-    configs: {recommended: AdornFlatConfig; strict: AdornFlatConfig};
+    configs: {recommended: AdornFlatConfig; strict: AdornFlatConfig; effects: AdornFlatConfig};
     boundary: typeof boundary;
+    effectsFiles: typeof effectsFiles;
 }
 
 // No `meta.version`: the subpath ships inside adorn, so the plugin's version is adorn's, and the CJS mirror and the
@@ -132,6 +179,7 @@ const plugin = {meta: {name: 'adorn'}, rules} as AdornPlugin;
 plugin.configs = {
     recommended: {name: 'adorn/recommended', plugins: {adorn: plugin}, rules: recommendedRules},
     strict: {name: 'adorn/strict', plugins: {adorn: plugin}, rules: strictRules},
+    effects: {name: 'adorn/effects', plugins: {adorn: plugin}, rules: effectsRules},
 };
 
 /**
@@ -154,6 +202,29 @@ export function boundary(files: string[]): AdornFlatConfig[] {
     ];
 }
 plugin.boundary = boundary;
+
+/**
+ * `effectsFiles(globs)`: the effects rules on every file the globs reach, declaring a step or not (`{scope: 'all'}`),
+ * for the modules a step calls into. Add it beside `configs.effects`: `adorn.effectsFiles(['src/steps/**'])`.
+ */
+export function effectsFiles(files: string[]): AdornFlatConfig {
+    if (
+        !Array.isArray(files) ||
+        files.length === 0 ||
+        files.some(f => typeof f !== 'string' || f.length === 0)
+    ) {
+        throw new TypeError(
+            'adorn/eslint effectsFiles(globs): pass a non-empty array of file globs, e.g. ["src/steps/**"].',
+        );
+    }
+    return {
+        name: 'adorn/effects-files',
+        files: [...files],
+        plugins: {adorn: plugin},
+        rules: effectsLevels(['error', {scope: 'all'}]),
+    };
+}
+plugin.effectsFiles = effectsFiles;
 
 export const configs = plugin.configs;
 export default plugin;

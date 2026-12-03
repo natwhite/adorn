@@ -1,0 +1,439 @@
+/**
+ * The effects rules (DEC-140), through typescript-eslint's typed RuleTester: for each rule, code it must accept and
+ * code it must report. Each in-scope case declares a contracted step (adorn's `contract()` from the repository root),
+ * so the file is judged; the out-of-scope cases show the same code passes where no step is declared, and that
+ * `{scope: 'all'}` judges it anyway.
+ */
+
+import * as path from 'path';
+import {ESLint} from 'eslint';
+import {configs} from './index';
+import {FIXTURES, ruleTester} from './tester';
+import {effectsDeclared} from './rules/effects-declared';
+import {explicitLocale} from './rules/explicit-locale';
+import {CHANNELS, noAmbientEffect} from './rules/no-ambient-effect';
+import {HATCHES, noEscapeHatch} from './rules/no-escape-hatch';
+import {noModuleState} from './rules/no-module-state';
+import {noRecursion} from './rules/no-recursion';
+import {pureClauses} from './rules/pure-clauses';
+
+const HEADER =
+    'import {Contract, Contracts, Effects, Ensures, GreaterThan, Requires, Validate, contract} ' +
+    "from '../../../index';\n" +
+    "import type {Capabilities} from '../../../index';\n" +
+    'void [Contract, Contracts, Effects, Ensures, GreaterThan, Requires, Validate];\n';
+
+/** A contracted step that declares its (no) effects: it puts the file in scope and is itself clean. */
+const STEP =
+    'export const step = contract({params: [Contracts.defined()], effects: []}, (caps: Capabilities) => caps);\n';
+
+/** A file that declares a step, then `body`. */
+const inScope = (body: string) => ({code: HEADER + STEP + body, filename: 'file.ts'});
+/** A file that declares no step: only `body` (no adorn import at all). */
+const outOfScope = (body: string) => ({code: body, filename: 'file.ts'});
+
+type Channel = keyof typeof CHANNELS;
+const ambient = (name: string, c: Channel) => ({messageId: 'ambient' as const, data: {name, ...CHANNELS[c]}});
+const aliased = (name: string, c: Channel) => ({messageId: 'aliased' as const, data: {name, ...CHANNELS[c]}});
+
+ruleTester.run('no-ambient-effect (ADN0511)', noAmbientEffect, {
+    valid: [
+        inScope(''),
+        // The right way: every use goes through the bag.
+        inScope(
+            "export const read = contract({params: [Contracts.defined()], effects: [{world: 'files', access: ['read'], scope: {paths: ['in/**']}}]},\n" +
+                "    (caps: Capabilities) => caps.files!.readSync('in/a.txt') + String(caps.clock?.now()) + String(caps.randomness?.next()));\n",
+        ),
+        // Date and Math without the clock or a random draw; crypto without one; a type-only import; a parameter named fetch.
+        inScope(
+            'export const a = [new Date(0), Date.UTC(2020, 0, 1), Date.parse("2020-01-01"), Math.max(1, 2)];\n' +
+                'export const isDate = (x: unknown) => x instanceof Date;\n' +
+                "import {createHash} from 'crypto';\nexport const h = () => createHash('sha256');\n" +
+                "import type {Stats} from 'fs';\nexport type S = Stats;\n" +
+                'export const call = (fetch: () => number) => fetch();\n' +
+                "import * as path from 'path';\nexport const j = path.join('a', 'b');\n",
+        ),
+        // No step declared: the same ambient code is not this rule's business.
+        outOfScope(
+            "import * as fs from 'fs';\nexport const r = () => fs.readFileSync('x', 'utf8') + Date.now() + Math.random();\n",
+        ),
+        // A local function named contract is not adorn's, so it declares no step.
+        outOfScope(
+            'function contract(a: unknown, b: unknown) { return [a, b]; }\ncontract({}, 1);\nexport const n = () => Date.now();\n',
+        ),
+    ],
+    invalid: [
+        {...inScope("import * as fs from 'fs';\nvoid fs;\n"), errors: [ambient('fs', 'files')]},
+        {
+            ...inScope("import {readFileSync} from 'node:fs';\nvoid readFileSync;\n"),
+            errors: [ambient('node:fs', 'files')],
+        },
+        {...inScope("import fs = require('fs');\nvoid fs;\n"), errors: [ambient('fs', 'files')]},
+        {...inScope("export * from 'fs/promises';\n"), errors: [ambient('fs/promises', 'files')]},
+        {
+            ...inScope("export const cp = require('child_process');\n"),
+            errors: [ambient('child_process', 'programs')],
+        },
+        {...inScope("import * as http from 'http';\nvoid http;\n"), errors: [ambient('http', 'network')]},
+        {
+            ...inScope("export const get = () => fetch('https://example.test');\n"),
+            errors: [ambient('fetch', 'network')],
+        },
+        {
+            ...inScope("export const get = () => globalThis.fetch('https://example.test');\n"),
+            errors: [ambient('fetch', 'network')],
+        },
+        {...inScope('export const t = () => Date.now();\n'), errors: [ambient('Date.now', 'clock')]},
+        {...inScope('export const t = () => new Date();\n'), errors: [ambient('new Date()', 'clock')]},
+        {...inScope('export const t = () => Date();\n'), errors: [ambient('Date()', 'clock')]},
+        {
+            ...inScope('export const t = () => performance.now();\n'),
+            errors: [ambient('performance', 'clock')],
+        },
+        {...inScope('export const r = () => Math.random();\n'), errors: [ambient('Math.random', 'random')]},
+        {
+            ...inScope('export const r = () => crypto.randomUUID();\n'),
+            errors: [ambient('crypto.randomUUID', 'random')],
+        },
+        {
+            ...inScope('export const r = (a: Uint8Array) => crypto.getRandomValues(a);\n'),
+            errors: [ambient('crypto.getRandomValues', 'random')],
+        },
+        {
+            ...inScope("import {randomBytes} from 'crypto';\nvoid randomBytes;\n"),
+            errors: [ambient('randomBytes', 'random')],
+        },
+        {
+            ...inScope("import * as c from 'node:crypto';\nexport const r = () => c.randomInt(3);\n"),
+            errors: [ambient('c.randomInt', 'random')],
+        },
+        {...inScope('export const e = () => process.env.HOME;\n'), errors: [ambient('process.env', 'env')]},
+        {...inScope('export const e = () => process.cwd();\n'), errors: [ambient('process.cwd', 'host')]},
+        {
+            ...inScope('export const stop = () => process.exit(1);\n'),
+            errors: [{messageId: 'exit', data: {name: 'process.exit'}}],
+        },
+        {...inScope("export const log = () => console.log('x');\n"), errors: [ambient('console', 'log')]},
+        {
+            ...inScope('export const later = () => setTimeout(() => 0, 10);\n'),
+            errors: [ambient('setTimeout', 'timer')],
+        },
+        {
+            ...inScope('export const s = new SharedArrayBuffer(8);\n'),
+            errors: [ambient('SharedArrayBuffer', 'shared')],
+        },
+        {
+            ...inScope('const M = Math;\nexport const m = M.max(1, 2);\n'),
+            errors: [aliased('Math', 'random')],
+        },
+        {
+            ...inScope('const {now} = Date;\nexport const n = now;\n'),
+            errors: [aliased('Date', 'clock')],
+        },
+        // {scope: 'all'}: a module with no step of its own is judged too.
+        {
+            ...outOfScope("import * as fs from 'fs';\nvoid fs;\n"),
+            options: [{scope: 'all'}],
+            errors: [ambient('fs', 'files')],
+        },
+    ],
+});
+
+const hatch = (h: keyof typeof HATCHES) => ({messageId: 'hatch' as const, data: {what: HATCHES[h]}});
+
+ruleTester.run('no-escape-hatch (ADN0512)', noEscapeHatch, {
+    valid: [
+        inScope(''),
+        inScope("export const p = require('path');\n"),
+        inScope("export const s = [Symbol('x'), Symbol.for('my.app')];\n"),
+        inScope('export type G = typeof globalThis;\nexport const A = globalThis.Array;\n'),
+        outOfScope("export const v = eval('1');\n"),
+    ],
+    invalid: [
+        {...inScope("export const v = eval('1');\n"), errors: [hatch('eval')]},
+        {...inScope("export const v = (0, eval)('1');\n"), errors: [hatch('eval')]},
+        {...inScope("export const f = new Function('return 1');\n"), errors: [hatch('function')]},
+        {...inScope("export const f = Function('return 1');\n"), errors: [hatch('function')]},
+        {...inScope("export const f = (() => 0).constructor('return 1');\n"), errors: [hatch('constructor')]},
+        {...inScope("export const m = () => import('fs');\n"), errors: [hatch('import')]},
+        {...inScope('export const m = (name: string) => require(name);\n'), errors: [hatch('require')]},
+        {...inScope('export const r = require;\n'), errors: [hatch('require')]},
+        {...inScope("import * as vm from 'vm';\nvoid vm;\n"), errors: [hatch('vm')]},
+        {
+            ...inScope("import {createRequire} from 'node:module';\nvoid createRequire;\n"),
+            errors: [hatch('module')],
+        },
+        {...inScope("export const a = require('./addon.node');\n"), errors: [hatch('native')]},
+        {
+            ...inScope("export const a = (m: {exports: unknown}) => process.dlopen(m, 'x.node');\n"),
+            errors: [hatch('native')],
+        },
+        {...inScope('export const w = WebAssembly;\n'), errors: [hatch('wasm')]},
+        {
+            ...inScope('export const g = (key: string) => (globalThis as never)[key];\n'),
+            errors: [hatch('globalComputed')],
+        },
+        {...inScope('export const keys = Object.keys(globalThis);\n'), errors: [hatch('globalValue')]},
+        // REVIEW-FR3 finding 4: adorn's registry holds every bag's unguarded original.
+        {
+            ...inScope("export const reg = (globalThis as never)[Symbol.for('adorn.singletons.v1')];\n"),
+            errors: [hatch('globalComputed'), hatch('registry')],
+        },
+        {...inScope('export const s = (k: string) => Symbol.for(k);\n'), errors: [hatch('registry')]},
+    ],
+});
+
+ruleTester.run('no-module-state (ADN0513)', noModuleState, {
+    valid: [
+        inScope(''),
+        inScope('const k = 1;\nexport class K { static readonly max = 3; }\nexport const f = () => k;\n'),
+        // Initialisation at module level, and state local to a call.
+        inScope(
+            'const o = {a: 1};\no.a = 2;\nexport const f = () => { const p = {a: 1}; p.a = 2; let n = 0; n++; return [o, p, n]; };\n',
+        ),
+        outOfScope('let n = 0;\nexport const f = () => n++;\n'),
+    ],
+    invalid: [
+        {
+            ...inScope('let n = 0;\nexport const f = () => n;\n'),
+            errors: [{messageId: 'moduleBinding', data: {kind: 'let', name: 'n'}}],
+        },
+        {
+            ...inScope('export var v = 1;\n'),
+            errors: [{messageId: 'moduleBinding', data: {kind: 'var', name: 'v'}}],
+        },
+        {
+            ...inScope('export class K { static count = 0; }\n'),
+            errors: [{messageId: 'staticField', data: {name: 'count'}}],
+        },
+        {
+            ...inScope('const cache = {last: 0};\nexport function f(x: number) { cache.last = x; }\n'),
+            errors: [{messageId: 'moduleWrite', data: {name: 'cache'}}],
+        },
+        {
+            ...inScope(
+                'const cache: {last?: number} = {};\nexport const f = () => { delete cache.last; };\n',
+            ),
+            errors: [{messageId: 'moduleWrite', data: {name: 'cache'}}],
+        },
+        {
+            ...inScope('(Array.prototype as unknown as {f: number}).f = 1;\nglobalThis.name = "x";\n'),
+            errors: [
+                {messageId: 'globalWrite', data: {name: "'Array'"}},
+                {messageId: 'globalWrite', data: {name: 'the global object'}},
+            ],
+        },
+    ],
+});
+
+const TZ = "a stated `timeZone` option ('UTC', or one passed in)";
+
+ruleTester.run('explicit-locale (ADN0514)', explicitLocale, {
+    valid: [
+        inScope(
+            "export const a = [(1).toLocaleString('en-US'), 'a'.localeCompare('b', 'en'), new Intl.NumberFormat('en-US'),\n" +
+                "    new Intl.DateTimeFormat('en-US', {timeZone: 'UTC'}), new Date(0).getUTCHours(),\n" +
+                "    new Date(0).toLocaleString('en-US', {timeZone: 'UTC'}), new Date(0).toISOString()];\n" +
+                'export const notADate = {getHours: () => 1, toString: () => "x"};\nexport const h = notADate.getHours();\n',
+        ),
+        outOfScope('export const s = (1).toLocaleString();\n'),
+    ],
+    invalid: [
+        {
+            ...inScope('export const s = (1).toLocaleString();\n'),
+            errors: [{messageId: 'locale', data: {name: 'toLocaleString'}}],
+        },
+        {
+            ...inScope("export const c = 'a'.localeCompare('b');\n"),
+            errors: [{messageId: 'locale', data: {name: 'localeCompare'}}],
+        },
+        {
+            ...inScope("export const u = 'a'.toLocaleUpperCase(undefined);\n"),
+            errors: [{messageId: 'locale', data: {name: 'toLocaleUpperCase'}}],
+        },
+        {
+            ...inScope('export const f = new Intl.NumberFormat();\n'),
+            errors: [{messageId: 'locale', data: {name: 'Intl.NumberFormat'}}],
+        },
+        {
+            ...inScope("export const f = Intl.DateTimeFormat('en-US');\n"),
+            errors: [{messageId: 'timeZone', data: {name: 'Intl.DateTimeFormat', instead: TZ}}],
+        },
+        {
+            ...inScope('export const h = new Date(0).getHours();\n'),
+            errors: [{messageId: 'timeZone', data: {name: 'getHours', instead: 'getUTCHours()'}}],
+        },
+        {
+            ...inScope('export const s = (d: Date) => d.toString();\n'),
+            errors: [{messageId: 'timeZone', data: {name: 'toString', instead: 'toISOString()'}}],
+        },
+        {
+            ...inScope("export const s = new Date(0).toLocaleString('en-US');\n"),
+            errors: [{messageId: 'timeZone', data: {name: 'toLocaleString', instead: TZ}}],
+        },
+        {
+            ...inScope('export const o = (d: {getTimezoneOffset(): number}) => d.getTimezoneOffset();\n'),
+            errors: [
+                {messageId: 'timeZone', data: {name: 'getTimezoneOffset', instead: 'a time zone passed in'}},
+            ],
+        },
+    ],
+});
+
+ruleTester.run('no-recursion (ADN0515)', noRecursion, {
+    valid: [
+        inScope('function f() { return 1; }\nexport function g() { return f(); }\n'),
+        inScope('export class K { a(): number { return this.b(); } b(): number { return 1; } }\n'),
+        // An inner function shadowing the name is another function.
+        inScope('export function f(): number { const g = (f: () => number) => f(); return g(() => 1); }\n'),
+        outOfScope('export function f(n: number): number { return n ? f(n - 1) : 0; }\n'),
+    ],
+    invalid: [
+        {
+            ...inScope('export function f(n: number): number { return n <= 0 ? 0 : f(n - 1); }\n'),
+            errors: [{messageId: 'recursive', data: {name: 'f', through: ''}}],
+        },
+        {
+            ...inScope('export const g = (n: number): number => (n ? g(n - 1) : 0);\n'),
+            errors: [{messageId: 'recursive', data: {name: 'g', through: ''}}],
+        },
+        {
+            ...inScope('function a(): number { return b(); }\nexport function b(): number { return a(); }\n'),
+            errors: [
+                {messageId: 'recursive', data: {name: 'a', through: " (through 'b')"}},
+                {messageId: 'recursive', data: {name: 'b', through: " (through 'a')"}},
+            ],
+        },
+        {
+            ...inScope('export class K { m(n: number): number { return n ? this.m(n - 1) : 0; } }\n'),
+            errors: [{messageId: 'recursive', data: {name: 'm', through: ''}}],
+        },
+        {
+            ...inScope('export class K { static s(n: number): number { return n ? K.s(n - 1) : 0; } }\n'),
+            errors: [{messageId: 'recursive', data: {name: 's', through: ''}}],
+        },
+        {
+            ...inScope(
+                'export function h(xs: number[]): number { return xs.map(x => h([x - 1])).length; }\n',
+            ),
+            errors: [{messageId: 'recursive', data: {name: 'h', through: ''}}],
+        },
+    ],
+});
+
+ruleTester.run('pure-clauses (ADN0516)', pureClauses, {
+    valid: [
+        inScope(
+            'export const f = contract({params: [Contracts.defined()], effects: [], requires: [(x: number) => { let y = x; y += 1; const o = {a: y}; o.a = 2; return o.a > 0; }]}, (x: number) => x);\n',
+        ),
+        inScope(
+            'export const g = contract({params: [Contracts.defined()], effects: [], ensures: [{predicate: (r: number) => r > 0}]}, (x: number) => x);\n',
+        ),
+    ],
+    invalid: [
+        {
+            ...inScope(
+                'let calls = 0;\nexport const f = contract({params: [Contracts.defined()], effects: [], requires: [(x: number) => { calls++; return x > 0; }]}, (x: number) => x);\n',
+            ),
+            errors: [{messageId: 'writes', data: {name: 'calls'}}],
+        },
+        {
+            ...inScope(
+                'export const f = contract({params: [Contracts.defined()], effects: [], ensures: [{predicate: (r: unknown, x: {n: number}) => { x.n = 0; return true; }}]}, (x: {n: number}) => x);\n',
+            ),
+            errors: [{messageId: 'writes', data: {name: 'x'}}],
+        },
+        {
+            ...inScope(
+                'export class K { @Validate() @Requires((x: {n: number}) => { delete (x as {n?: number}).n; return true; }) run(@GreaterThan(0) n: number) { return n; } }\n',
+            ),
+            errors: [{messageId: 'writes', data: {name: 'x'}}],
+        },
+    ],
+});
+
+ruleTester.run('effects-declared (ADN0517)', effectsDeclared, {
+    valid: [
+        inScope(''),
+        inScope(
+            'const spec = {params: [Contracts.defined()]};\nexport const f = contract(spec, (x: unknown) => x);\n',
+        ),
+        inScope(
+            'const more = {effects: []};\nexport const f = contract({params: [Contracts.defined()], ...more}, (x: unknown) => x);\n',
+        ),
+        inScope('export class K { @Validate() @Effects([]) run(@GreaterThan(0) n: number) { return n; } }\n'),
+    ],
+    invalid: [
+        {
+            ...inScope('export const f = contract({params: [Contracts.defined()]}, (x: unknown) => x);\n'),
+            errors: [{messageId: 'spec'}],
+        },
+        {
+            ...inScope(
+                'export const f = contract.checked({params: [Contracts.defined()]}, (x: unknown) => x);\n',
+            ),
+            errors: [{messageId: 'spec'}],
+        },
+        {
+            ...inScope('@Contract() export class K { run(@GreaterThan(0) n: number) { return n; } }\n'),
+            errors: [{messageId: 'method', data: {method: 'run'}}],
+        },
+    ],
+});
+
+describe('the effects preset in ESLint (DEC-140)', () => {
+    // As in plugin.test.ts: a typed program over the fixture, not inferred from the files on disk.
+    const eslint = new ESLint({
+        cwd: FIXTURES,
+        overrideConfigFile: true,
+        overrideConfig: [
+            {
+                files: ['**/*.ts'],
+                languageOptions: {
+                    parser: require('@typescript-eslint/parser'),
+                    parserOptions: {
+                        project: './tsconfig.json',
+                        tsconfigRootDir: FIXTURES,
+                        disallowAutomaticSingleRunInference: true,
+                    },
+                },
+            },
+            configs.effects as never,
+        ],
+    });
+    const lint = async (source: string) =>
+        (await eslint.lintText(source, {filePath: path.join(FIXTURES, 'file.ts')}))[0].messages.map(
+            m => `${m.ruleId} ${m.message.slice(0, 9)}`,
+        );
+
+    const IMPORTS =
+        "import {contract, Contracts} from '../../../index';\nimport type {Capabilities} from '../../../index';\n";
+    const RESULTS = "[{world: 'files', access: ['create', 'write'], scope: {paths: ['results/**']}}]";
+
+    it('a step written the right way (every use through its bag) passes', async () => {
+        const right =
+            IMPORTS +
+            `export const save = contract({params: [Contracts.defined()], effects: ${RESULTS}},\n` +
+            "    (caps: Capabilities) => caps.files!.writeSync('results/out.txt', String(caps.clock!.now())));\n";
+        expect(await lint(right)).toEqual([]);
+    });
+
+    it('the same step writing through fs, reading Date.now and logging is reported, each channel once', async () => {
+        const wrong =
+            IMPORTS +
+            "import * as fs from 'fs';\n" +
+            `export const save = contract({params: [Contracts.defined()], effects: ${RESULTS}},\n` +
+            "    (caps: Capabilities) => { fs.writeFileSync('results/out.txt', String(Date.now())); console.log('saved'); return caps; });\n";
+        expect(await lint(wrong)).toEqual([
+            'adorn/no-ambient-effect [ADN0511]',
+            'adorn/no-ambient-effect [ADN0511]',
+            'adorn/no-ambient-effect [ADN0511]',
+        ]);
+    });
+
+    it('a file that declares no step is not judged by the preset', async () => {
+        expect(
+            await lint("import * as fs from 'fs';\nexport const r = () => fs.readFileSync('x', 'utf8');\n"),
+        ).toEqual([]);
+    });
+});
