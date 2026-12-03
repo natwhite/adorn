@@ -14,6 +14,7 @@ import type {
     ClockCapability,
     EnvironmentCapability,
     FilesCapability,
+    FileWriteMode,
     NetworkCapability,
     NetworkRequest,
     ObservabilityCapability,
@@ -75,28 +76,112 @@ function realPath(target: string): string {
     }
 }
 
+/**
+ * Refuse a path that names an NTFS alternate data stream (`notes.txt:hidden.log`) on Windows (DEC-142): a `:` after the
+ * drive designator. Its place would read as a file of its own while it changes the file the stream belongs to.
+ */
+function refuseStream(full: string, given: string): void {
+    if (process.platform !== 'win32') return;
+    const bare = full.replace(/^\\\\[?.]\\(UNC\\)?/i, '').replace(/^[A-Za-z]:/, '');
+    if (bare.indexOf(':') !== -1) {
+        throw new TypeError(
+            `files: ${JSON.stringify(given)} names an alternate data stream (a ':' in the path); refused (DEC-142)`,
+        );
+    }
+}
+
+/** A write refused because the file has more than one name (DEC-142). */
+function refuseLinked(given: string, links: number): never {
+    throw new Error(
+        `files: ${JSON.stringify(given)} has ${links} names (a hard link); a write through it changes every name, ` +
+            'some of which may lie outside the scope, so it is refused (DEC-142)',
+    );
+}
+
+/**
+ * Write in `mode` (DEC-142): `'create'` opens with `wx`, so a file already there fails; `'write'` opens the file that
+ * is there (`r+`, never creating one), refuses it when it has more than one name, then truncates and writes through
+ * the same handle; no mode tries `create`, then `write`.
+ */
+function writeSyncAt(full: string, given: string, data: string, mode: FileWriteMode | undefined): void {
+    if (mode !== 'write') {
+        try {
+            fs.writeFileSync(full, data, {flag: 'wx'});
+            return;
+        } catch (error) {
+            if (mode === 'create' || (error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+        }
+    }
+    const fd = fs.openSync(full, 'r+');
+    try {
+        const links = fs.fstatSync(fd).nlink;
+        if (links > 1) refuseLinked(given, links);
+        fs.ftruncateSync(fd, 0);
+        fs.writeSync(fd, data, 0, 'utf8');
+    } finally {
+        fs.closeSync(fd);
+    }
+}
+
+async function writeAt(
+    full: string,
+    given: string,
+    data: string,
+    mode: FileWriteMode | undefined,
+): Promise<void> {
+    if (mode !== 'write') {
+        try {
+            await fs.promises.writeFile(full, data, {flag: 'wx'});
+            return;
+        } catch (error) {
+            if (mode === 'create' || (error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+        }
+    }
+    const handle = await fs.promises.open(full, 'r+');
+    try {
+        const links = (await handle.stat()).nlink;
+        if (links > 1) refuseLinked(given, links);
+        await handle.truncate(0);
+        await handle.write(data, 0, 'utf8');
+    } finally {
+        await handle.close();
+    }
+}
+
 function filesAt(root: string): FilesCapability {
     if (typeof root !== 'string' || root === '')
         throw new TypeError('nodeCapabilities: files.root must be a path');
     const rootReal = fs.realpathSync.native(path.resolve(root));
-    const at = (p: string) => path.resolve(rootReal, p);
+    const at = (p: string) => {
+        const full = path.resolve(rootReal, p);
+        refuseStream(full, p);
+        return full;
+    };
+    const under = (real: string): string | undefined => {
+        const rel = path.relative(rootReal, real);
+        if (rel === '') return '';
+        if (rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) return undefined;
+        return rel.split(path.sep).join('/');
+    };
     return {
-        locate(p) {
-            const rel = path.relative(rootReal, realPath(at(p)));
-            if (rel === '') return '';
-            if (rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) return undefined;
-            return rel.split(path.sep).join('/');
+        locate: p => under(realPath(at(p))),
+        // The entry itself: its parent resolved, its own name kept, so a link is judged where it is (DEC-142).
+        locateEntry(p) {
+            const full = at(p);
+            const parent = path.dirname(full);
+            return parent === full
+                ? under(realPath(full))
+                : under(path.join(realPath(parent), path.basename(full)));
         },
         exists: p => fs.existsSync(at(p)),
         read: p => fs.promises.readFile(at(p), 'utf8'),
         readSync: p => fs.readFileSync(at(p), 'utf8'),
-        write: (p, data) => fs.promises.writeFile(at(p), data),
-        writeSync: (p, data) => fs.writeFileSync(at(p), data),
+        write: (p, data, mode) => writeAt(at(p), p, data, mode),
+        writeSync: (p, data, mode) => writeSyncAt(at(p), p, data, mode),
         remove: p => fs.promises.unlink(at(p)),
         removeSync: p => fs.unlinkSync(at(p)),
     };
 }
-
 const clock: ClockCapability = {now: () => Date.now(), monotonic: () => performance.now()};
 
 /** mulberry32: a small, well-known 32-bit generator; the same seed gives the same draws. */
@@ -120,7 +205,9 @@ const cryptographic: RandomnessCapability = {
     next: () => crypto.randomBytes(4).readUInt32BE(0) / 4294967296,
 };
 
+/** On Windows the environment's names ignore case (`Path` is `PATH`), so a declared name matches either (DEC-142). */
 const environment: EnvironmentCapability = {
+    namesIgnoreCase: process.platform === 'win32',
     get: name => process.env[name],
     set: (name, value) => {
         process.env[name] = value;
@@ -128,9 +215,21 @@ const environment: EnvironmentCapability = {
 };
 
 const network: NetworkCapability = {
+    // A redirect is not followed (DEC-142): the hop's host was never checked. Its status and `location` come back, and a
+    // step that follows it makes a new request, judged against its declared hosts.
     async request(url: string, init?: NetworkRequest) {
-        const response = await fetch(url, {method: init?.method, headers: init?.headers, body: init?.body});
-        return {status: response.status, body: await response.text()};
+        const response = await fetch(url, {
+            method: init?.method,
+            headers: init?.headers,
+            body: init?.body,
+            redirect: 'manual',
+        });
+        const location =
+            response.status >= 300 && response.status < 400 ? response.headers.get('location') : null;
+        const body = await response.text();
+        return location === null
+            ? {status: response.status, body}
+            : {status: response.status, body, location: new URL(location, url).href};
     },
 };
 

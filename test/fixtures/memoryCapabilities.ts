@@ -53,6 +53,7 @@ export function memoryCapabilities(world: MemoryWorld): Capabilities {
     return capabilities({
         files: {
             locate: p => normalise(p),
+            locateEntry: p => normalise(p),
             exists: p => normalise(p) !== undefined && world.files.has(normalise(p) as string),
             // The asynchronous operations finish on a later turn, as real I/O does, so one a step does not await is
             // still pending when the step settles.

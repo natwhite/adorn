@@ -207,9 +207,12 @@ export interface ContractSpec {
     readonly observe?: {readonly kind?: SpanKind; readonly name?: string};
     /**
      * The step's effect capabilities (the frame rule, DEC-139): each `{world, access, scope}`. Every capability bag
-     * (made by `capabilities()`) the call is handed is guarded, and a use outside this set fails the `effects` band,
-     * blamed on the callee, even when the body catches the refusal. `[]` declares that the step has no effects; an
-     * absent `effects` states nothing and is not checked. Runs at every trust level.
+     * (made by `capabilities()`) the call is handed as a direct argument is guarded, before the preconditions run, and
+     * a use outside this set fails the `effects` band, blamed on the callee, even when the body catches the refusal.
+     * A bag, or a member of one, found anywhere else in the arguments or on `this` cannot be guarded, so the call
+     * fails the `effects` band before it runs (DEC-142); a bag reached through a closure or a module variable is not
+     * seen at all. `[]` declares that the step has no effects; an absent `effects` states nothing and is not checked.
+     * Runs at every trust level.
      */
     readonly effects?: ReadonlyArray<EffectCapability>;
 }
@@ -883,55 +886,95 @@ function evaluateToVerdict<R>(
     const all = evaluate === 'all';
     const pre: VerdictFailure[] = [];
 
-    // 1. Per-parameter slots (positional, left to right; an absent optional one skipped, DEC-118).
-    checkSlots(declared.slots, args, (i, r) => {
-        pre.push(paramFailure(i, r, declared.slots[i].name));
-        return all;
-    });
-    if (pre.length && !all) return failureVerdict<R>(pre, false, undefined, 0, false);
-
-    // 1b. The signature (DEC-115): no argument past `params`. Last in the params band, as the check of the first
-    //     position past the signature.
-    const passed = passedCount(args);
-    if (signature.extraArgs === 'refuse' && passed > signature.max) {
-        pre.push(signatureFailure(signature.max, passed, signature.name));
-        if (!all) return failureVerdict<R>(pre, false, undefined, 0, false);
-    }
-
-    // 2. Cross-parameter preconditions — the SAME evaluator enforcement runs. Per-clause in `all` mode (to
-    //    report every failing requirement with its index), the batch call in `first` mode (stops at the first,
-    //    matching enforcement). `evaluatePreconditions` is total — it catches a predicate throw — so running it
-    //    after a param failure in `all` mode is safe.
-    if (pres.length) {
-        if (all) {
-            for (let i = 0; i < pres.length; i++) {
-                const rr = evaluatePreconditions([pres[i]], args);
-                if (!rr.ok) pre.push(requiresFailure(i, pres[i], rr.error));
-            }
-        } else {
-            const rr = evaluatePreconditions(pres, args);
-            if (!rr.ok) {
-                pre.push(requiresFailure(pres.indexOf(rr.failed), rr.failed, rr.error));
-                return failureVerdict<R>(pre, false, undefined, 0, false);
-            }
-        }
-    }
-
-    // A pre-call failure (reachable only in `all` mode here — `first` mode returned above): do NOT run the body.
-    if (pre.length) return failureVerdict<R>(pre, false, undefined, 0, all);
-
-    // Pre-state snapshot (axiform §9), captured BEFORE the body so a postcondition's `old` is entry-state.
-    const olds = posts.length ? captureOldState(posts, args) : undefined;
-
-    // 2b. The frame (DEC-139): every capability bag argument is guarded for this call. Here a use outside the
-    //     declared set is refused (it throws into the body, and is not done): a verdict never lets one through.
+    // 0. The frame (DEC-139): every capability bag argument is guarded for this call, before any contract code runs,
+    //    so a precondition or an `old` capture is judged too (DEC-142). Here a use outside the declared set is
+    //    refused (it throws into the code that made it, and is not done): a verdict never lets one through.
     const effects = declared.effects;
     const frame = effects
         ? new EffectFrame(effects, v => {
               throw new Error(effectMessage(v, effects, signature.name));
           })
         : undefined;
-    if (frame) args = frame.guardArgs(args);
+    // The effects failures so far, every one marked reported; empty without a frame.
+    const effectsFailures = (): VerdictFailure[] =>
+        frame && effects
+            ? frame.violations.map((v, i) => {
+                  v.reported = true;
+                  return effectsFailure(i, v, effects, signature.name);
+              })
+            : [];
+    // A pre-call failure: no body runs, and the frame settles, so a bag a clause kept is refused later.
+    const preCall = (failures: ReadonlyArray<VerdictFailure>, report: boolean): ContractVerdict<R> => {
+        frame?.close();
+        return failureVerdict<R>(failures, false, undefined, 0, report);
+    };
+    if (frame) {
+        args = frame.guardArgs(args, thisArg);
+        // A bag the frame cannot guard fails the call before anything runs (DEC-142).
+        if (frame.violations.length) {
+            const failures = effectsFailures();
+            return preCall(all ? failures : failures.slice(0, 1), all);
+        }
+    }
+
+    // 1. Per-parameter slots (positional, left to right; an absent optional one skipped, DEC-118).
+    checkSlots(declared.slots, args, (i, r) => {
+        pre.push(paramFailure(i, r, declared.slots[i].name));
+        return all;
+    });
+    if (pre.length && !all) return preCall(pre, false);
+
+    // 1b. The signature (DEC-115): no argument past `params`. Last in the params band, as the check of the first
+    //     position past the signature.
+    const passed = passedCount(args);
+    if (signature.extraArgs === 'refuse' && passed > signature.max) {
+        pre.push(signatureFailure(signature.max, passed, signature.name));
+        if (!all) return preCall(pre, false);
+    }
+
+    // 2. Cross-parameter preconditions — the SAME evaluator enforcement runs. Per-clause in `all` mode (to
+    //    report every failing requirement with its index), the batch call in `first` mode (stops at the first,
+    //    matching enforcement). `evaluatePreconditions` is total — it catches a predicate throw — so running it
+    //    after a param failure in `all` mode is safe. A clause's use outside the declared set is refused, and fails
+    //    the effects band before the requires failure it caused (DEC-142).
+    if (pres.length) {
+        if (all) {
+            for (let i = 0; i < pres.length; i++) {
+                const rr = evaluatePreconditions([pres[i]], args);
+                if (!rr.ok) pre.push(requiresFailure(i, pres[i], rr.error));
+            }
+            pre.push(...effectsFailures());
+        } else {
+            const rr = evaluatePreconditions(pres, args);
+            const refused = effectsFailures();
+            if (refused.length) return preCall(refused.slice(0, 1), false);
+            if (!rr.ok) {
+                pre.push(requiresFailure(pres.indexOf(rr.failed), rr.failed, rr.error));
+                return preCall(pre, false);
+            }
+        }
+    }
+
+    // A pre-call failure (reachable only in `all` mode here — `first` mode returned above): do NOT run the body.
+    if (pre.length) return preCall(pre, all);
+
+    // Pre-state snapshot (axiform §9), captured BEFORE the body so a postcondition's `old` is entry-state. A
+    // capture's use outside the declared set fails the call before the body runs (DEC-142).
+    let olds: ReadonlyArray<unknown> | undefined;
+    try {
+        olds = posts.length ? captureOldState(posts, args) : undefined;
+    } catch (error) {
+        // A capture's throw propagates (author setup, not a check), unless it is the refusal of a use: then the
+        // effects band fails below.
+        if (!frame || frame.violations.length === 0) {
+            frame?.close();
+            throw error;
+        }
+    }
+    if (frame && frame.violations.length) {
+        const refused = effectsFailures();
+        return preCall(all ? refused : refused.slice(0, 1), all);
+    }
 
     // 3. Run the body (timed, async-aware via the shared classifier). The verdict is built in `onSettle`,
     //    which fires once when the call settles — synchronously for a sync body, later for a promise.
@@ -1060,45 +1103,10 @@ function contractImpl<F extends AnyFn>(spec: ContractSpec, fn: F): F {
                 sink.record?.({kind: 'violation', observation, callId, violation: facts});
         };
 
-        // 1. Per-parameter slots, left to right (declaration order; an absent optional one skipped, DEC-118).
-        checkSlots(slots, args, (i, r) => {
-            // The facts + message come from the SHARED builder `contract.checked` uses, so the two cannot drift.
-            const f = paramFailure(i, r, slots[i].name);
-            emitViolation(f.facts);
-            // Route through the policy (DEC-080): throws by default, or `'warn'`/a handler proceeds — the loop
-            // then continues into the body with the offending argument. The violation event above already fired,
-            // regardless (seeing ≠ emitting, DEC-036).
-            applyViolationPolicy(new Error(f.message), callerSite);
-            return true;
-        });
-
-        // 1b. The signature (DEC-115), from the same builder `contract.checked` uses.
-        const passed = passedCount(args);
-        if (extraArgs === 'refuse' && passed > max) {
-            const f = signatureFailure(max, passed, siteName);
-            emitViolation(f.facts);
-            applyViolationPolicy(new Error(f.message), callerSite);
-        }
-
-        // 2. Cross-parameter preconditions — the same oracle @Requires runs.
-        if (pres.length) {
-            const pre = evaluatePreconditions(pres, args);
-            if (!pre.ok) {
-                const f = requiresFailure(pres.indexOf(pre.failed), pre.failed, pre.error);
-                emitViolation(f.facts);
-                // Policy-routed (DEC-080): `'warn'`/a handler falls through into the call below.
-                applyViolationPolicy(new Error(f.message), callerSite);
-            }
-        }
-
-        // Pre-state snapshot (axiform §9): capture BEFORE the body runs, so a postcondition's `old` reflects
-        // entry-state even if the body mutates an argument. Computed here (after the pre-call gate, which does
-        // not mutate args) and read in the postcondition band below.
-        const olds = posts.length ? captureOldState(posts, args) : undefined;
-
-        // 2b. The frame (DEC-139): every capability bag argument is guarded for this call. A use outside the declared
-        //     set is reported when it happens and routed through the policy: a throw refuses it (it is not done);
-        //     `'warn'`/a suppressing handler lets it go ahead, logged. Never gated by trust (DEC-139 item 1).
+        // 0. The frame (DEC-139): every capability bag argument is guarded for this call, before any contract code
+        //    runs, so a precondition or an `old` capture is judged too (DEC-142). A use outside the declared set is
+        //    reported when it happens and routed through the policy: a throw refuses it (it is not done);
+        //    `'warn'`/a suppressing handler lets it go ahead, logged. Never gated by trust (DEC-139 item 1).
         const frame = effects ? new EffectFrame(effects, v => reportEffect(v)) : undefined;
         const thrown = new Set<unknown>();
         const reportEffect = (v: EffectViolation): void => {
@@ -1115,71 +1123,133 @@ function contractImpl<F extends AnyFn>(spec: ContractSpec, fn: F): F {
             try {
                 applyViolationPolicy(error, calleeSite);
             } catch (e) {
+                v.refused = true;
                 thrown.add(e);
                 throw e;
             }
         };
-        if (frame) args = frame.guardArgs(args);
-
-        // 3. Call, timed and async-aware. The return/postcondition band runs on the SETTLED value; an
-        // onSettle throw propagates (sync) or rejects the returned promise (async) — that IS the enforcement.
-        const onSettle = (s: Settlement<unknown>): void => {
-            if (sink && observation) {
-                sink.record?.({
-                    kind: 'completed',
-                    observation,
-                    callId,
-                    durationMs: s.durationMs,
-                    outcome: s.outcome,
-                    settled: s.settled,
-                });
-            }
-            if (frame && effects) {
-                // 3b. The effects band (DEC-139), before the post bands. A use left pending did not finish in the
-                //     step: reported now. A refused use whose throw the body caught (or replaced) is raised again,
-                //     so catching the refusal never hides it; a softened one stays softened.
-                frame.close();
-                for (const v of frame.violations) if (!v.reported) reportEffect(v);
-                const refused = frame.violations.find(v => v.refused);
-                if (refused && !(s.outcome === 'threw' && thrown.has(s.error))) {
-                    applyViolationPolicy(new Error(effectMessage(refused, effects, siteName)), calleeSite);
-                }
-            }
-            if (s.outcome !== 'returned') return; // the body threw — a throw skips postconditions
-            const result = s.value;
-
-            // 4. Return descriptor (reified band first, DEC-033).
-            for (const descriptor of returns) {
-                const rr = Verify.check(descriptor, 'return', result);
-                if (!rr.ok) {
-                    // `strict` narrows `rr` to the failure arm here (DEC-079) — no cast; shared builder.
-                    const f = returnsFailure(rr);
-                    emitViolation(f.facts);
-                    // Policy-routed (DEC-080): under `'warn'`/a suppressing handler, `onSettle` does not
-                    // throw, so `settle` returns the (contract-violating) value — as the decorator does.
-                    applyViolationPolicy(new Error(f.message), calleeSite);
-                    break;
-                }
-            }
-
-            // 5. Closure postconditions — the same oracle @Ensures runs.
-            if (posts.length) {
-                const post = evaluatePostconditions(posts, result, args, olds);
-                if (!post.ok) {
-                    const f = ensuresFailure(posts.indexOf(post.failed), post.failed, post.error);
-                    emitViolation(f.facts);
-                    // Policy-routed (DEC-080): `'warn'`/a suppressing handler returns the value.
-                    applyViolationPolicy(new Error(f.message), calleeSite);
-                }
-            }
+        // A use refused inside a precondition or an `old` capture (which catch it as a failed clause) fails the
+        // effects band there and then, before the body runs.
+        const raiseRefused = (): void => {
+            const refused = frame && frame.violations.find(v => v.refused);
+            if (refused)
+                applyViolationPolicy(new Error(effectMessage(refused, effects!, siteName)), calleeSite);
         };
-
-        const invoke = (): unknown => settle(() => fn.apply(this, args), onSettle);
-        if (sink && sink.scope && observation) {
-            const call: ObservationCall = {observation, thisArg: this, values: [], callId};
-            return sink.scope(call, invoke);
+        try {
+            if (frame) {
+                args = frame.guardArgs(args, this);
+                // A bag the frame cannot guard fails the call before anything runs (DEC-142).
+                for (const v of frame.violations) reportEffect(v);
+            }
+            return callGuarded(this);
+        } catch (error) {
+            // A call refused before or in its step: the frame settles, so a bag kept from it is refused later.
+            frame?.close();
+            throw error;
         }
-        return invoke();
+
+        function callGuarded(self: unknown): unknown {
+            // 1. Per-parameter slots, left to right (declaration order; an absent optional one skipped, DEC-118).
+            checkSlots(slots, args, (i, r) => {
+                // The facts + message come from the SHARED builder `contract.checked` uses, so the two cannot drift.
+                const f = paramFailure(i, r, slots[i].name);
+                emitViolation(f.facts);
+                // Route through the policy (DEC-080): throws by default, or `'warn'`/a handler proceeds — the loop
+                // then continues into the body with the offending argument. The violation event above already fired,
+                // regardless (seeing ≠ emitting, DEC-036).
+                applyViolationPolicy(new Error(f.message), callerSite);
+                return true;
+            });
+
+            // 1b. The signature (DEC-115), from the same builder `contract.checked` uses.
+            const passed = passedCount(args);
+            if (extraArgs === 'refuse' && passed > max) {
+                const f = signatureFailure(max, passed, siteName);
+                emitViolation(f.facts);
+                applyViolationPolicy(new Error(f.message), callerSite);
+            }
+
+            // 2. Cross-parameter preconditions — the same oracle @Requires runs.
+            if (pres.length) {
+                const pre = evaluatePreconditions(pres, args);
+                raiseRefused();
+                if (!pre.ok) {
+                    const f = requiresFailure(pres.indexOf(pre.failed), pre.failed, pre.error);
+                    emitViolation(f.facts);
+                    // Policy-routed (DEC-080): `'warn'`/a handler falls through into the call below.
+                    applyViolationPolicy(new Error(f.message), callerSite);
+                }
+            }
+
+            // Pre-state snapshot (axiform §9): capture BEFORE the body runs, so a postcondition's `old` reflects
+            // entry-state even if the body mutates an argument. Computed here (after the pre-call gate, which does
+            // not mutate args) and read in the postcondition band below.
+            const olds = posts.length ? captureOldState(posts, args) : undefined;
+            raiseRefused();
+
+            // 3. Call, timed and async-aware. The return/postcondition band runs on the SETTLED value; an
+            // onSettle throw propagates (sync) or rejects the returned promise (async) — that IS the enforcement.
+            const onSettle = (s: Settlement<unknown>): void => {
+                if (sink && observation) {
+                    sink.record?.({
+                        kind: 'completed',
+                        observation,
+                        callId,
+                        durationMs: s.durationMs,
+                        outcome: s.outcome,
+                        settled: s.settled,
+                    });
+                }
+                if (frame && effects) {
+                    // 3b. The effects band (DEC-139), before the post bands. A use left pending did not finish in the
+                    //     step: reported now. A refused use whose throw the body caught (or replaced) is raised again,
+                    //     so catching the refusal never hides it; a softened one stays softened.
+                    frame.close();
+                    for (const v of frame.violations) if (!v.reported) reportEffect(v);
+                    const refused = frame.violations.find(v => v.refused);
+                    if (refused && !(s.outcome === 'threw' && thrown.has(s.error))) {
+                        applyViolationPolicy(
+                            new Error(effectMessage(refused, effects, siteName)),
+                            calleeSite,
+                        );
+                    }
+                }
+                if (s.outcome !== 'returned') return; // the body threw — a throw skips postconditions
+                const result = s.value;
+
+                // 4. Return descriptor (reified band first, DEC-033).
+                for (const descriptor of returns) {
+                    const rr = Verify.check(descriptor, 'return', result);
+                    if (!rr.ok) {
+                        // `strict` narrows `rr` to the failure arm here (DEC-079) — no cast; shared builder.
+                        const f = returnsFailure(rr);
+                        emitViolation(f.facts);
+                        // Policy-routed (DEC-080): under `'warn'`/a suppressing handler, `onSettle` does not
+                        // throw, so `settle` returns the (contract-violating) value — as the decorator does.
+                        applyViolationPolicy(new Error(f.message), calleeSite);
+                        break;
+                    }
+                }
+
+                // 5. Closure postconditions — the same oracle @Ensures runs.
+                if (posts.length) {
+                    const post = evaluatePostconditions(posts, result, args, olds);
+                    if (!post.ok) {
+                        const f = ensuresFailure(posts.indexOf(post.failed), post.failed, post.error);
+                        emitViolation(f.facts);
+                        // Policy-routed (DEC-080): `'warn'`/a suppressing handler returns the value.
+                        applyViolationPolicy(new Error(f.message), calleeSite);
+                    }
+                }
+            };
+
+            const invoke = (): unknown => settle(() => fn.apply(self, args), onSettle);
+            if (sink && sink.scope && observation) {
+                const call: ObservationCall = {observation, thisArg: self, values: [], callId};
+                return sink.scope(call, invoke);
+            }
+            return invoke();
+        }
     };
 
     // Make the wrapper carry the wrapped function's identity (voice-agent L19/L22): its `name` (a bare

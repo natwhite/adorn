@@ -118,6 +118,7 @@ export type {
     EffectScopeMember,
     Capabilities,
     FilesCapability,
+    FileWriteMode,
     ClockCapability,
     RandomnessCapability,
     EnvironmentCapability,
