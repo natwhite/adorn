@@ -21,6 +21,14 @@ All notable changes to this project are documented here. The format is based on
 - **`effects` in the snapshot and the diff** (DEC-139). `adorn.contract/1` gains an optional `effects` member, read
   strictly; `contractDiff` gains the `'effects'` band (a widened access is `breaking`).
 - **Effects vectors** (`test/vectors/effects.json`), run through `contract.checked`, `contract()` and `@Effects`.
+- **`adorn/eslint` `configs.effects`** (DEC-140): the static half of the frame rule. Seven rules report, in a file
+  that declares a contracted step (`contract()`, `contract.checked()`, `@Effects`, `@Contract`, `@Validate`), what
+  the `effects` band cannot see: ambient effect modules and globals (`fs`, `child_process`, `fetch`, `Date.now`,
+  `Math.random`, `process.env`, `console`, timers ..., each message naming the capability to use instead; ADN0511),
+  escape hatches (`eval`, `Function`, dynamic `import()`, computed `require`, native code, `Symbol.for('adorn.…')`;
+  ADN0512), module and static mutable state (ADN0513), the host's locale and time zone (ADN0514), recursion
+  (ADN0515), clauses that write (ADN0516) and a step that declares no `effects` (ADN0517). `effectsFiles(globs)` judges
+  helper modules with no step of their own. Off in `recommended` and `strict`; no `adorn-allow` opt-out.
 
 ## [0.5.0] — 2026-11-30
 

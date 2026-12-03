@@ -144,6 +144,36 @@ Every message starts with its `ADN` id, the same id the runtime's [development d
 
 `boundary(globs)` is `recommended` everywhere and `strict` (contract coverage included) on the given files.
 
+**The effects preset** (DEC-140) is the static half of [the frame rule](#adorneffects--the-frame-rule): the `effects`
+band sees only uses made through a capability bag, so this preset reports the other ways a step can reach the world.
+It is a separate opt-in (off in `recommended` and `strict`), and judges a file that declares a contracted step (adorn's
+`contract()` or `contract.checked()`, or `@Effects`, `@Contract`, `@Validate`, resolved through the checker); other
+files are silent. `effectsFiles(globs)` judges every file the globs reach, for the helper modules a step calls into.
+
+```js
+export default tseslint.config(
+    // ...the typed setup above
+    adorn.configs.effects,
+    adorn.effectsFiles(['src/steps/**']), // optional: modules with no step of their own
+);
+```
+
+| Rule | Id | Reports, in a file that declares a contracted step |
+| --- | --- | --- |
+| `no-ambient-effect` | ADN0511 | `fs`, `child_process`, `net`, `http(s)`, `dns`, `os`, `timers`, `worker_threads` ... imported or required; `fetch`, `console`, `process` (`env`, `exit` ...), timers, `Date.now`/`new Date()`, `performance`, `Math.random`, `crypto`'s random draws, shared memory; one of these aliased or passed on. The message names the capability to use instead, or says there is none yet |
+| `no-escape-hatch` | ADN0512 | `eval`, `Function` (also as a function's `.constructor`), a dynamic `import()`, `require` with a computed name or as a value, `vm`, `createRequire`, a native addon or `process.dlopen`, `WebAssembly`, computed access to the global object or the global object passed on, `Symbol.for('adorn.…')` (adorn's registry holds every bag's unguarded original) |
+| `no-module-state` | ADN0513 | a module-level `let`/`var`; a `static` field that is not `readonly`; a write through a module-level binding from inside a function; a write to the global object or a built-in |
+| `explicit-locale` | ADN0514 | `toLocaleString`, `localeCompare`, `Intl.*` with no locale; a date formatted with no `timeZone`; with types, a `Date`'s local-time reads (`getHours()`, `toString()`) |
+| `no-recursion` | ADN0515 | a function that calls itself, directly or through other functions of the same file |
+| `pure-clauses` | ADN0516 | a `requires`/`ensures` clause, or `@Requires`/`@Ensures`/`@EnabledWhen`, written in place, that writes outside itself or into its arguments |
+| `effects-declared` | ADN0517 | a `contract()` spec with no `effects`, or a contracted method with no `@Effects` (`[]` for none) |
+
+There is no `adorn-allow` for these: a step with an escape hatch has an unknown effect set, never an empty one. An
+`eslint-disable` still silences any rule, so a CI that relies on the preset runs ESLint with `--no-inline-config` on
+those files, or checks that no `adorn/` effects rule is disabled. A clean run is a static check of the files it
+linted: code in a file it did not judge, reflection it cannot follow (`obj[name]()`), a library that reaches the world
+for you, and native code are not seen, so it never proves that a step has no other effect.
+
 **Opt-outs say why.** An opt-out of a strict default carries a reason in a comment the lint checks; the reason is
 never stored in the contract:
 
@@ -209,6 +239,7 @@ save(nodeCapabilities({files: {root: process.cwd()}})); // passes
 - **A Hence contract.** `henceContractEffects(JSON.parse(text))` reads the capabilities of a `hence.contract/0`
   file, so `contract({params, effects: henceContractEffects(file)}, step)` enforces exactly what Hence states.
 - **What is not seen.** A step that reaches the world without the bag (importing `fs`, calling `Date.now` or
-  `fetch`, `eval`, a dynamic `import()`) is not seen here; closing those channels is a lint's job, and a step that
-  holds such an escape hatch has an unknown effect set, never an empty one. A bag must come from `capabilities()` or
+  `fetch`, `eval`, a dynamic `import()`) is not seen here; `adorn/eslint`'s effects preset (DEC-140) reports those
+  channels in the files it judges, and a step that holds such an escape hatch has an unknown effect set, never an
+  empty one. A bag must come from `capabilities()` or
   `nodeCapabilities()`: a plain object is not recognised.
