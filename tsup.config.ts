@@ -36,6 +36,7 @@ export default defineConfig({
         'otel/index': 'addons/otel/index.ts',
         'test/index': 'addons/test/index.ts',
         'eslint/index': 'addons/eslint/index.ts',
+        'effects/index': 'addons/effects/index.ts',
     },
     outDir: 'dist/esm',
     format: ['esm'],

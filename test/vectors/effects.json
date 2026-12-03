@@ -1,0 +1,318 @@
+{
+  "format": "adorn.effects-vectors",
+  "version": 1,
+  "about": "The frame rule (DEC-139): a step's capability uses against its declared effects. Each case is run by test/effects-vectors.test.ts through contract.checked, contract() and @Effects, over the in-memory capabilities of test/fixtures/memoryCapabilities.ts. A step performs `steps` in order through the bag it is handed (`async` awaits each asynchronous one unless `await` is false; `catch` swallows a refused use and goes on). `expect` is the checked verdict; `facts` is the first violation's, also what the enforcing paths route. `after` is the in-memory file system after the checked run, where a refused use is not done. Places are redacted by default ([REDACTED]); clock and random places are a closed vocabulary and are shown.",
+  "cases": [
+    {
+      "name": "declared create under results/ passes",
+      "effects": [{"world": "files", "access": ["create", "write"], "scope": {"paths": ["results/**"]}}],
+      "steps": [{"op": "files.writeSync", "path": "results/out.txt", "data": "1"}],
+      "expect": {"ok": true},
+      "after": {"results/out.txt": "1"}
+    },
+    {
+      "name": "declared write to an existing file under results/ passes",
+      "effects": [{"world": "files", "access": ["write"], "scope": {"paths": ["results/**"]}}],
+      "files": {"results/out.txt": "0"},
+      "steps": [{"op": "files.writeSync", "path": "results/out.txt", "data": "1"}],
+      "expect": {"ok": true},
+      "after": {"results/out.txt": "1"}
+    },
+    {
+      "name": "undeclared write to other/x fails, blamed on the callee, and is not done",
+      "effects": [{"world": "files", "access": ["create", "write"], "scope": {"paths": ["results/**"]}}],
+      "steps": [{"op": "files.writeSync", "path": "other/x", "data": "1"}],
+      "expect": {"ok": false, "band": "effects", "index": 0},
+      "facts": {
+        "constraint": "undeclaredEffect",
+        "kind": "generic",
+        "params": {
+          "world": "files",
+          "access": "create",
+          "operation": "files.writeSync",
+          "place": "[REDACTED]"
+        },
+        "expectation": "files create/write (paths results/**)",
+        "trust": "guard",
+        "blame": "callee"
+      },
+      "after": {}
+    },
+    {
+      "name": "a step declaring no effects that writes any file fails",
+      "effects": [],
+      "steps": [{"op": "files.writeSync", "path": "results/out.txt", "data": "1"}],
+      "expect": {"ok": false, "band": "effects", "index": 0},
+      "facts": {
+        "constraint": "undeclaredEffect",
+        "kind": "generic",
+        "params": {
+          "world": "files",
+          "access": "create",
+          "operation": "files.writeSync",
+          "place": "[REDACTED]"
+        },
+        "expectation": "no effects",
+        "trust": "guard",
+        "blame": "callee"
+      },
+      "after": {}
+    },
+    {
+      "name": "write then restore fails: writes semantics, not end-state comparison",
+      "effects": [{"world": "files", "access": ["create", "write"], "scope": {"paths": ["results/**"]}}],
+      "files": {"other/x": "a"},
+      "catch": true,
+      "steps": [
+        {"op": "files.writeSync", "path": "other/x", "data": "b"},
+        {"op": "files.writeSync", "path": "other/x", "data": "a"}
+      ],
+      "expect": {"ok": false, "band": "effects", "index": 0},
+      "facts": {
+        "constraint": "undeclaredEffect",
+        "kind": "generic",
+        "params": {
+          "world": "files",
+          "access": "write",
+          "operation": "files.writeSync",
+          "place": "[REDACTED]"
+        },
+        "expectation": "files create/write (paths results/**)",
+        "trust": "guard",
+        "blame": "callee"
+      },
+      "after": {"other/x": "a"}
+    },
+    {
+      "name": "a refusal the step catches still fails the call",
+      "effects": [{"world": "files", "access": ["read"], "scope": {"paths": ["notes/**"]}}],
+      "files": {"notes/a": "hello"},
+      "catch": true,
+      "steps": [
+        {"op": "files.readSync", "path": "notes/a"},
+        {"op": "files.removeSync", "path": "notes/a"}
+      ],
+      "expect": {"ok": false, "band": "effects", "index": 0},
+      "facts": {
+        "constraint": "undeclaredEffect",
+        "kind": "generic",
+        "params": {
+          "world": "files",
+          "access": "delete",
+          "operation": "files.removeSync",
+          "place": "[REDACTED]"
+        },
+        "expectation": "files read (paths notes/**)",
+        "trust": "guard",
+        "blame": "callee"
+      },
+      "after": {"notes/a": "hello"}
+    },
+    {
+      "name": "write access does not give create",
+      "effects": [{"world": "files", "access": ["write"], "scope": {"paths": ["results/**"]}}],
+      "steps": [{"op": "files.writeSync", "path": "results/new.txt", "data": "1"}],
+      "expect": {"ok": false, "band": "effects", "index": 0},
+      "facts": {
+        "constraint": "undeclaredEffect",
+        "kind": "generic",
+        "params": {
+          "world": "files",
+          "access": "create",
+          "operation": "files.writeSync",
+          "place": "[REDACTED]"
+        },
+        "expectation": "files write (paths results/**)",
+        "trust": "guard",
+        "blame": "callee"
+      },
+      "after": {}
+    },
+    {
+      "name": "a path that leaves the root is outside even an unscoped capability",
+      "effects": [
+        {
+          "world": "files",
+          "access": ["create", "write"],
+          "scope": {"unscoped": "synthetic: any file under the root"}
+        }
+      ],
+      "steps": [{"op": "files.writeSync", "path": "results/../../escape", "data": "1"}],
+      "expect": {"ok": false, "band": "effects", "index": 0},
+      "facts": {
+        "constraint": "undeclaredEffect",
+        "kind": "generic",
+        "params": {
+          "world": "files",
+          "access": "create",
+          "operation": "files.writeSync",
+          "place": "outside the root"
+        },
+        "expectation": "files create/write (unscoped)",
+        "trust": "guard",
+        "blame": "callee"
+      },
+      "after": {}
+    },
+    {
+      "name": "a leading slash anchors at the root, as hence.contract/0 writes it",
+      "effects": [{"world": "files", "access": ["create"], "scope": {"paths": ["/backup/**"]}}],
+      "steps": [{"op": "files.writeSync", "path": "backup/n1/a.txt", "data": "1"}],
+      "expect": {"ok": true},
+      "after": {"backup/n1/a.txt": "1"}
+    },
+    {
+      "name": "an undeclared clock read fails",
+      "effects": [{"world": "files", "access": ["read"], "scope": {"paths": ["notes/**"]}}],
+      "steps": [{"op": "clock.now"}],
+      "expect": {"ok": false, "band": "effects", "index": 0},
+      "facts": {
+        "constraint": "undeclaredEffect",
+        "kind": "generic",
+        "params": {"world": "clock", "access": "read", "operation": "clock.now", "place": "wall"},
+        "expectation": "no clock effect",
+        "trust": "guard",
+        "blame": "callee"
+      },
+      "after": {}
+    },
+    {
+      "name": "a declared wall clock read passes",
+      "effects": [{"world": "clock", "access": ["read"], "scope": {"clocks": ["wall"]}}],
+      "steps": [{"op": "clock.now"}],
+      "expect": {"ok": true},
+      "after": {}
+    },
+    {
+      "name": "the monotonic clock is not the wall clock",
+      "effects": [{"world": "clock", "access": ["read"], "scope": {"clocks": ["wall"]}}],
+      "steps": [{"op": "clock.monotonic"}],
+      "expect": {"ok": false, "band": "effects", "index": 0},
+      "facts": {
+        "constraint": "undeclaredEffect",
+        "kind": "generic",
+        "params": {"world": "clock", "access": "read", "operation": "clock.monotonic", "place": "monotonic"},
+        "expectation": "clock read (clocks wall)",
+        "trust": "guard",
+        "blame": "callee"
+      },
+      "after": {}
+    },
+    {
+      "name": "an undeclared random draw fails",
+      "effects": [],
+      "steps": [{"op": "randomness.next"}],
+      "expect": {"ok": false, "band": "effects", "index": 0},
+      "facts": {
+        "constraint": "undeclaredEffect",
+        "kind": "generic",
+        "params": {
+          "world": "randomness",
+          "access": "read",
+          "operation": "randomness.next",
+          "place": "seeded"
+        },
+        "expectation": "no effects",
+        "trust": "guard",
+        "blame": "callee"
+      },
+      "after": {}
+    },
+    {
+      "name": "a declared seeded source passes",
+      "effects": [{"world": "randomness", "access": ["read"], "scope": {"sources": ["seeded"]}}],
+      "steps": [{"op": "randomness.next"}],
+      "expect": {"ok": true},
+      "after": {}
+    },
+    {
+      "name": "a declared variable reads; another does not",
+      "effects": [{"world": "environment", "access": ["read"], "scope": {"variables": ["HENCE_MODE"]}}],
+      "steps": [
+        {"op": "environment.get", "name": "HENCE_MODE"},
+        {"op": "environment.get", "name": "HOME"}
+      ],
+      "expect": {"ok": false, "band": "effects", "index": 0},
+      "facts": {
+        "constraint": "undeclaredEffect",
+        "kind": "generic",
+        "params": {
+          "world": "environment",
+          "access": "read",
+          "operation": "environment.get",
+          "place": "[REDACTED]"
+        },
+        "expectation": "environment read (variables HENCE_MODE)",
+        "trust": "guard",
+        "blame": "callee"
+      },
+      "after": {}
+    },
+    {
+      "name": "a declared host is reached; the request sends and receives",
+      "effects": [
+        {"world": "network", "access": ["receive", "send"], "scope": {"hosts": ["api.example.test"]}}
+      ],
+      "async": true,
+      "steps": [{"op": "network.request", "url": "https://api.example.test/notes"}],
+      "expect": {"ok": true},
+      "after": {}
+    },
+    {
+      "name": "send alone does not give a request that reads its answer",
+      "effects": [{"world": "network", "access": ["send"], "scope": {"hosts": ["api.example.test:443"]}}],
+      "async": true,
+      "steps": [{"op": "network.request", "url": "https://api.example.test/notes"}],
+      "expect": {"ok": false, "band": "effects", "index": 0},
+      "facts": {
+        "constraint": "undeclaredEffect",
+        "kind": "generic",
+        "params": {
+          "world": "network",
+          "access": "receive",
+          "operation": "network.request",
+          "place": "[REDACTED]"
+        },
+        "expectation": "network send (hosts api.example.test:443)",
+        "trust": "guard",
+        "blame": "callee"
+      },
+      "after": {}
+    },
+    {
+      "name": "an unscoped log capability takes any channel",
+      "effects": [
+        {
+          "world": "observability",
+          "access": ["write"],
+          "scope": {"unscoped": "synthetic: the record of each night"}
+        }
+      ],
+      "steps": [{"op": "observability.write", "channel": "night", "message": "copied"}],
+      "expect": {"ok": true},
+      "after": {}
+    },
+    {
+      "name": "a declared write the step does not await did not finish in the step",
+      "effects": [{"world": "files", "access": ["create", "write"], "scope": {"paths": ["results/**"]}}],
+      "steps": [{"op": "files.write", "path": "results/late.txt", "data": "1", "await": false}],
+      "expect": {"ok": false, "band": "effects", "index": 0},
+      "facts": {
+        "constraint": "unfinishedEffect",
+        "kind": "generic",
+        "params": {"world": "files", "access": "create", "operation": "files.write", "place": "[REDACTED]"},
+        "expectation": "files create/write (paths results/**)",
+        "trust": "guard",
+        "blame": "callee"
+      }
+    },
+    {
+      "name": "an awaited declared write passes",
+      "effects": [{"world": "files", "access": ["create", "write"], "scope": {"paths": ["results/**"]}}],
+      "async": true,
+      "steps": [{"op": "files.write", "path": "results/out.txt", "data": "1"}],
+      "expect": {"ok": true},
+      "after": {"results/out.txt": "1"}
+    }
+  ]
+}

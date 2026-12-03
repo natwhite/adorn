@@ -247,7 +247,10 @@ describe('Q-6: the whole value-export surface is pinned', () => {
     // 73 → 74: the `@Name('x')` parameter marker (DEC-123), the declared name that keys a tool schema, a snapshot
     // and a telemetry attribute. Its band's writer (`recordParameterName`) stays internal; the resolver
     // `parameterNameOf` is on `adorn/introspection`, not the root.
-    const PINNED_VALUE_EXPORT_COUNT = 74;
+    // 74 → 76: the frame rule (DEC-139) adds TWO value exports — the `@Effects([...])` method decorator and
+    // `capabilities({...})`, which makes the capability bag a step reaches the world through. The capability and
+    // declaration types are type-only; the Node capabilities and the `hence.contract/0` reader are `adorn/effects`.
+    const PINNED_VALUE_EXPORT_COUNT = 76;
 
     it('the root index exposes exactly the frozen number of value exports', () => {
         expect(Object.keys(adorn)).toHaveLength(PINNED_VALUE_EXPORT_COUNT);

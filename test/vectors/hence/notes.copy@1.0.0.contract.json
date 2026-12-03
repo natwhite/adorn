@@ -1,0 +1,420 @@
+{
+  "schema": "hence.contract/0",
+  "inputs": [
+    {
+      "id": "folder",
+      "shape": {
+        "type": "string"
+      }
+    },
+    {
+      "id": "night",
+      "shape": {
+        "type": "string"
+      }
+    }
+  ],
+  "outputs": [
+    {
+      "id": "copied",
+      "shape": {
+        "type": "integer"
+      }
+    },
+    {
+      "id": "failed",
+      "shape": {
+        "type": "integer"
+      }
+    },
+    {
+      "id": "clean",
+      "shape": {
+        "type": "boolean"
+      }
+    },
+    {
+      "id": "summary",
+      "shape": {
+        "type": "string"
+      }
+    }
+  ],
+  "requires": [],
+  "ensures": [
+    {
+      "id": "one-copy-per-note-per-night",
+      "expr": {
+        "notAfter": {
+          "first": {
+            "effect": "backup",
+            "operation": "put"
+          },
+          "same": [
+            {
+              "first": "/request/0/night",
+              "then": "/request/0/night"
+            },
+            {
+              "first": "/request/0/name",
+              "then": "/request/0/name"
+            }
+          ],
+          "then": {
+            "effect": "backup",
+            "operation": "put"
+          }
+        }
+      }
+    },
+    {
+      "id": "copies-are-counted",
+      "expr": {
+        "op": "eq",
+        "args": [
+          {
+            "out": "copied"
+          },
+          {
+            "calls": {
+              "effect": "backup",
+              "operation": "put"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "clean-exactly-when-no-failure",
+      "expr": {
+        "op": "eq",
+        "args": [
+          {
+            "out": "clean"
+          },
+          {
+            "op": "eq",
+            "args": [
+              {
+                "out": "failed"
+              },
+              {
+                "lit": 0
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "capabilities": [
+    {
+      "id": "notes",
+      "access": [
+        "read"
+      ],
+      "defaulted": [
+        "order"
+      ],
+      "effect": {
+        "id": "notes.notes-folder",
+        "adapter": "files",
+        "operations": {
+          "list": {
+            "request": [
+              {
+                "type": "string"
+              }
+            ],
+            "response": {
+              "type": "list",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "read": {
+            "request": [
+              {
+                "type": "string"
+              }
+            ],
+            "response": {
+              "type": "string"
+            }
+          }
+        },
+        "version": "1.0.0"
+      },
+      "kind": "read",
+      "order": "multiset",
+      "scope": {
+        "unscoped": "the effect contract this was compiled from states no scope, and the compiler gives none"
+      },
+      "world": "files"
+    },
+    {
+      "id": "backup",
+      "access": [
+        "create",
+        "read",
+        "write"
+      ],
+      "defaulted": [
+        "order"
+      ],
+      "effect": {
+        "id": "notes.backup-drive",
+        "adapter": "table",
+        "operations": {
+          "get": {
+            "request": [
+              {
+                "type": "object",
+                "fields": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "night": {
+                    "type": "string"
+                  }
+                }
+              }
+            ],
+            "response": {
+              "oneOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "put": {
+            "request": [
+              {
+                "type": "object",
+                "fields": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "night": {
+                    "type": "string"
+                  },
+                  "tag": {
+                    "type": "string"
+                  },
+                  "text": {
+                    "type": "string"
+                  }
+                },
+                "optional": [
+                  "tag"
+                ]
+              }
+            ],
+            "response": {
+              "type": "null"
+            }
+          }
+        },
+        "version": "1.0.0"
+      },
+      "kind": "reversible",
+      "order": "sequence",
+      "scope": {
+        "unscoped": "the effect contract this was compiled from states no scope, and the compiler gives none"
+      },
+      "world": "rows"
+    }
+  ],
+  "cases": {
+    "composition": "nightly-copy",
+    "items": [
+      {
+        "id": "first-night-copies-everything",
+        "inputs": {
+          "folder": "/notes",
+          "night": "2026-11-01"
+        },
+        "before": {},
+        "composition": "nightly-copy",
+        "expect": {
+          "outputs": {
+            "clean": true,
+            "copied": 3,
+            "failed": 0,
+            "summary": "3 notes copied"
+          },
+          "calls": [
+            {
+              "effect": "notes",
+              "operation": "list"
+            },
+            {
+              "effect": "notes",
+              "operation": "read"
+            },
+            {
+              "effect": "backup",
+              "operation": "put"
+            },
+            {
+              "effect": "notes",
+              "operation": "read"
+            },
+            {
+              "effect": "backup",
+              "operation": "put"
+            },
+            {
+              "effect": "notes",
+              "operation": "read"
+            },
+            {
+              "effect": "backup",
+              "operation": "put"
+            }
+          ],
+          "callsOf": [
+            "notes",
+            "backup"
+          ]
+        }
+      },
+      {
+        "id": "an-unchanged-note-is-not-copied-again",
+        "inputs": {
+          "folder": "/notes",
+          "night": "2026-11-02"
+        },
+        "before": {
+          "notes": {
+            "initial": {
+              "/notes/groceries.md": "eggs, bread, tea"
+            },
+            "kind": "files"
+          }
+        },
+        "composition": "nightly-copy",
+        "expect": {
+          "outputs": {
+            "clean": true,
+            "copied": 0,
+            "failed": 0,
+            "summary": "nothing to copy"
+          },
+          "after": {
+            "notes": {
+              "files": {
+                "/notes/groceries.md": "eggs, bread, tea"
+              }
+            }
+          },
+          "calls": [
+            {
+              "effect": "notes",
+              "operation": "list"
+            },
+            {
+              "effect": "notes",
+              "operation": "read"
+            }
+          ],
+          "callsOf": [
+            "notes",
+            "backup"
+          ]
+        }
+      }
+    ]
+  },
+  "step": {
+    "id": "notes.copy",
+    "version": "1.0.0"
+  },
+  "words": [
+    {
+      "at": "/capabilities/0/description",
+      "words": "the notes folder, read only"
+    },
+    {
+      "at": "/capabilities/0/effect/description",
+      "words": "Synthetic (Hence M3, lane M3-CHECK): the person's notes folder, which the copy only reads."
+    },
+    {
+      "at": "/capabilities/1/description",
+      "words": "the backup drive's copies"
+    },
+    {
+      "at": "/capabilities/1/effect/description",
+      "words": "Synthetic (Hence M3, lane M3-CHECK): the copies on the backup drive, one row per note per night; a copy can be removed again."
+    },
+    {
+      "at": "/cases/description",
+      "words": "Synthetic (Hence M3, lane M3-CHECK; end state added by lane M3-FINISH): the cases the effects document's examples name. Each states its inputs and the end state a person expects: the outputs, the calls to the notes folder and the backup drive (effect and operation only, as hence.scenario/0 states them), and for the second case the notes folder before (its fixture) and after (expect.state). No case is run here: Hence checks the stated end state against the contract and the notes folder's effect contract (DEC-025)."
+    },
+    {
+      "at": "/cases/items/0/description",
+      "words": "three notes and an empty backup drive: every note is copied"
+    },
+    {
+      "at": "/cases/items/0/expect/from",
+      "words": "invented for the synthetic program"
+    },
+    {
+      "at": "/cases/items/1/description",
+      "words": "one note, unchanged since last night's copy: nothing is copied"
+    },
+    {
+      "at": "/cases/items/1/expect/from",
+      "words": "invented for the synthetic program"
+    },
+    {
+      "at": "/ensures/0/description",
+      "words": "no two puts to the backup drive carry the same note name and the same night"
+    },
+    {
+      "at": "/ensures/1/description",
+      "words": "the count of copies is the number of puts to the backup drive"
+    },
+    {
+      "at": "/ensures/2/description",
+      "words": "the person is told all went well exactly when no note failed"
+    },
+    {
+      "at": "/inputs/0/label",
+      "words": "the notes folder"
+    },
+    {
+      "at": "/inputs/1/label",
+      "words": "the night being copied, as a date"
+    },
+    {
+      "at": "/outputs/0/label",
+      "words": "notes copied this night"
+    },
+    {
+      "at": "/outputs/1/label",
+      "words": "notes that could not be copied"
+    },
+    {
+      "at": "/outputs/2/label",
+      "words": "whether the person is told all went well"
+    },
+    {
+      "at": "/outputs/3/label",
+      "words": "what the person is told"
+    },
+    {
+      "at": "/step/description",
+      "words": "Synthetic (Hence M3, lane M3-CHECK): copies each note of a folder that changed since the night before to a backup drive, once per note per night, and says how many were copied and whether any failed."
+    },
+    {
+      "at": "/step/label",
+      "words": "Copy the notes that changed"
+    }
+  ]
+}

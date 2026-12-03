@@ -75,6 +75,12 @@
       "require": "./dist/addons/eslint/index.js",
       "default": "./dist/addons/eslint/index.js"
     },
+    "./effects": {
+      "types": "./dist/addons/effects/index.d.ts",
+      "import": "./dist/esm/effects/index.mjs",
+      "require": "./dist/addons/effects/index.js",
+      "default": "./dist/addons/effects/index.js"
+    },
     "./package.json": "./package.json"
   },
   "bin": {

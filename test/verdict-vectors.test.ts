@@ -47,7 +47,8 @@ import {resetConfiguration} from '../src/Core/Configuration';
 // ---------------------------------------------------------------------------------------------------------------
 
 type Json = unknown;
-type Band = 'params' | 'requires' | 'returns' | 'invariant' | 'ensures';
+// 'effects' (DEC-139) is a verdict band, but its cases live in 	est/vectors/effects.json (test/effects-vectors.test.ts).
+type Band = 'params' | 'requires' | 'effects' | 'returns' | 'invariant' | 'ensures';
 type PathName = 'checked' | 'contract' | 'decorator';
 const PATHS: ReadonlyArray<PathName> = ['checked', 'contract', 'decorator'];
 

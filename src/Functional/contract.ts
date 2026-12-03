@@ -60,6 +60,15 @@ import type {Precondition, Postcondition} from '../Core/ContractRegistry';
 import {settle, Settlement} from '../Core/settle';
 import {ExtraArgs, passedCount, resolveExtraArgs, signatureFacts, signatureMessage} from '../Core/signature';
 import {
+    EffectFrame,
+    effectFacts,
+    effectMessage,
+    normaliseEffects,
+    type EffectCapability,
+    type EffectViolation,
+    type NormalEffect,
+} from '../Core/effects';
+import {
     getObservationSink,
     nextCallId,
     RETURN_INDEX,
@@ -196,14 +205,23 @@ export interface ContractSpec {
     readonly returns?: AnyDescriptor;
     /** When present, wrap the call in an observation `scope` and emit `completed`/`violation` events. */
     readonly observe?: {readonly kind?: SpanKind; readonly name?: string};
+    /**
+     * The step's effect capabilities (the frame rule, DEC-139): each `{world, access, scope}`. Every capability bag
+     * (made by `capabilities()`) the call is handed is guarded, and a use outside this set fails the `effects` band,
+     * blamed on the callee, even when the body catches the refusal. `[]` declares that the step has no effects; an
+     * absent `effects` states nothing and is not checked. Runs at every trust level.
+     */
+    readonly effects?: ReadonlyArray<EffectCapability>;
 }
 
 /**
  * The band a {@link ContractVerdict} failure occurred in — the enforcement order, minus `'body'` (a throw
  * from the function itself, which is its own verdict arm). `'invariant'` is a construction's field invariant
  * (DEC-129), checked after the constructor body and before `ensures`; a `contract()` function never reports it.
+ * `'effects'` (DEC-139) is a use of a capability outside the declared set, or one left pending when the call
+ * settled; it is reported before the body arm and the output bands, since a refused use may be why the body threw.
  */
-export type VerdictBand = 'params' | 'requires' | 'returns' | 'invariant' | 'ensures';
+export type VerdictBand = 'params' | 'requires' | 'effects' | 'returns' | 'invariant' | 'ensures';
 
 /**
  * One failing clause in a {@link ContractVerdict}: the value-free {@link ViolationFacts} (including the
@@ -282,6 +300,22 @@ export interface ContractMeta {
     readonly returns: ReadonlyArray<AnyDescriptor>;
     /** The `requires`/`ensures` entries as written, index-aligned with `pres`/`posts` (a snapshot reads a bare one). */
     readonly entries: {readonly requires: ReadonlyArray<unknown>; readonly ensures: ReadonlyArray<unknown>};
+    /**
+     * The declared effect capabilities, normalised (DEC-139); absent when the contract states none. Around another
+     * `contract()` function: the one declared set when only one side declares; absent when both do and differ (the
+     * frame enforced is then both sets in turn, which one list cannot state).
+     */
+    readonly effects?: ReadonlyArray<NormalEffect>;
+}
+
+/** Two declared sets as one list: equal when their JSON is (the normal form sorts access). */
+function composeEffects(
+    outer: ReadonlyArray<NormalEffect> | undefined,
+    inner: ReadonlyArray<NormalEffect> | undefined,
+): ReadonlyArray<NormalEffect> | undefined {
+    if (!outer) return inner;
+    if (!inner) return outer;
+    return JSON.stringify(outer) === JSON.stringify(inner) ? outer : undefined;
 }
 
 /** Whether every descriptor of a stack accepts `undefined` (each predicate is derived from data, so it is pure). */
@@ -368,6 +402,8 @@ function composeMeta(outer: ContractMeta, inner: ContractMeta): ContractMeta {
             ensures: [...inner.entries.ensures, ...outer.entries.ensures],
         },
     };
+    const effects = composeEffects(outer.effects, inner.effects);
+    if (effects) (composed as {effects?: ReadonlyArray<NormalEffect>}).effects = effects;
     // An outer clause may read a position the inner signature refuses: the same defect, on the composed signature.
     if (signature.extraArgs === 'refuse') {
         refuseReadsPastSignature(
@@ -410,7 +446,7 @@ export function contractSpecOf(fn: unknown): ContractSpec | undefined {
 export function contractMetaOfSpec(spec: ContractSpec, where: string): ContractMeta {
     const pres = (spec.requires || []).map(toPrecondition);
     const posts = (spec.ensures || []).map(toPostcondition);
-    const {slots, max, extraArgs} = declare(spec, undefined, where, pres, posts);
+    const {slots, max, extraArgs, effects} = declare(spec, undefined, where, pres, posts);
     return {
         spec,
         target: () => undefined,
@@ -420,6 +456,7 @@ export function contractMetaOfSpec(spec: ContractSpec, where: string): ContractM
         signature: {max, extraArgs},
         returns: spec.returns ? [spec.returns] : [],
         entries: {requires: spec.requires ?? [], ensures: spec.ensures ?? []},
+        ...(effects ? {effects} : {}),
     };
 }
 
@@ -681,6 +718,8 @@ interface Declared {
     readonly slots: ReadonlyArray<Slot>;
     readonly max: number;
     readonly extraArgs: ExtraArgs;
+    /** The declared effect capabilities (DEC-139), normalised; absent when the spec states none. */
+    readonly effects?: ReadonlyArray<NormalEffect>;
 }
 
 /**
@@ -699,7 +738,9 @@ function declare(
     const slots = slotsOf(spec, where);
     const max = slots.length;
     if (extraArgs === 'refuse') refuseReadsPastSignature(pres, posts, max, where);
-    if (fn === undefined) return {slots, max, extraArgs};
+    const effects = spec.effects === undefined ? undefined : normaliseEffects(spec.effects, where);
+    const declared = {slots, max, extraArgs, ...(effects ? {effects} : {})};
+    if (fn === undefined) return declared;
     if (extraArgs === 'refuse' && typeof fn === 'function' && fn.length > max) {
         throw new TypeError(
             `${where}: ${fn.name || 'the function'} declares ${fn.length} parameter${fn.length === 1 ? '' : 's'} but params has ${max} ` +
@@ -723,7 +764,7 @@ function declare(
             );
         }
     }
-    return {slots, max, extraArgs};
+    return declared;
 }
 
 /**
@@ -756,6 +797,19 @@ const requiresFailure = (index: number, failed: Precondition, error: unknown): V
     ...(failed.id !== undefined ? {id: failed.id} : {}),
     facts: clauseViolation(failed, 'caller'),
     message: closureMessage('Precondition', failed.description, error),
+});
+
+/** An effects violation (DEC-139): the use's position in the call's violations, blamed on the callee. */
+const effectsFailure = (
+    index: number,
+    v: EffectViolation,
+    declared: ReadonlyArray<NormalEffect>,
+    site: string,
+): VerdictFailure => ({
+    band: 'effects',
+    index,
+    facts: effectFacts(v, declared),
+    message: effectMessage(v, declared, site),
 });
 
 const returnsFailure = (r: CheckFailure): VerdictFailure => ({
@@ -869,16 +923,45 @@ function evaluateToVerdict<R>(
     // Pre-state snapshot (axiform §9), captured BEFORE the body so a postcondition's `old` is entry-state.
     const olds = posts.length ? captureOldState(posts, args) : undefined;
 
+    // 2b. The frame (DEC-139): every capability bag argument is guarded for this call. Here a use outside the
+    //     declared set is refused (it throws into the body, and is not done): a verdict never lets one through.
+    const effects = declared.effects;
+    const frame = effects
+        ? new EffectFrame(effects, v => {
+              throw new Error(effectMessage(v, effects, signature.name));
+          })
+        : undefined;
+    if (frame) args = frame.guardArgs(args);
+
     // 3. Run the body (timed, async-aware via the shared classifier). The verdict is built in `onSettle`,
     //    which fires once when the call settles — synchronously for a sync body, later for a promise.
     let verdict: ContractVerdict<R> | undefined;
     const onSettle = (s: Settlement<unknown>): void => {
+        const post: VerdictFailure[] = [];
+        // 3b. The effects band, before the body arm: a use the body caught the refusal of still fails, and a refused
+        //     use may be why the body threw. A use still pending now did not finish in the step.
+        if (frame && effects) {
+            frame.close();
+            frame.violations.forEach((v, i) => {
+                v.reported = true;
+                post.push(effectsFailure(i, v, effects, signature.name));
+            });
+            if (post.length && (!all || s.outcome !== 'returned')) {
+                verdict = failureVerdict<R>(
+                    all ? post : post.slice(0, 1),
+                    s.outcome === 'returned',
+                    s.outcome === 'returned' ? (s.value as R) : undefined,
+                    s.durationMs,
+                    all,
+                );
+                return;
+            }
+        }
         if (s.outcome !== 'returned') {
             verdict = {ok: false, band: 'body', error: s.error, durationMs: s.durationMs};
             return; // a body throw skips the post bands, exactly as the enforcing path does
         }
         const result = s.value as R;
-        const post: VerdictFailure[] = [];
 
         // 4. Reified return descriptor (checked first, DEC-033).
         for (const descriptor of returns) {
@@ -942,7 +1025,7 @@ function contractImpl<F extends AnyFn>(spec: ContractSpec, fn: F): F {
     const pres = (spec.requires || []).map(toPrecondition);
     const posts = (spec.ensures || []).map(toPostcondition);
     const declared = declare(spec, fn, 'contract()', pres, posts);
-    const {slots, max, extraArgs} = declared;
+    const {slots, max, extraArgs, effects} = declared;
     const returns: ReadonlyArray<AnyDescriptor> = spec.returns ? [spec.returns] : [];
     const observe = spec.observe;
     const observation = observe ? makeObservation(observe, fn) : undefined;
@@ -1013,6 +1096,31 @@ function contractImpl<F extends AnyFn>(spec: ContractSpec, fn: F): F {
         // not mutate args) and read in the postcondition band below.
         const olds = posts.length ? captureOldState(posts, args) : undefined;
 
+        // 2b. The frame (DEC-139): every capability bag argument is guarded for this call. A use outside the declared
+        //     set is reported when it happens and routed through the policy: a throw refuses it (it is not done);
+        //     `'warn'`/a suppressing handler lets it go ahead, logged. Never gated by trust (DEC-139 item 1).
+        const frame = effects ? new EffectFrame(effects, v => reportEffect(v)) : undefined;
+        const thrown = new Set<unknown>();
+        const reportEffect = (v: EffectViolation): void => {
+            v.reported = true;
+            const facts = effectFacts(v, effects as ReadonlyArray<NormalEffect>);
+            emitViolation(facts);
+            // The value-free facts ride the error to the policy, so a handler can record the verdict it softens.
+            const error = Object.assign(
+                new Error(effectMessage(v, effects as ReadonlyArray<NormalEffect>, siteName)),
+                {
+                    facts,
+                },
+            );
+            try {
+                applyViolationPolicy(error, calleeSite);
+            } catch (e) {
+                thrown.add(e);
+                throw e;
+            }
+        };
+        if (frame) args = frame.guardArgs(args);
+
         // 3. Call, timed and async-aware. The return/postcondition band runs on the SETTLED value; an
         // onSettle throw propagates (sync) or rejects the returned promise (async) — that IS the enforcement.
         const onSettle = (s: Settlement<unknown>): void => {
@@ -1025,6 +1133,17 @@ function contractImpl<F extends AnyFn>(spec: ContractSpec, fn: F): F {
                     outcome: s.outcome,
                     settled: s.settled,
                 });
+            }
+            if (frame && effects) {
+                // 3b. The effects band (DEC-139), before the post bands. A use left pending did not finish in the
+                //     step: reported now. A refused use whose throw the body caught (or replaced) is raised again,
+                //     so catching the refusal never hides it; a softened one stays softened.
+                frame.close();
+                for (const v of frame.violations) if (!v.reported) reportEffect(v);
+                const refused = frame.violations.find(v => v.refused);
+                if (refused && !(s.outcome === 'threw' && thrown.has(s.error))) {
+                    applyViolationPolicy(new Error(effectMessage(refused, effects, siteName)), calleeSite);
+                }
             }
             if (s.outcome !== 'returned') return; // the body threw — a throw skips postconditions
             const result = s.value;
@@ -1081,6 +1200,7 @@ function contractImpl<F extends AnyFn>(spec: ContractSpec, fn: F): F {
         signature: {max, extraArgs},
         returns,
         entries: {requires: spec.requires ?? [], ensures: spec.ensures ?? []},
+        ...(effects ? {effects} : {}),
     };
     // A `contract()` function wrapped again (FINAL-REVIEW-A F2c): the outer wrapper calls the inner one, so a call
     // is accepted only when both contracts accept it. The meta states that conjunction, so `contractSnapshot` and

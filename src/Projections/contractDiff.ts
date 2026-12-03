@@ -111,6 +111,7 @@ import {
     relationalPrecondition,
 } from '../Core/relations';
 import {passedCount} from '../Core/signature';
+import {effectsToJSON, methodEffectsInForce, normaliseEffects, type EffectCapability} from '../Core/effects';
 import {contractMetaOf, contractMetaOfSpec, ContractSpec} from '../Functional/contract';
 import type {ContractMeta} from '../Functional/contract';
 import {normalise, sameNormalForm} from '../Contracts/normalise';
@@ -198,6 +199,13 @@ export interface ContractSnapshot {
      * the `'warn'` violation policy, a suppressing handler) is outside every snapshot.
      */
     readonly trust?: {readonly input: ContractTrust; readonly output: ContractTrust};
+    /**
+     * The declared effect capabilities (DEC-139), each `{id?, world, access, scope}`, `access` sorted: what the
+     * frame rule enforces on each call. `[]` states that the step has no effects; absent when the contract states
+     * nothing about effects (unknown, never read as none). Present for a `contract()` function or spec with `effects`,
+     * and for a method whose implementation in force carries `@Effects`.
+     */
+    readonly effects?: ReadonlyArray<EffectCapability>;
 }
 
 /** The live evaluators behind a snapshot built in this process, keyed by the clause object. */
@@ -274,6 +282,7 @@ function snapshotFromMeta(meta: ContractMeta): ContractSnapshot {
         requires,
         ...(meta.returns.length ? {returns: meta.returns.map(d => d.toJSON())} : {}),
         ensures,
+        ...(meta.effects ? {effects: effectsToJSON(meta.effects)} : {}),
     };
     return freezeDeep(snapshot);
 }
@@ -303,13 +312,15 @@ function snapshotOfMethod(target: object, key: MethodKey, kind?: 'constructor'):
     const returns = installed ? installed.returns : getEffectiveReturnConstraints(target, key);
     const guards = installed ? installed.guards : getEffectiveEnablednessGuards(target, key);
     const declared = installed ? installed.params : (method?.params ?? []);
+    const effects = methodEffectsInForce(target, key);
     if (
         !facts &&
         !method &&
         pres.length === 0 &&
         posts.length === 0 &&
         returns.length === 0 &&
-        guards.length === 0
+        guards.length === 0 &&
+        !effects
     ) {
         if (!hasMethod(target, key)) {
             throw new TypeError(`contractSnapshot: ${String(key)} is not a method with a recorded contract`);
@@ -369,6 +380,7 @@ function snapshotOfMethod(target: object, key: MethodKey, kind?: 'constructor'):
         ensures,
         ...(guards.length ? {enabledWhen: guards.length} : {}),
         ...(installed ? {trust: {input: installed.inputTrust, output: installed.outputTrust}} : {}),
+        ...(effects ? {effects: effectsToJSON(effects)} : {}),
     };
     return freezeDeep(snapshot);
 }
@@ -399,6 +411,7 @@ const SNAPSHOT_MEMBERS: ReadonlySet<string> = new Set([
     'ensures',
     'enabledWhen',
     'trust',
+    'effects',
 ]);
 const PARAM_MEMBERS: ReadonlySet<string> = new Set(['stack', 'optional', 'closures', 'name']);
 const CLAUSE_MEMBERS: ReadonlySet<string> = new Set(['relation', 'closure', 'capture', 'id', 'description']);
@@ -475,6 +488,15 @@ function validated(v: ContractSnapshot): ContractSnapshot {
     if (v.trust !== undefined && (!isRecord(v.trust) || !isTrust(v.trust.input) || !isTrust(v.trust.output)))
         bad('trust');
     if (v.trust !== undefined) known(v.trust, TRUST_MEMBERS, 'trust: ');
+    // The effects member is read by the rule `contract({effects})` declares with (DEC-139): an unknown member of a
+    // capability, an unknown world or an empty scope list is refused, not dropped.
+    if (v.effects !== undefined) {
+        try {
+            normaliseEffects(v.effects, 'snapshot');
+        } catch (e) {
+            bad(`effects: ${(e as Error).message}`);
+        }
+    }
     return v;
 }
 
@@ -542,7 +564,16 @@ export function contractSnapshot(source: unknown, key?: MethodKey): ContractSnap
 export type DiffVerdict = 'compatible' | 'breaking' | 'unknown';
 
 export type DiffBand =
-    'params' | 'signature' | 'name' | 'requires' | 'returns' | 'ensures' | 'enabledWhen' | 'trust' | 'value';
+    | 'params'
+    | 'signature'
+    | 'name'
+    | 'requires'
+    | 'returns'
+    | 'ensures'
+    | 'enabledWhen'
+    | 'trust'
+    | 'value'
+    | 'effects';
 
 /** One position's answer. */
 export interface DiffPosition {
@@ -1293,6 +1324,65 @@ const stripped = (s: ContractSnapshot, side: 'input' | 'output'): boolean =>
  * Process configuration is outside the diff: `disableGuardEnforcement()` strips `'guard'` checks, and the `'warn'`
  * violation policy or a suppressing handler lets every violation through, in both versions alike.
  */
+/**
+ * The effects a new version declares, against the old version's (DEC-139). The declared set is a promise to the
+ * caller ("nothing else changes"), so a new version may narrow it, never widen it. Per new capability: an access to a
+ * world the old version did not give at all is `breaking` (widened output); places not literally among the old
+ * version's (glob containment is not decided) are `unknown`. Declaring effects where the old version stated none adds
+ * a promise; stating none where the old one did is `unknown`.
+ */
+function effectsPositions(before: ContractSnapshot, after: ContractSnapshot): DiffPosition[] {
+    if (!before.effects) return [];
+    if (!after.effects) {
+        return [
+            {
+                position: 'effects',
+                band: 'effects',
+                verdict: 'unknown',
+                reason: 'the old version declares its effects and the new version states none',
+            },
+        ];
+    }
+    const placesOf = (scope: EffectCapability['scope']): [string, ReadonlyArray<string> | undefined] => {
+        const member = Object.keys(scope)[0];
+        const value = (scope as Record<string, unknown>)[member];
+        return [member, Array.isArray(value) ? (value as string[]) : undefined];
+    };
+    const out: DiffPosition[] = [];
+    after.effects.forEach((cap, index) => {
+        const position = `effects[${index}]`;
+        const [member, places] = placesOf(cap.scope);
+        let verdict: DiffVerdict | undefined;
+        for (const access of cap.access) {
+            const giving = before.effects!.filter(
+                b => b.world === cap.world && b.access.indexOf(access) !== -1,
+            );
+            if (giving.length === 0) {
+                verdict = 'breaking';
+                break;
+            }
+            const covered = giving.some(b => {
+                const [bMember, bPlaces] = placesOf(b.scope);
+                if (bMember === 'unscoped') return true;
+                return bMember === member && !!places && places.every(p => bPlaces!.indexOf(p) !== -1);
+            });
+            if (!covered) verdict = 'unknown';
+        }
+        if (verdict === 'breaking') {
+            out.push({position, band: 'effects', index, verdict, direction: 'widened-output'});
+        } else if (verdict === 'unknown') {
+            out.push({
+                position,
+                band: 'effects',
+                index,
+                verdict,
+                reason: "the new version's places are not literally among the old version's; whether one pattern contains another is not decided",
+            });
+        }
+    });
+    return out;
+}
+
 function trustPositions(before: ContractSnapshot, after: ContractSnapshot): DiffPosition[] {
     const out: DiffPosition[] = [];
     const count = positionCount(before, after) + 1;
@@ -1446,6 +1536,7 @@ export function contractDiff(
         ...namePositions(b, a, calls),
         ...outputPositions(b, a),
         ...trustPositions(b, a),
+        ...effectsPositions(b, a),
     ];
     if (a.enabledWhen) {
         positions.push({

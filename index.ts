@@ -103,6 +103,30 @@ import {Returns} from './src/MethodDecorators/Returns';
 import {Observe} from './src/MethodDecorators/Observe';
 export type {ObserveOptions} from './src/MethodDecorators/Observe';
 
+// --- The frame rule (DEC-139) -----------------------------------------------
+// `@Effects([...])` / `contract({effects})` declare a step's effect capabilities ({world, access, scope}, Hence's
+// `hence.contract/0` vocabulary); `capabilities({...})` makes the bag a step reaches the world through. Each use of a
+// bag argument is checked against the declaration; a use outside it fails the `effects` band, blamed on the callee.
+// Node implementations of the capabilities and a `hence.contract/0` reader live in the `adorn/effects` add-on.
+import {Effects} from './src/MethodDecorators/Effects';
+import {capabilities} from './src/Core/effects';
+export type {
+    EffectCapability,
+    EffectWorld,
+    EffectAccess,
+    EffectScope,
+    EffectScopeMember,
+    Capabilities,
+    FilesCapability,
+    ClockCapability,
+    RandomnessCapability,
+    EnvironmentCapability,
+    NetworkCapability,
+    NetworkRequest,
+    NetworkResponse,
+    ObservabilityCapability,
+} from './src/Core/effects';
+
 // --- Telemetry disclosure opt-in (O1c, DEC-036) ---------------------------
 // Record-only, the twin of @Sensitive: @Telemetry.value()/.redact()/.result() opt a parameter or the
 // return INTO value disclosure on the observation `record` path (redacted-by-default otherwise). It does
@@ -285,6 +309,9 @@ export {
 
     // Method decorators
     Log, Time, setTimingSink,
+    // The frame rule (DEC-139): @Effects declares and enforces a method's effect capabilities; `capabilities` makes
+    // the bag a step reaches the world through.
+    Effects, capabilities,
     // @Observe (O1c) — span + duration + disclosed-value observability sugar over the shared
     // ObservationBehavior; carries the declared SpanKind ({kind}, default 'internal') and the detail dial.
     Observe,
