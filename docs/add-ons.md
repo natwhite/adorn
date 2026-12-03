@@ -1,9 +1,9 @@
-# Add-ons — `adorn/otel`, `adorn/test` and `adorn/eslint`
+# Add-ons — `adorn/otel`, `adorn/test`, `adorn/eslint` and `adorn/effects`
 
 [← README](../README.md) · [Decorators & contracts](decorators.md) · [Schemas & projections](schemas.md) · [Functional API](functional-api.md) · [Observability & privacy](observability.md)
 
 The add-ons ship in the package as **opt-in subpath exports**: built into `dist`, reachable as `adorn/otel`,
-`adorn/test` and `adorn/eslint`, but importing the package root (`require('adorn')`) never pulls them — the core
+`adorn/test`, `adorn/eslint` and `adorn/effects`, but importing the package root (`require('adorn')`) never pulls them — the core
 runtime dependency stays `tslib` alone, asserted by the isolation tests. Each declares its heavy dependencies as
 **optional peers** you install only when you use that entry point.
 
@@ -168,3 +168,47 @@ npm install --save-dev eslint typescript-eslint
 
 Promoting any add-on to its own top-level `@adorn/*` package later remains an option, but is no longer
 required to consume them.
+
+## `adorn/effects` — the frame rule
+
+A step may change, and read outside its inputs, only the world its contract declares (DEC-139). The core declares and
+enforces the set: `contract({effects})` or `@Effects([...])`, each capability `{world, access, scope}` in the
+vocabulary of Hence's `hence.contract/0` file (`files`, `clock`, `randomness`, `environment`, `network`,
+`observability`, ...; `read`, `write`, `create`, `delete`, `send`, `receive`; `{paths: ['results/**']}` or
+`{unscoped: '<why>'}`). A step reaches the world only through a capability bag its caller passes as an argument;
+each use is checked against the declaration, and a use outside it fails the `effects` band, blamed on the callee.
+This add-on supplies the Node capabilities and a reader of a Hence contract file. It has no dependency.
+
+```ts
+import {Contracts, contract} from 'adorn';
+import type {Capabilities} from 'adorn';
+import {nodeCapabilities} from 'adorn/effects';
+
+const save = contract(
+    {
+        params: [Contracts.defined()],
+        effects: [{world: 'files', access: ['create', 'write'], scope: {paths: ['results/**']}}],
+    },
+    (caps: Capabilities) => caps.files!.writeSync('results/out.txt', 'done'),
+);
+
+save(nodeCapabilities({files: {root: process.cwd()}})); // passes
+// The same step writing 'other/x' throws: Effect not declared ... files create ... (DEC-139).
+```
+
+- **What is checked.** Writes semantics: a write to an undeclared place fails even if it writes back what was there;
+  `write` (changing a file that exists) does not give `create` (making one). File scopes match the resolved real path
+  (links and junctions resolved first) against glob patterns under the files capability's root; a path outside the
+  root is outside every scope. A use still pending when the step settles did not finish in it, and fails. A refusal
+  the step catches still fails the call.
+- **Reaction and verdict.** The default policy refuses the use (it is not done) and throws; `'warn'` or a suppressing
+  handler lets it go ahead, logged, and `contract.checked` still reports `band: 'effects'`. The band runs at every
+  trust level: production mode and `disableGuardEnforcement()` do not strip it.
+- **Declaring.** `effects: []` claims the step has no effects. An absent `effects` states nothing: nothing is
+  checked, and the snapshot (`adorn.contract/1`, which gains an `effects` member) does not claim the set is empty.
+- **A Hence contract.** `henceContractEffects(JSON.parse(text))` reads the capabilities of a `hence.contract/0`
+  file, so `contract({params, effects: henceContractEffects(file)}, step)` enforces exactly what Hence states.
+- **What is not seen.** A step that reaches the world without the bag (importing `fs`, calling `Date.now` or
+  `fetch`, `eval`, a dynamic `import()`) is not seen here; closing those channels is a lint's job, and a step that
+  holds such an escape hatch has an unknown effect set, never an empty one. A bag must come from `capabilities()` or
+  `nodeCapabilities()`: a plain object is not recognised.

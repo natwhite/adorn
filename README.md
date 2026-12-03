@@ -99,6 +99,7 @@ nested objects, nullable-optional fields, and OpenAI strict mode included. The v
 | **Privacy review** — the disclosure each parameter/return carries (`telemetryForClass`) | [`adorn/privacy`](docs/observability.md) |
 | **Property-based tests** — `fast-check` inputs derived from the contract | [`adorn/test`](docs/add-ons.md) |
 | **Build-time compliance** — adorn's refusals in the editor and CI, from the TypeScript checker | [`adorn/eslint`](docs/add-ons.md#adorneslint--build-time-contract-lint) |
+| **The frame rule** — a step changes only the world its contract declares; an undeclared effect fails, blamed on the step | [`adorn/effects`](docs/add-ons.md#adorneffects--the-frame-rule) |
 
 **adorn is a validator, not a coercion library.** It *rejects* an invalid value; it never silently coerces,
 defaults, or transforms one. A malformed argument is a violation, not something to degrade into a fallback.
@@ -171,6 +172,7 @@ it uses and a bundler can tree-shake the rest. Each subpath also exports the Typ
 | `adorn/otel` | An OpenTelemetry `ObservationSink` (optional peer `@opentelemetry/api`). |
 | `adorn/test` | Property-based testing from descriptors (optional peer `fast-check`). |
 | `adorn/eslint` | A typed typescript-eslint plugin with `recommended`, `strict` and `boundary(globs)` presets (optional peers `@typescript-eslint/utils`, `eslint`). |
+| `adorn/effects` | The frame rule's Node side (DEC-139): `nodeCapabilities` (files, clocks, random sources, environment, network, a log writer) for steps declaring `effects`, and `henceContractEffects`, a reader of a Hence `hence.contract/0` file's capabilities. No dependency. |
 | `adorn/package.json` | The package manifest, so a consumer can record the installed version (`require('adorn/package.json').version`). |
 
 ## Documentation

@@ -6,6 +6,22 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Added
+
+- **The frame rule** (DEC-139). `contract({effects: [{world, access, scope}]})` and `@Effects([...])` declare a
+  step's effect capabilities in Hence's `hence.contract/0` vocabulary; `capabilities({...})` makes the bag a step
+  reaches the world through (files, clock, randomness, environment, network, observability). Each use of a bag
+  argument is checked when it happens: a use outside the declared set fails the new `effects` verdict band, blamed on
+  the callee, with writes semantics (a write then restore fails; `write` does not give `create`). A use left pending
+  when the call settles fails; a refusal the step catches still fails the call. The band runs at every trust level;
+  `'warn'` or a suppressing handler lets a use go ahead, logged, and `contract.checked` still fails. `effects: []`
+  declares no effects; an absent `effects` states nothing. Root exports 74 to 76.
+- **`adorn/effects`** (DEC-139): `nodeCapabilities` (file scopes matched on resolved real paths under a root) and
+  `henceContractEffects`, a reader of a `hence.contract/0` file's capabilities. No dependency.
+- **`effects` in the snapshot and the diff** (DEC-139). `adorn.contract/1` gains an optional `effects` member, read
+  strictly; `contractDiff` gains the `'effects'` band (a widened access is `breaking`).
+- **Effects vectors** (`test/vectors/effects.json`), run through `contract.checked`, `contract()` and `@Effects`.
+
 ## [0.5.0] — 2026-11-30
 
 ### Added
