@@ -49,7 +49,8 @@ export const noModuleState = createRule<ScopeOptions, MessageIds>({
         messages: {
             moduleBinding:
                 '[ADN0513] Module-level `{{kind}} {{name}}` is state no capability mediates: a step that reads or ' +
-                'writes it has an effect its contract cannot state. Make it `const` over an immutable value, or pass it in.',
+                'writes it has an effect its contract cannot state. Make it `const` over an immutable value, pass it in, ' +
+                "or keep it in the bag's `memory` capability.",
             staticField:
                 "[ADN0513] Static field '{{name}}' is writable: state shared by every call. Make it `static readonly`, " +
                 'or pass the state in.',

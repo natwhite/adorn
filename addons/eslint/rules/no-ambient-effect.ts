@@ -46,10 +46,7 @@ export const CHANNELS = {
     random: {what: 'a random source', instead: "the bag's `randomness` capability"},
     env: {what: 'the environment', instead: "the bag's `environment` capability"},
     log: {what: 'the console', instead: "the bag's `observability` capability"},
-    programs: {
-        what: 'other programs',
-        instead: NONE + 'adorn has no capability for running programs yet (Hence GAP-066)',
-    },
+    programs: {what: 'other programs', instead: "the bag's `programs` capability (`run()`, DEC-143)"},
     timer: {
         what: 'a timer',
         instead: NONE + "adorn's clock capability has no timer, and a step does not wait",

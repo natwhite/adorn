@@ -13,8 +13,10 @@
  *
  * Not by patching `fs`, `Date.now` or `fetch`: a patched global cannot say which of two interleaved steps made a call
  * (DEC-027, the 5/5 boundary failures), and adorn reads the clock itself. A step reaches the world through a
- * capability bag (`files`, `clock`, `randomness`, `environment`, `network`, `observability`) its caller passes as an
- * argument, made with {@link capabilities}. Each call gets its own guarded copy of every bag argument, which checks
+ * capability bag (`files`, `clock`, `randomness`, `environment`, `network`, `observability`, and since DEC-143 `rows`,
+ * `service`, `messages`, `secrets`, `programs`, `memory`, `person`) its caller passes as an argument, made with
+ * {@link capabilities}. `device` and `component` have no capability, and a declaration of either is refused
+ * (`not-enforced`, DEC-143). Each call gets its own guarded copy of every bag argument, which checks
  * each use against the declared set before doing it, and logs it; the guard is in place before the preconditions and
  * `old` captures run. A bag, or a member of one, reachable from the arguments or `this` other than as a direct
  * argument cannot be guarded, so the call fails before it runs (DEC-142). A use outside the set is a violation of the
@@ -89,6 +91,11 @@ interface WorldRule {
     readonly member?: EffectScopeMember;
     /** A closed set of places (clocks, random sources): nondeterminism declared as world things. */
     readonly closed?: ReadonlyArray<string>;
+    /**
+     * Why adorn does not enforce this world (DEC-143): a capability over it is refused at declaration
+     * (`not-enforced`), never accepted with no check behind it.
+     */
+    readonly notEnforced?: string;
 }
 
 const PLACES: ReadonlyArray<EffectAccess> = ['create', 'delete', 'read', 'write'];
@@ -100,7 +107,12 @@ const WORLDS: Readonly<Record<EffectWorld, WorldRule>> = {
     service: {access: TALK, member: 'hosts'},
     network: {access: TALK, member: 'hosts'},
     messages: {access: TALK, member: 'channels'},
-    device: {access: PLACES},
+    device: {
+        access: PLACES,
+        notEnforced:
+            'Hence names no place and no operation for a device (no scope member, Hence GAP-056; no adapter reaches ' +
+            'one), so adorn has no device capability whose uses it could check',
+    },
     clock: {access: ['read'], member: 'clocks', closed: ['monotonic', 'wall']},
     observability: {access: ['write'], member: 'channels'},
     person: {access: TALK},
@@ -109,7 +121,13 @@ const WORLDS: Readonly<Record<EffectWorld, WorldRule>> = {
     randomness: {access: ['read'], member: 'sources', closed: ['cryptographic', 'seeded']},
     programs: {access: ['run'], member: 'executables'},
     memory: {access: PLACES, member: 'objects'},
-    component: {access: TALK},
+    component: {
+        access: TALK,
+        notEnforced:
+            'a step reaches a component beneath it by calling it, and that call is judged by the frame of the step it calls; ' +
+            'how a step would name a component it talks to through the bag is not decided (no scope member, Hence ' +
+            'GAP-056), so adorn has no component capability whose uses it could check',
+    },
 };
 
 const CAPABILITY_MEMBERS: ReadonlySet<string> = new Set(['id', 'world', 'access', 'scope']);
@@ -156,6 +174,13 @@ export function normaliseEffects(value: unknown, where: string): ReadonlyArray<N
             );
         }
         const rule = WORLDS[world as EffectWorld];
+        // A world adorn cannot check is refused, not accepted with nothing behind it (DEC-143): a declaration that
+        // claimed it would read as enforced.
+        if (rule.notEnforced) {
+            throw new TypeError(
+                `${where}: effects${at}.world '${world}' is not enforced by adorn (not-enforced): ${rule.notEnforced} (DEC-143)`,
+            );
+        }
         if (!Array.isArray(access) || access.length === 0) {
             return bad(`${at}.access must be a non-empty list: a capability that gives no access is not one`);
         }
@@ -453,10 +478,75 @@ export interface ObservabilityCapability {
 }
 
 /**
+ * Tables of rows (DEC-143): the place is the table. `get` and `query` read; `remove` deletes a row. `put` with a mode
+ * changes a row that is there (`'write'`) or makes one that is not (`'create'`), and the implementation must fail when
+ * the row is not as stated; `put` with no mode may do either, so it is judged as both (`create` and `write`), as
+ * Hence's `table.put` declares both. Keys, rows and filters are the implementation's: the guard reads only the table.
+ */
+export interface RowsCapability {
+    get(table: string, key: unknown): Promise<unknown>;
+    query(table: string, filter?: unknown): Promise<ReadonlyArray<unknown>>;
+    put(table: string, key: unknown, row: unknown, mode?: FileWriteMode): Promise<void>;
+    remove(table: string, key: unknown): Promise<void>;
+}
+
+/**
+ * A remote service (DEC-143): `request` sends to a host and receives its answer (`send` and `receive`), judged by
+ * `host:port` as the network is. The same shape as {@link NetworkCapability}; a separate world in Hence's vocabulary.
+ */
+export type ServiceCapability = NetworkCapability;
+
+/** Message channels (DEC-143): `send` puts a message on a channel, `receive` takes the next one (or none). */
+export interface MessagesCapability {
+    send(channel: string, message: string): Promise<void>;
+    receive(channel: string): Promise<string | undefined>;
+}
+
+/** Secrets (DEC-143): `read` returns a named secret. The place is the name, matched exactly; the value is never logged. */
+export interface SecretsCapability {
+    read(name: string): Promise<string>;
+}
+
+/** What a program run gave back: its exit status (`null` when a signal ended it) and its output. */
+export interface ProgramResult {
+    readonly status: number | null;
+    readonly stdout: string;
+    readonly stderr: string;
+}
+
+/**
+ * Other programs (DEC-143): `run` starts an executable with arguments and waits for it to end. The place is the
+ * executable exactly as the step names it (`git`, not the file it resolves to). What the program itself does is not
+ * seen: the run is the use.
+ */
+export interface ProgramsCapability {
+    run(executable: string, args: ReadonlyArray<string>): Promise<ProgramResult>;
+}
+
+/**
+ * Shared state objects (DEC-143), in the process: `has` and `read` read one, `write` changes it (`'write'`) or makes
+ * it (`'create'`), `remove` deletes it. Writes semantics as for files: with no mode the access is judged by whether the
+ * object is there, and the write is done in the mode judged, so the implementation must fail when it is not as stated.
+ */
+export interface MemoryCapability {
+    has(object: string): boolean;
+    read(object: string): unknown;
+    write(object: string, value: unknown, mode?: FileWriteMode): void;
+    remove(object: string): void;
+}
+
+/** The person (DEC-143): `send` tells them something, `receive` takes what they say. The world has no places. */
+export interface PersonCapability {
+    send(message: string): Promise<void>;
+    receive(): Promise<string>;
+}
+
+/**
  * The capability bag a step receives (DEC-139): one member per kind of world adorn can guard, each optional. A bag
  * passed to a contracted step must come from {@link capabilities}; a plain object is not recognised, so its uses are
  * not seen. It is guarded only as a direct argument: a bag (or one of its members) found anywhere else in the call's
- * arguments or on `this` fails the call (DEC-142).
+ * arguments or on `this` fails the call (DEC-142). `device` and `component` have no member: adorn refuses to declare
+ * them (DEC-143).
  */
 export interface Capabilities {
     readonly files?: FilesCapability;
@@ -465,6 +555,13 @@ export interface Capabilities {
     readonly environment?: EnvironmentCapability;
     readonly network?: NetworkCapability;
     readonly observability?: ObservabilityCapability;
+    readonly rows?: RowsCapability;
+    readonly service?: ServiceCapability;
+    readonly messages?: MessagesCapability;
+    readonly secrets?: SecretsCapability;
+    readonly programs?: ProgramsCapability;
+    readonly memory?: MemoryCapability;
+    readonly person?: PersonCapability;
 }
 
 const OPERATIONS: Readonly<Record<keyof Capabilities, ReadonlyArray<string>>> = {
@@ -484,6 +581,13 @@ const OPERATIONS: Readonly<Record<keyof Capabilities, ReadonlyArray<string>>> = 
     environment: ['get', 'set'],
     network: ['request'],
     observability: ['write'],
+    rows: ['get', 'query', 'put', 'remove'],
+    service: ['request'],
+    messages: ['send', 'receive'],
+    secrets: ['read'],
+    programs: ['run'],
+    memory: ['has', 'read', 'write', 'remove'],
+    person: ['send', 'receive'],
 };
 
 /**
@@ -512,7 +616,8 @@ function seal(bag: Record<string, unknown>): Capabilities {
 
 /**
  * Make a capability bag a contracted step can be handed (DEC-139). Every member must be a capability adorn knows
- * (`files`, `clock`, `randomness`, `environment`, `network`, `observability`) with each of its operations; the bag is
+ * (`files`, `clock`, `randomness`, `environment`, `network`, `observability`; DEC-143: `rows`, `service`, `messages`,
+ * `secrets`, `programs`, `memory`, `person`) with each of its operations; the bag is
  * frozen. A call to a step whose contract declares `effects` checks every use of a bag argument against the
  * declaration.
  */
@@ -930,6 +1035,128 @@ export class EffectFrame {
                     ),
             } satisfies ObservabilityCapability);
         }
+        // The worlds DEC-143 added. A use's place is the table, host, channel, name, executable or object the step
+        // names; the person has none.
+        const writing = (mode: unknown, op: string): FileWriteMode | undefined => {
+            if (mode === undefined || mode === 'create' || mode === 'write') return mode;
+            throw new TypeError(`${op}: the mode must be 'create' or 'write'`);
+        };
+        if (bag.rows) {
+            const r = bag.rows;
+            const table = (t: unknown, op: string) => text(t, `rows.${op}: the table`);
+            out.rows = Object.freeze({
+                get: (t: string, key: unknown) =>
+                    this.runAsync([use('rows', 'read', table(t, 'get'), 'rows.get')], () => r.get(t, key)),
+                query: (t: string, filter?: unknown) =>
+                    this.runAsync([use('rows', 'read', table(t, 'query'), 'rows.query')], () =>
+                        r.query(t, filter),
+                    ),
+                // With no mode the row may be made or changed, so both are judged (DEC-143); a stated mode is the
+                // access judged, and the implementation fails when the row is not as stated.
+                put: (t: string, key: unknown, row: unknown, mode?: FileWriteMode) => {
+                    const place = table(t, 'put');
+                    const stated = writing(mode, 'rows.put');
+                    const accesses: EffectAccess[] = stated ? [stated] : ['create', 'write'];
+                    return this.runAsync(
+                        accesses.map(a => use('rows', a, place, 'rows.put')),
+                        () => r.put(t, key, row, stated),
+                    );
+                },
+                remove: (t: string, key: unknown) =>
+                    this.runAsync([use('rows', 'delete', table(t, 'remove'), 'rows.remove')], () =>
+                        r.remove(t, key),
+                    ),
+            } satisfies RowsCapability);
+        }
+        if (bag.service) {
+            const s = bag.service;
+            out.service = Object.freeze({
+                request: (url: string, init?: NetworkRequest) => {
+                    const place = hostPlace(text(url, 'service.request: the url'), 'service.request');
+                    return this.runAsync(
+                        [
+                            use('service', 'send', place, 'service.request'),
+                            use('service', 'receive', place, 'service.request'),
+                        ],
+                        () => s.request(url, init),
+                    );
+                },
+            } satisfies ServiceCapability);
+        }
+        if (bag.messages) {
+            const m = bag.messages;
+            const channel = (c: unknown, op: string) => text(c, `messages.${op}: the channel`);
+            out.messages = Object.freeze({
+                send: (c: string, message: string) =>
+                    this.runAsync([use('messages', 'send', channel(c, 'send'), 'messages.send')], () =>
+                        m.send(c, message),
+                    ),
+                receive: (c: string) =>
+                    this.runAsync(
+                        [use('messages', 'receive', channel(c, 'receive'), 'messages.receive')],
+                        () => m.receive(c),
+                    ),
+            } satisfies MessagesCapability);
+        }
+        if (bag.secrets) {
+            const s = bag.secrets;
+            out.secrets = Object.freeze({
+                read: (name: string) =>
+                    this.runAsync(
+                        [use('secrets', 'read', text(name, 'secrets.read: the name'), 'secrets.read')],
+                        () => s.read(name),
+                    ),
+            } satisfies SecretsCapability);
+        }
+        if (bag.programs) {
+            const p = bag.programs;
+            out.programs = Object.freeze({
+                run: (executable: string, args: ReadonlyArray<string>) => {
+                    const place = text(executable, 'programs.run: the executable');
+                    if (!Array.isArray(args) || args.some(a => typeof a !== 'string')) {
+                        throw new TypeError('programs.run: the arguments must be a list of strings');
+                    }
+                    // The arguments are copied before the judgement, so the step cannot change them after it.
+                    const fixed = Object.freeze([...args]);
+                    return this.runAsync([use('programs', 'run', place, 'programs.run')], () =>
+                        p.run(executable, fixed),
+                    );
+                },
+            } satisfies ProgramsCapability);
+        }
+        if (bag.memory) {
+            const m = bag.memory;
+            const raw = base.memory as MemoryCapability;
+            const object = (o: unknown, op: string) => text(o, `memory.${op}: the object`);
+            out.memory = Object.freeze({
+                has: (o: string) =>
+                    this.runSync([use('memory', 'read', object(o, 'has'), 'memory.has')], () => m.has(o)),
+                read: (o: string) =>
+                    this.runSync([use('memory', 'read', object(o, 'read'), 'memory.read')], () => m.read(o)),
+                // Writes semantics as for files (DEC-139, DEC-142): changing an object that is there is `write`,
+                // making one is `create`; the write is done in the mode judged.
+                write: (o: string, value: unknown, mode?: FileWriteMode) => {
+                    const place = object(o, 'write');
+                    const access = writing(mode, 'memory.write') ?? (raw.has(place) ? 'write' : 'create');
+                    return this.runSync([use('memory', access, place, 'memory.write')], () =>
+                        m.write(o, value, access),
+                    );
+                },
+                remove: (o: string) =>
+                    this.runSync([use('memory', 'delete', object(o, 'remove'), 'memory.remove')], () =>
+                        m.remove(o),
+                    ),
+            } satisfies MemoryCapability);
+        }
+        if (bag.person) {
+            const p = bag.person;
+            out.person = Object.freeze({
+                send: (message: string) =>
+                    this.runAsync([use('person', 'send', undefined, 'person.send')], () => p.send(message)),
+                receive: () =>
+                    this.runAsync([use('person', 'receive', undefined, 'person.receive')], () => p.receive()),
+            } satisfies PersonCapability);
+        }
         const guarded = seal(out);
         RAW.set(guarded, base);
         return guarded;
@@ -937,12 +1164,12 @@ export class EffectFrame {
 }
 
 /** `host:port` of a URL, the port made explicit for `http`/`https`; the host alone when no port is known. */
-function hostPlace(url: string): string {
+function hostPlace(url: string, operation = 'network.request'): string {
     let parsed: URL;
     try {
         parsed = new URL(url);
     } catch {
-        throw new TypeError('network.request: the url is not an absolute URL');
+        throw new TypeError(`${operation}: the url is not an absolute URL`);
     }
     const host = parsed.hostname.toLowerCase();
     const port =
@@ -956,7 +1183,11 @@ function hostPlace(url: string): string {
 
 /** Places from a closed vocabulary (clocks, random sources) are not data; every other place is redacted by default. */
 const shownPlace = (use: EffectUse): string => {
-    if (use.place === undefined) return use.world === 'files' ? 'outside the root' : REDACTED;
+    if (use.place === undefined) {
+        if (use.world === 'files') return 'outside the root';
+        if (use.world === 'person') return 'the person';
+        return REDACTED;
+    }
     if (use.world === 'clock' || use.world === 'randomness') return use.place;
     return getValueDisclosure() === 'all' ? use.place : REDACTED;
 };

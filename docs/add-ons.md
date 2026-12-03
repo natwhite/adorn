@@ -252,8 +252,16 @@ save(nodeCapabilities({files: {root: process.cwd()}})); // passes
   file, so `contract({params, effects: henceContractEffects(file)}, step)` enforces the worlds, access and scopes
   Hence states, as narrowed above (an `unscoped` files capability stays under the root). It refuses what Hence's own
   reader refuses about a capability's `kind` and `order`: an unknown value, or a `read` that gives `write`,
-  `create`, `delete` or `run` (`kind-disagrees-access`). Worlds the bag has no capability for (`rows`, `programs`,
-  `secrets`, ...) can be declared but nothing exercises them.
+  `create`, `delete` or `run` (`kind-disagrees-access`).
+- **The other worlds** (DEC-143). The bag also has `rows` (`get`, `query`, `put`, `remove`; the place is the table,
+  and a `put` with no mode is judged as both `create` and `write`), `service` (`request`, judged by host as the
+  network is), `messages` (`send`, `receive` on a channel), `secrets` (`read` by name), `programs` (`run` an
+  executable, named as the step names it; what the program then does is not seen), `memory` (shared objects: `has`,
+  `read`, `write` with writes semantics, `remove`) and `person` (`send`, `receive`; no places). Names are matched
+  exactly, case included. `nodeCapabilities` supplies `programs` (`execFile`, no shell, in a stated `cwd`) and
+  `memory` (a `Map` the caller owns); for the others the caller passes its own implementation to `capabilities()`.
+  A `device` or `component` capability is refused at declaration (`not-enforced`): adorn has no capability whose uses
+  it could check for either, so a contract that claims one is never accepted as if it were enforced.
 - **What is not seen.** A step that reaches the world without the bag (importing `fs`, calling `Date.now` or
   `fetch`, `eval`, a dynamic `import()`) is not seen here; `adorn/eslint`'s effects preset (DEC-140) reports those
   channels in the files it judges, and a step that holds such an escape hatch has an unknown effect set, never an

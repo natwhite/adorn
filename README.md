@@ -172,7 +172,7 @@ it uses and a bundler can tree-shake the rest. Each subpath also exports the Typ
 | `adorn/otel` | An OpenTelemetry `ObservationSink` (optional peer `@opentelemetry/api`). |
 | `adorn/test` | Property-based testing from descriptors (optional peer `fast-check`). |
 | `adorn/eslint` | A typed typescript-eslint plugin with `recommended`, `strict` and `boundary(globs)` presets (optional peers `@typescript-eslint/utils`, `eslint`). |
-| `adorn/effects` | The frame rule's Node side (DEC-139): `nodeCapabilities` (files, clocks, random sources, environment, network, a log writer) for steps declaring `effects`, and `henceContractEffects`, a reader of a Hence `hence.contract/0` file's capabilities. No dependency. |
+| `adorn/effects` | The frame rule's Node side (DEC-139): `nodeCapabilities` (files, clocks, random sources, environment, network, a log writer, programs, shared memory) for steps declaring `effects`, and `henceContractEffects`, a reader of a Hence `hence.contract/0` file's capabilities. No dependency. |
 | `adorn/package.json` | The package manifest, so a consumer can record the installed version (`require('adorn/package.json').version`). |
 
 ## Documentation

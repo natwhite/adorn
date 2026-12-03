@@ -126,6 +126,14 @@ export type {
     NetworkRequest,
     NetworkResponse,
     ObservabilityCapability,
+    RowsCapability,
+    ServiceCapability,
+    MessagesCapability,
+    SecretsCapability,
+    ProgramsCapability,
+    ProgramResult,
+    MemoryCapability,
+    PersonCapability,
 } from './src/Core/effects';
 
 // --- Telemetry disclosure opt-in (O1c, DEC-036) ---------------------------

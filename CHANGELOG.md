@@ -29,6 +29,11 @@ All notable changes to this project are documented here. The format is based on
   ADN0512), module and static mutable state (ADN0513), the host's locale and time zone (ADN0514), recursion
   (ADN0515), clauses that write (ADN0516) and a step that declares no `effects` (ADN0517). `effectsFiles(globs)` judges
   helper modules with no step of their own. Off in `recommended` and `strict`; no `adorn-allow` opt-out.
+- **Seven more worlds in the capability bag** (DEC-143): `rows`, `service`, `messages`, `secrets`, `programs`,
+  `memory` and `person`, each use checked against the declared access and scope (new types `RowsCapability`,
+  `ServiceCapability`, `MessagesCapability`, `SecretsCapability`, `ProgramsCapability`, `ProgramResult`,
+  `MemoryCapability`, `PersonCapability`; root runtime exports unchanged). `nodeCapabilities` gains `programs` and
+  `memory`. ADN0511 now names the `programs` capability for `child_process`.
 
 ### Changed
 
@@ -42,6 +47,9 @@ All notable changes to this project are documented here. The format is based on
   follow redirects (`NetworkResponse.location`). IPv6 hosts match with or without brackets and port; on Windows,
   environment names match without case (`EnvironmentCapability.namesIgnoreCase`). `henceContractEffects` requires
   `kind` and `order` and refuses a `read` capability that gives a changing access (`kind-disagrees-access`).
+- **A `device` or `component` capability is refused at declaration** (DEC-143, `not-enforced`): adorn has no
+  capability for either world, and a declaration of one read as enforced. Before, both were accepted and nothing
+  checked them.
 ## [0.5.0] — 2026-11-30
 
 ### Added

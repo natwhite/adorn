@@ -2,9 +2,12 @@
  * Node implementations of the capabilities a contracted step reaches the world through (DEC-139).
  *
  * Each capability is made only when asked for: a bag holds exactly the members named, and nothing is defaulted
- * (a files capability needs its root; a seeded random source needs its seed; a log needs its writer).
+ * (a files capability needs its root; a seeded random source needs its seed; a log needs its writer; programs need the
+ * directory they run in; shared memory needs the map that holds it). Rows, a service, message channels, secrets and the
+ * person have no Node implementation here: the caller passes its own to `capabilities()` (DEC-143).
  */
 
+import * as childProcess from 'child_process';
 import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -15,9 +18,12 @@ import type {
     EnvironmentCapability,
     FilesCapability,
     FileWriteMode,
+    MemoryCapability,
     NetworkCapability,
     NetworkRequest,
     ObservabilityCapability,
+    ProgramResult,
+    ProgramsCapability,
     RandomnessCapability,
 } from '../../index';
 
@@ -36,6 +42,13 @@ export interface NodeCapabilityOptions {
     readonly network?: true;
     /** Where a log line goes. */
     readonly observability?: {readonly write: (channel: string, message: string) => void};
+    /**
+     * Other programs, run with `child_process.execFile` (no shell) in `cwd` (DEC-143). The executable is looked up as
+     * Node looks it up (`PATH` for a bare name); the scope names it as the step does.
+     */
+    readonly programs?: {readonly cwd: string};
+    /** Shared state objects held in `store`, a map the caller owns, so steps given the same map share them (DEC-143). */
+    readonly memory?: {readonly store: Map<string, unknown>};
 }
 
 /** The most links followed while resolving one path: past it, a cycle is assumed. */
@@ -233,9 +246,60 @@ const network: NetworkCapability = {
     },
 };
 
+/** Run an executable with no shell and wait for it to end (DEC-143). A program that cannot be started rejects. */
+function programsIn(cwd: string): ProgramsCapability {
+    if (typeof cwd !== 'string' || cwd === '')
+        throw new TypeError('nodeCapabilities: programs.cwd must be a path');
+    const dir = path.resolve(cwd);
+    return {
+        run: (executable, args) =>
+            new Promise<ProgramResult>((resolve, reject) => {
+                childProcess.execFile(
+                    executable,
+                    [...args],
+                    {cwd: dir, shell: false, windowsHide: true, encoding: 'utf8'},
+                    (error, stdout, stderr) => {
+                        const code = (error as NodeJS.ErrnoException | null)?.code;
+                        // A program that ran and failed has a status; one that never started has none to give.
+                        if (error && typeof code !== 'number' && !(error as {signal?: unknown}).signal) {
+                            reject(error);
+                            return;
+                        }
+                        resolve({
+                            status: error ? (typeof code === 'number' ? code : null) : 0,
+                            stdout,
+                            stderr,
+                        });
+                    },
+                );
+            }),
+    };
+}
+
 /**
- * Make a capability bag from Node's file system, clock, random sources, environment, network and a log writer
- * (DEC-139). Pass it to a step whose contract declares `effects`; every use is checked against the declaration.
+ * Shared objects in a caller's map (DEC-143). A write in `'create'` mode fails when the object is there, in `'write'`
+ * mode when it is not, so a write is never the other access than the one judged.
+ */
+function memoryIn(store: Map<string, unknown>): MemoryCapability {
+    if (!(store instanceof Map)) throw new TypeError('nodeCapabilities: memory.store must be a Map');
+    return {
+        has: object => store.has(object),
+        read: object => store.get(object),
+        write(object, value, mode) {
+            if (mode === 'create' && store.has(object))
+                throw new Error(`memory: ${JSON.stringify(object)} is already there (create)`);
+            if (mode === 'write' && !store.has(object))
+                throw new Error(`memory: ${JSON.stringify(object)} is not there (write)`);
+            store.set(object, value);
+        },
+        remove: object => void store.delete(object),
+    };
+}
+
+/**
+ * Make a capability bag from Node's file system, clock, random sources, environment, network, a log writer, other
+ * programs and a shared-object map (DEC-139, DEC-143). Pass it to a step whose contract declares `effects`; every use
+ * is checked against the declaration.
  */
 export function nodeCapabilities(options: NodeCapabilityOptions): Capabilities {
     if (!options || typeof options !== 'object') throw new TypeError('nodeCapabilities: expected options');
@@ -256,5 +320,7 @@ export function nodeCapabilities(options: NodeCapabilityOptions): Capabilities {
             write: (channel, message) => write(channel, message),
         } satisfies ObservabilityCapability;
     }
+    if (options.programs) bag.programs = programsIn(options.programs.cwd);
+    if (options.memory) bag.memory = memoryIn(options.memory.store);
     return capabilities(bag);
 }
