@@ -1,0 +1,181 @@
+{
+  "schema": "hence.contract/0",
+  "inputs": [
+    {
+      "id": "note",
+      "shape": {
+        "type": "string"
+      }
+    },
+    {
+      "id": "night",
+      "shape": {
+        "type": "string"
+      }
+    }
+  ],
+  "outputs": [
+    {
+      "id": "restored",
+      "shape": {
+        "type": "boolean"
+      }
+    },
+    {
+      "id": "summary",
+      "shape": {
+        "type": "string"
+      }
+    }
+  ],
+  "requires": [],
+  "ensures": [
+    {
+      "id": "restored-or-said-why",
+      "opaque": "the note is put back, or the person is told why it could not be"
+    }
+  ],
+  "capabilities": [
+    {
+      "id": "backup",
+      "access": [
+        "read"
+      ],
+      "defaulted": [
+        "order"
+      ],
+      "effect": {
+        "id": "notes.backup-drive",
+        "adapter": "table",
+        "operations": {
+          "get": {
+            "means": {
+              "/request/0/name": [
+                "note",
+                "the note asked for"
+              ],
+              "/request/0/night": [
+                "night",
+                "the night asked for"
+              ]
+            },
+            "request": [
+              {
+                "type": "object",
+                "fields": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "night": {
+                    "type": "string"
+                  }
+                }
+              }
+            ],
+            "response": {
+              "oneOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "put": {
+            "means": {
+              "/request/0/name": [
+                "note",
+                "the note this copy is of"
+              ],
+              "/request/0/night": [
+                "night",
+                "the night the copy was made"
+              ],
+              "/request/0/text": [
+                "the note's text"
+              ]
+            },
+            "request": [
+              {
+                "type": "object",
+                "fields": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "night": {
+                    "type": "string"
+                  },
+                  "tag": {
+                    "type": "string"
+                  },
+                  "text": {
+                    "type": "string"
+                  }
+                },
+                "optional": [
+                  "tag"
+                ]
+              }
+            ],
+            "response": {
+              "type": "null"
+            }
+          }
+        },
+        "version": "1.0.0"
+      },
+      "kind": "reversible",
+      "operations": [
+        "get"
+      ],
+      "order": "sequence",
+      "scope": {
+        "unscoped": "the world things that list this binding in their bindings (backup (files)) are not of the kind it reaches (rows), so none states its scope"
+      },
+      "things": [
+        "backup"
+      ],
+      "world": "rows"
+    }
+  ],
+  "step": {
+    "id": "notes.restore",
+    "version": "1.0.0"
+  },
+  "words": [
+    {
+      "at": "/capabilities/0/description",
+      "words": "the backup drive's copies"
+    },
+    {
+      "at": "/capabilities/0/effect/description",
+      "words": "Synthetic (Hence M3, lane M3-CHECK): the copies on the backup drive, one row per note per night; a copy can be removed again."
+    },
+    {
+      "at": "/inputs/0/label",
+      "words": "the note to put back"
+    },
+    {
+      "at": "/inputs/1/label",
+      "words": "the night whose copy to use"
+    },
+    {
+      "at": "/outputs/0/label",
+      "words": "whether the note was put back"
+    },
+    {
+      "at": "/outputs/1/label",
+      "words": "what the person is told"
+    },
+    {
+      "at": "/step/description",
+      "words": "Synthetic (Hence M3, lane M3-CHECK): puts one note back from the backup drive and says whether it could. It reads the backup drive through a binding no effect of the program states, so the binding is listed unclaimed (EL1-4). It uses the backup drive's get only: it reads a copy, never writes one (OP-USE, DEC-174)."
+    },
+    {
+      "at": "/step/label",
+      "words": "Put one note back"
+    }
+  ]
+}

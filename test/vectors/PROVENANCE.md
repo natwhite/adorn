@@ -45,7 +45,7 @@ with different `why`; the test allows the repeat only because both entries expec
 
 ## Copied from Hence
 
-Two `hence.contract/0` files (Hence `C:\Users\Aeon\WebstormProjects\Hence`, `vectors/contract/`, lane FR2), copied byte
+Three `hence.contract/0` files (Hence `C:\Users\Aeon\WebstormProjects\Hence`, `vectors/contract/`, lanes FR2 and, for the restore step, OP-USE), copied byte
 for byte into `test/vectors/hence/` for the frame rule's reader (DEC-139). Hence is synthetic data. They are excluded
 from Prettier (`.prettierignore`) so they stay byte for byte; `addons/effects/hence.test.ts` checks the SHA-256 below.
 
@@ -53,3 +53,16 @@ from Prettier (`.prettierignore`) so they stay byte for byte; `addons/effects/he
 | ----------------------------------------- | ---------- | ---------------------------------------------------------------- | ------------------------------------------------------------------ |
 | `hence/notes.copy@1.0.0.contract.json`    | 2026-12-03 | `6eebf2d` (git blob `e7a50bdadad41d751bf619cd94f4c9427cad7eaf`) | `db00d4da37f50f1098b8ff8fc8dd130eec5ef7dbaece8c04962d9fcb5b56d884` |
 | `hence/notes.journal@1.0.0.contract.json` | 2026-12-03 | `6eebf2d` (git blob `af900abb717f4ddb3c1372b1dc31f16007d241d3`) | `7bc4a86999697ce1f43228187ab57602f2fbc49063f33388c72d693f9d42fea5` |
+| `hence/notes.restore@1.0.0.contract.json` | 2026-12-04 | `ca5b6f4` (git blob `4014d089936b3a5fe0563b66643827a0872b4463`; unchanged at `9d2905b`) | `6b48cd5ffc1ff32d329dd45c52aa6f155bfde816602ef3749823d146a776ca58` |
+
+### Written by Hence's compiler (DEC-144)
+
+Two more files were written by Hence's own compiler, `hence contract build` (the C# CLI built from Hence main, whose
+bytes for the restore step without `--layer` equal the copied `notes.restore@1.0.0.contract.json` above), on
+2026-12-04 at Hence `9d2905b`. They are not in Hence's repository: they carry `things` (Hence DEC-171) and a `people`
+scope (Hence DEC-168), which no golden file there does. Inputs are Hence's `examples/effects/notes-backup/` files.
+
+| File | Command (from Hence's root) | SHA-256 |
+| --- | --- | --- |
+| `hence/notes.restore@1.0.0.layered.contract.json` | `contract build examples/effects/notes-backup/contracts/notes.restore@1.0.0.spec.json --effects examples/effects/notes-backup/effect-contracts/notes.backup-drive@1.0.0.effect-contract.json --layer examples/effects/notes-backup.effects.json` | `3418ea14b1474bb368f54de18babdd2e17048b530470cc2a4227e91548255420` |
+| `hence/notes.journal@1.0.0.person.contract.json` | `contract build examples/effects/notes-backup/contracts/notes.journal@1.0.0.spec.json --effects examples/effects/notes-backup/effect-contracts/notes.journal-log@1.0.0.effect-contract.json --world journal=person --layer <layer>`, where `<layer>` is `notes-backup.effects.json` with Hence `vectors/contract-build.json`'s case "DEC-168: a person is scoped by people" patch applied (`/world/2/category` to `person`, `/world/2/scope` `{"people": ["the person whose notes these are"]}`) | `cb0fbf10025206cf307eef1d67ac455b3d900dd7c66dbe862a2f618082de86a8` |

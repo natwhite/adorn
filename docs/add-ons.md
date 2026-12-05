@@ -252,12 +252,18 @@ save(nodeCapabilities({files: {root: process.cwd()}})); // passes
   file, so `contract({params, effects: henceContractEffects(file)}, step)` enforces the worlds, access and scopes
   Hence states, as narrowed above (an `unscoped` files capability stays under the root). It refuses what Hence's own
   reader refuses about a capability's `kind` and `order`: an unknown value, or a `read` that gives `write`,
-  `create`, `delete` or `run` (`kind-disagrees-access`).
+  `create`, `delete` or `run` (`kind-disagrees-access`). It reads and drops `operations` (the effect's operations the
+  step uses through the binding, Hence DEC-174) and `things` (the world things the binding reaches, Hence DEC-171),
+  refusing either when it is not a non-empty sorted set of names, and `operations` naming one its effect does not
+  offer or stated with no effect (DEC-144). When `operations` is stated, Hence has narrowed `access` to what those
+  operations need, and `access` is what is enforced: the operation names themselves are not (a `rows` read gives
+  `get` and `query` alike).
 - **The other worlds** (DEC-143). The bag also has `rows` (`get`, `query`, `put`, `remove`; the place is the table,
   and a `put` with no mode is judged as both `create` and `write`), `service` (`request`, judged by host as the
   network is), `messages` (`send`, `receive` on a channel), `secrets` (`read` by name), `programs` (`run` an
   executable, named as the step names it; what the program then does is not seen), `memory` (shared objects: `has`,
-  `read`, `write` with writes semantics, `remove`) and `person` (`send`, `receive`; no places). Names are matched
+  `read`, `write` with writes semantics, `remove`) and `person` (`send`, `receive`; the place is the person named,
+  in the words of the `people` scope, DEC-144). Names are matched
   exactly, case included. `nodeCapabilities` supplies `programs` (`execFile`, no shell, in a stated `cwd`) and
   `memory` (a `Map` the caller owns); for the others the caller passes its own implementation to `capabilities()`.
   A `device` or `component` capability is refused at declaration (`not-enforced`): adorn has no capability whose uses

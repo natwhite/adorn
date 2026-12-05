@@ -50,6 +50,13 @@ All notable changes to this project are documented here. The format is based on
 - **A `device` or `component` capability is refused at declaration** (DEC-143, `not-enforced`): adorn has no
   capability for either world, and a declaration of one read as enforced. Before, both were accepted and nothing
   checked them.
+- **`henceContractEffects` reads `operations` and `things`** (DEC-144, from Hence DEC-174 and DEC-171): a Hence
+  contract whose capability states the operations its step uses, or the world things it reaches, was refused
+  (`has the member 'operations'`). Both are now checked as Hence's reader checks their shape, and dropped.
+- **`person` is scoped by `people`** (DEC-144, from Hence DEC-168). **Breaking** for `PersonCapability`:
+  `send(person, message)` and `receive(person)` name the person, the place judged against the `people` scope; a
+  violation's place is redacted as other places are. Before, the world had no places and a Hence contract with a
+  scoped person was refused.
 ## [0.5.0] — 2026-11-30
 
 ### Added

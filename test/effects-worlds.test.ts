@@ -92,8 +92,9 @@ function fakeCapabilities(w: FakeWorld): Capabilities {
             remove: o => void (w.done.push(`memory.remove ${o}`), w.memory.delete(o)),
         },
         person: {
-            send: async message => void (w.done.push('person.send'), w.told.push(message)),
-            receive: async () => (w.done.push('person.receive'), 'yes'),
+            send: async (whom, message) =>
+                void (w.done.push(`person.send ${whom}`), w.told.push(`${whom}: ${message}`)),
+            receive: async whom => (w.done.push(`person.receive ${whom}`), 'yes'),
         },
     });
 }
@@ -341,35 +342,50 @@ describe('memory: shared objects with writes semantics (DEC-143)', () => {
     });
 });
 
-describe('person: access only, the world has no places (DEC-143)', () => {
-    const TELL: EffectCapability[] = [
-        {world: 'person', access: ['send'], scope: {unscoped: 'the person at the keyboard'}},
-    ];
+describe('person: the people told are the place (DEC-144; DEC-143 had access only)', () => {
+    const ADA = 'the person whose notes these are';
+    const TELL: EffectCapability[] = [{world: 'person', access: ['send'], scope: {people: [ADA]}}];
 
-    it('send passes; receive is not given and is not done', async () => {
-        const ok = await judge(TELL, caps => caps.person!.send('done'));
+    it('send to a person in scope passes; receive is not given and is not done', async () => {
+        const ok = await judge(TELL, caps => caps.person!.send(ADA, 'done'));
         expect(ok.ok).toBe(true);
-        expect(ok.world.told).toEqual(['done']);
-        const ask = await judge(TELL, caps => caps.person!.receive());
+        expect(ok.world.told).toEqual([`${ADA}: done`]);
+        const ask = await judge(TELL, caps => caps.person!.receive(ADA));
         expect(ask).toMatchObject({ok: false, band: 'effects'});
         expect(ask.world.done).toEqual([]);
     });
 
-    it('a violation names the person, not a redacted place', () => {
+    it('send to a person outside the scope fails and is not done; names match exactly', async () => {
+        for (const whom of ['a neighbour', ADA.toUpperCase(), ` ${ADA}`]) {
+            const r = await judge(TELL, caps => caps.person!.send(whom, 'done'));
+            expect(r).toMatchObject({ok: false, band: 'effects'});
+            expect(r.world.done).toEqual([]);
+        }
+    });
+
+    it('unscoped gives any person the access', async () => {
+        const r = await judge(
+            [{world: 'person', access: ['receive'], scope: {unscoped: 'whoever is at the keyboard'}}],
+            caps => caps.person!.receive('the person at the keyboard'),
+        );
+        expect(r.ok).toBe(true);
+    });
+
+    it('a violation redacts the person by default, as every other named place', () => {
         setValueDisclosure('none');
-        const fn = contract({params: one, effects: TELL}, (caps: Capabilities) => caps.person!.receive());
+        const fn = contract({params: one, effects: TELL}, (caps: Capabilities) => caps.person!.receive(ADA));
         return expect(fn(fakeCapabilities(fakeWorld()))).rejects.toThrow(
-            /person receive at the person \(person\.receive\)/,
+            /person receive at \[REDACTED\] \(person\.receive\)/,
         );
     });
 
-    it('a person capability with a scope member is refused at declaration', () => {
+    it("a person capability with another world's scope member is refused at declaration", () => {
         expect(() =>
             contract(
                 {params: one, effects: [{world: 'person', access: ['send'], scope: {names: ['ada']}}]},
                 () => 1,
             ),
-        ).toThrow(/person has no scope member/);
+        ).toThrow(/scope member 'names' is not person's: 'people' or 'unscoped'/);
     });
 });
 
@@ -381,7 +397,7 @@ describe('an empty declaration refuses every new world (DEC-139 with DEC-143)', 
         ['secrets', caps => caps.secrets!.read('db-password')],
         ['programs', caps => caps.programs!.run('git', [])],
         ['memory', caps => caps.memory!.read('counter')],
-        ['person', caps => caps.person!.send('x')],
+        ['person', caps => caps.person!.send('x', 'x')],
     ])('%s', async (_world, step) => {
         const r = await judge([], step);
         expect(r).toMatchObject({ok: false, band: 'effects'});

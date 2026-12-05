@@ -69,7 +69,8 @@ export type EffectScopeMember =
     | 'variables'
     | 'names'
     | 'executables'
-    | 'objects';
+    | 'objects'
+    | 'people';
 
 /**
  * Where a capability reaches: exactly one member, the world's own scope member with a non-empty list of places, or
@@ -109,13 +110,15 @@ const WORLDS: Readonly<Record<EffectWorld, WorldRule>> = {
     messages: {access: TALK, member: 'channels'},
     device: {
         access: PLACES,
+        // Hence DEC-168 gave a device a scope member (`devices`); no operation says what a device use is (no adapter
+        // reaches one, Hence GAP-170 (3)), so the refusal stands (DEC-144).
         notEnforced:
-            'Hence names no place and no operation for a device (no scope member, Hence GAP-056; no adapter reaches ' +
-            'one), so adorn has no device capability whose uses it could check',
+            'Hence names no operation for a device (no adapter reaches one, Hence GAP-170), so adorn has no device ' +
+            'capability whose uses it could check',
     },
     clock: {access: ['read'], member: 'clocks', closed: ['monotonic', 'wall']},
     observability: {access: ['write'], member: 'channels'},
-    person: {access: TALK},
+    person: {access: TALK, member: 'people'},
     environment: {access: ['read', 'write'], member: 'variables'},
     secrets: {access: ['read'], member: 'names'},
     randomness: {access: ['read'], member: 'sources', closed: ['cryptographic', 'seeded']},
@@ -125,8 +128,9 @@ const WORLDS: Readonly<Record<EffectWorld, WorldRule>> = {
         access: TALK,
         notEnforced:
             'a step reaches a component beneath it by calling it, and that call is judged by the frame of the step it calls; ' +
-            'how a step would name a component it talks to through the bag is not decided (no scope member, Hence ' +
-            'GAP-056), so adorn has no component capability whose uses it could check',
+            'how a step would name a component it talks to through the bag is not decided (Hence DEC-168 names its ' +
+            'places, components, but not how a step reaches one other than by calling it), so adorn has no ' +
+            'component capability whose uses it could check',
     },
 };
 
@@ -535,10 +539,13 @@ export interface MemoryCapability {
     remove(object: string): void;
 }
 
-/** The person (DEC-143): `send` tells them something, `receive` takes what they say. The world has no places. */
+/**
+ * A person (DEC-143, DEC-144): `send` tells them something, `receive` takes what they say. The place is the person,
+ * named in the words the contract's `people` scope uses (Hence DEC-168), matched exactly.
+ */
 export interface PersonCapability {
-    send(message: string): Promise<void>;
-    receive(): Promise<string>;
+    send(person: string, message: string): Promise<void>;
+    receive(person: string): Promise<string>;
 }
 
 /**
@@ -1035,8 +1042,8 @@ export class EffectFrame {
                     ),
             } satisfies ObservabilityCapability);
         }
-        // The worlds DEC-143 added. A use's place is the table, host, channel, name, executable or object the step
-        // names; the person has none.
+        // The worlds DEC-143 added. A use's place is the table, host, channel, name, executable, object or person
+        // (DEC-144) the step names.
         const writing = (mode: unknown, op: string): FileWriteMode | undefined => {
             if (mode === undefined || mode === 'create' || mode === 'write') return mode;
             throw new TypeError(`${op}: the mode must be 'create' or 'write'`);
@@ -1150,11 +1157,16 @@ export class EffectFrame {
         }
         if (bag.person) {
             const p = bag.person;
+            const whom = (w: unknown, op: string) => text(w, `person.${op}: the person`);
             out.person = Object.freeze({
-                send: (message: string) =>
-                    this.runAsync([use('person', 'send', undefined, 'person.send')], () => p.send(message)),
-                receive: () =>
-                    this.runAsync([use('person', 'receive', undefined, 'person.receive')], () => p.receive()),
+                send: (person: string, message: string) =>
+                    this.runAsync([use('person', 'send', whom(person, 'send'), 'person.send')], () =>
+                        p.send(person, message),
+                    ),
+                receive: (person: string) =>
+                    this.runAsync([use('person', 'receive', whom(person, 'receive'), 'person.receive')], () =>
+                        p.receive(person),
+                    ),
             } satisfies PersonCapability);
         }
         const guarded = seal(out);
@@ -1185,7 +1197,6 @@ function hostPlace(url: string, operation = 'network.request'): string {
 const shownPlace = (use: EffectUse): string => {
     if (use.place === undefined) {
         if (use.world === 'files') return 'outside the root';
-        if (use.world === 'person') return 'the person';
         return REDACTED;
     }
     if (use.world === 'clock' || use.world === 'randomness') return use.place;
