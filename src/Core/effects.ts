@@ -30,6 +30,7 @@
  */
 
 import {globalSlot} from './singletons';
+import {asGuardProbe} from './callRecorder';
 import {RETURN_INDEX, type ViolationFacts} from './Observation';
 import {getValueDisclosure, REDACTED} from './redaction';
 
@@ -906,9 +907,17 @@ export class EffectFrame {
         if (bag.files) {
             const f = bag.files;
             const raw = base.files as FilesCapability;
-            const place = (p: unknown, op: string) => raw.locate(text(p, `files.${op}: the path`));
+            // The guard's own probes of the raw bag are marked as such (Hence DEC-404), so a recording bag can tell them
+            // from the step's uses.
+            const place = (p: unknown, op: string) => {
+                const given = text(p, `files.${op}: the path`);
+                return asGuardProbe(`files.${op}`, () => raw.locate(given));
+            };
             // What `remove` takes away is the entry the path names, a link itself rather than its target (DEC-142).
-            const entry = (p: unknown, op: string) => raw.locateEntry(text(p, `files.${op}: the path`));
+            const entry = (p: unknown, op: string) => {
+                const given = text(p, `files.${op}: the path`);
+                return asGuardProbe(`files.${op}`, () => raw.locateEntry(given));
+            };
             // Writes semantics (DEC-139): changing a place that exists is `write`, making one is `create`. A mode the
             // step states is the access judged; either way the write is done in that mode, so it fails rather than
             // turn into the other access between the judgement and the write (DEC-142).
@@ -916,7 +925,8 @@ export class EffectFrame {
                 if (mode === 'create' || mode === 'write') return mode;
                 if (mode !== undefined)
                     throw new TypeError("files.write: the mode must be 'create' or 'write'");
-                return raw.exists(text(p, 'files.write: the path')) ? 'write' : 'create';
+                const given = text(p, 'files.write: the path');
+                return asGuardProbe('files.write', () => raw.exists(given)) ? 'write' : 'create';
             };
             out.files = Object.freeze({
                 locate: (p: string) =>
@@ -1144,7 +1154,9 @@ export class EffectFrame {
                 // making one is `create`; the write is done in the mode judged.
                 write: (o: string, value: unknown, mode?: FileWriteMode) => {
                     const place = object(o, 'write');
-                    const access = writing(mode, 'memory.write') ?? (raw.has(place) ? 'write' : 'create');
+                    const access =
+                        writing(mode, 'memory.write') ??
+                        (asGuardProbe('memory.write', () => raw.has(place)) ? 'write' : 'create');
                     return this.runSync([use('memory', access, place, 'memory.write')], () =>
                         m.write(o, value, access),
                     );

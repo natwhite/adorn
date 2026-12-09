@@ -77,6 +77,7 @@ import {
     ViolationFacts,
     SpanKind,
 } from '../Core/Observation';
+import {getCallRecorder, settleRecorded, type BandOutcome} from '../Core/callRecorder';
 
 /** Any descriptor. */
 type AnyDescriptor = ConstraintDescriptor<ConstraintParams, unknown>;
@@ -1097,158 +1098,215 @@ function contractImpl<F extends AnyFn>(spec: ContractSpec, fn: F): F {
 
     const wrapped = function (this: unknown, ...args: any[]): any {
         const sink = observe ? getObservationSink() : undefined;
-        const callId = observe ? nextCallId() : 0;
-        const emitViolation = (facts: ViolationFacts): void => {
-            if (sink && observation)
-                sink.record?.({kind: 'violation', observation, callId, violation: facts});
-        };
-
-        // 0. The frame (DEC-139): every capability bag argument is guarded for this call, before any contract code
-        //    runs, so a precondition or an `old` capture is judged too (DEC-142). A use outside the declared set is
-        //    reported when it happens and routed through the policy: a throw refuses it (it is not done);
-        //    `'warn'`/a suppressing handler lets it go ahead, logged. Never gated by trust (DEC-139 item 1).
-        const frame = effects ? new EffectFrame(effects, v => reportEffect(v)) : undefined;
-        const thrown = new Set<unknown>();
-        const reportEffect = (v: EffectViolation): void => {
-            v.reported = true;
-            const facts = effectFacts(v, effects as ReadonlyArray<NormalEffect>);
-            emitViolation(facts);
-            // The value-free facts ride the error to the policy, so a handler can record the verdict it softens.
-            const error = Object.assign(
-                new Error(effectMessage(v, effects as ReadonlyArray<NormalEffect>, siteName)),
-                {
-                    facts,
-                },
-            );
-            try {
-                applyViolationPolicy(error, calleeSite);
-            } catch (e) {
-                v.refused = true;
-                thrown.add(e);
-                throw e;
-            }
-        };
-        // A use refused inside a precondition or an `old` capture (which catch it as a failed clause) fails the
-        // effects band there and then, before the body runs.
-        const raiseRefused = (): void => {
-            const refused = frame && frame.violations.find(v => v.refused);
-            if (refused)
-                applyViolationPolicy(new Error(effectMessage(refused, effects!, siteName)), calleeSite);
-        };
-        try {
-            if (frame) {
-                args = frame.guardArgs(args, this);
-                // A bag the frame cannot guard fails the call before anything runs (DEC-142).
-                for (const v of frame.violations) reportEffect(v);
-            }
-            return callGuarded(this);
-        } catch (error) {
-            // A call refused before or in its step: the frame settles, so a bag kept from it is refused later.
-            frame?.close();
-            throw error;
+        // The run recorder (Hence DEC-404): told of the call before the first band, of each band evaluated, and of the
+        // outcome after the last; it is handed the arguments as passed, which the sink never is.
+        const recorder = getCallRecorder();
+        const callId = observe || recorder ? nextCallId() : 0;
+        const self = this;
+        if (recorder) {
+            recorder.enter({callId, name: siteName, args: [...args]});
+            return settleRecorded(recorder, callId, () => recorder.within(callId, evaluate));
         }
+        return evaluate();
 
-        function callGuarded(self: unknown): unknown {
-            // 1. Per-parameter slots, left to right (declaration order; an absent optional one skipped, DEC-118).
-            checkSlots(slots, args, (i, r) => {
-                // The facts + message come from the SHARED builder `contract.checked` uses, so the two cannot drift.
-                const f = paramFailure(i, r, slots[i].name);
-                emitViolation(f.facts);
-                // Route through the policy (DEC-080): throws by default, or `'warn'`/a handler proceeds — the loop
-                // then continues into the body with the offending argument. The violation event above already fired,
-                // regardless (seeing ≠ emitting, DEC-036).
-                applyViolationPolicy(new Error(f.message), callerSite);
-                return true;
-            });
-
-            // 1b. The signature (DEC-115), from the same builder `contract.checked` uses.
-            const passed = passedCount(args);
-            if (extraArgs === 'refuse' && passed > max) {
-                const f = signatureFailure(max, passed, siteName);
-                emitViolation(f.facts);
-                applyViolationPolicy(new Error(f.message), callerSite);
-            }
-
-            // 2. Cross-parameter preconditions — the same oracle @Requires runs.
-            if (pres.length) {
-                const pre = evaluatePreconditions(pres, args);
-                raiseRefused();
-                if (!pre.ok) {
-                    const f = requiresFailure(pres.indexOf(pre.failed), pre.failed, pre.error);
-                    emitViolation(f.facts);
-                    // Policy-routed (DEC-080): `'warn'`/a handler falls through into the call below.
-                    applyViolationPolicy(new Error(f.message), callerSite);
-                }
-            }
-
-            // Pre-state snapshot (axiform §9): capture BEFORE the body runs, so a postcondition's `old` reflects
-            // entry-state even if the body mutates an argument. Computed here (after the pre-call gate, which does
-            // not mutate args) and read in the postcondition band below.
-            const olds = posts.length ? captureOldState(posts, args) : undefined;
-            raiseRefused();
-
-            // 3. Call, timed and async-aware. The return/postcondition band runs on the SETTLED value; an
-            // onSettle throw propagates (sync) or rejects the returned promise (async) — that IS the enforcement.
-            const onSettle = (s: Settlement<unknown>): void => {
-                if (sink && observation) {
-                    sink.record?.({
-                        kind: 'completed',
-                        observation,
-                        callId,
-                        durationMs: s.durationMs,
-                        outcome: s.outcome,
-                        settled: s.settled,
-                    });
-                }
-                if (frame && effects) {
-                    // 3b. The effects band (DEC-139), before the post bands. A use left pending did not finish in the
-                    //     step: reported now. A refused use whose throw the body caught (or replaced) is raised again,
-                    //     so catching the refusal never hides it; a softened one stays softened.
-                    frame.close();
-                    for (const v of frame.violations) if (!v.reported) reportEffect(v);
-                    const refused = frame.violations.find(v => v.refused);
-                    if (refused && !(s.outcome === 'threw' && thrown.has(s.error))) {
-                        applyViolationPolicy(
-                            new Error(effectMessage(refused, effects, siteName)),
-                            calleeSite,
-                        );
-                    }
-                }
-                if (s.outcome !== 'returned') return; // the body threw — a throw skips postconditions
-                const result = s.value;
-
-                // 4. Return descriptor (reified band first, DEC-033).
-                for (const descriptor of returns) {
-                    const rr = Verify.check(descriptor, 'return', result);
-                    if (!rr.ok) {
-                        // `strict` narrows `rr` to the failure arm here (DEC-079) — no cast; shared builder.
-                        const f = returnsFailure(rr);
-                        emitViolation(f.facts);
-                        // Policy-routed (DEC-080): under `'warn'`/a suppressing handler, `onSettle` does not
-                        // throw, so `settle` returns the (contract-violating) value — as the decorator does.
-                        applyViolationPolicy(new Error(f.message), calleeSite);
-                        break;
-                    }
-                }
-
-                // 5. Closure postconditions — the same oracle @Ensures runs.
-                if (posts.length) {
-                    const post = evaluatePostconditions(posts, result, args, olds);
-                    if (!post.ok) {
-                        const f = ensuresFailure(posts.indexOf(post.failed), post.failed, post.error);
-                        emitViolation(f.facts);
-                        // Policy-routed (DEC-080): `'warn'`/a suppressing handler returns the value.
-                        applyViolationPolicy(new Error(f.message), calleeSite);
-                    }
-                }
+        function evaluate(): unknown {
+            const banded = (outcome: BandOutcome): void => recorder?.band(callId, outcome);
+            const emitViolation = (facts: ViolationFacts): void => {
+                if (sink && observation)
+                    sink.record?.({kind: 'violation', observation, callId, violation: facts});
             };
 
-            const invoke = (): unknown => settle(() => fn.apply(self, args), onSettle);
-            if (sink && sink.scope && observation) {
-                const call: ObservationCall = {observation, thisArg: self, values: [], callId};
-                return sink.scope(call, invoke);
+            // 0. The frame (DEC-139): every capability bag argument is guarded for this call, before any contract code
+            //    runs, so a precondition or an `old` capture is judged too (DEC-142). A use outside the declared set is
+            //    reported when it happens and routed through the policy: a throw refuses it (it is not done);
+            //    `'warn'`/a suppressing handler lets it go ahead, logged. Never gated by trust (DEC-139 item 1).
+            const frame = effects ? new EffectFrame(effects, v => reportEffect(v)) : undefined;
+            const thrown = new Set<unknown>();
+            const reportEffect = (v: EffectViolation): void => {
+                v.reported = true;
+                const facts = effectFacts(v, effects as ReadonlyArray<NormalEffect>);
+                emitViolation(facts);
+                // The value-free facts ride the error to the policy, so a handler can record the verdict it softens.
+                const error = Object.assign(
+                    new Error(effectMessage(v, effects as ReadonlyArray<NormalEffect>, siteName)),
+                    {
+                        facts,
+                    },
+                );
+                try {
+                    applyViolationPolicy(error, calleeSite);
+                } catch (e) {
+                    v.refused = true;
+                    thrown.add(e);
+                    throw e;
+                } finally {
+                    recorder?.effect(callId, {use: v.use, reason: v.reason, refused: v.refused});
+                }
+            };
+            // A use refused inside a precondition or an `old` capture (which catch it as a failed clause) fails the
+            // effects band there and then, before the body runs.
+            const raiseRefused = (): void => {
+                const refused = frame && frame.violations.find(v => v.refused);
+                if (refused)
+                    applyViolationPolicy(new Error(effectMessage(refused, effects!, siteName)), calleeSite);
+            };
+            try {
+                if (frame) {
+                    args = frame.guardArgs(args, self);
+                    // A bag the frame cannot guard fails the call before anything runs (DEC-142).
+                    if (frame.violations.length) {
+                        banded({
+                            band: 'effects',
+                            clauses: effects!.length,
+                            held: false,
+                            uses: 0,
+                            failed: effectFacts(frame.violations[0], effects!),
+                        });
+                    }
+                    for (const v of frame.violations) reportEffect(v);
+                }
+                return callGuarded(self);
+            } catch (error) {
+                // A call refused before or in its step: the frame settles, so a bag kept from it is refused later.
+                frame?.close();
+                throw error;
             }
-            return invoke();
+
+            function callGuarded(self: unknown): unknown {
+                // 1. Per-parameter slots, left to right (declaration order; an absent optional one skipped, DEC-118).
+                let paramsFailed = false;
+                checkSlots(slots, args, (i, r) => {
+                    // The facts + message come from the SHARED builder `contract.checked` uses, so the two cannot drift.
+                    const f = paramFailure(i, r, slots[i].name);
+                    emitViolation(f.facts);
+                    if (!paramsFailed)
+                        banded({band: 'params', clauses: slots.length, held: false, failed: f.facts});
+                    paramsFailed = true;
+                    // Route through the policy (DEC-080): throws by default, or `'warn'`/a handler proceeds — the loop
+                    // then continues into the body with the offending argument. The violation event above already fired,
+                    // regardless (seeing ≠ emitting, DEC-036).
+                    applyViolationPolicy(new Error(f.message), callerSite);
+                    return true;
+                });
+                if (!paramsFailed) banded({band: 'params', clauses: slots.length, held: true});
+
+                // 1b. The signature (DEC-115), from the same builder `contract.checked` uses.
+                const passed = passedCount(args);
+                if (extraArgs === 'refuse') {
+                    if (passed > max) {
+                        const f = signatureFailure(max, passed, siteName);
+                        emitViolation(f.facts);
+                        banded({band: 'signature', clauses: 1, held: false, failed: f.facts});
+                        applyViolationPolicy(new Error(f.message), callerSite);
+                    } else banded({band: 'signature', clauses: 1, held: true});
+                }
+
+                // 2. Cross-parameter preconditions — the same oracle @Requires runs.
+                if (pres.length) {
+                    const pre = evaluatePreconditions(pres, args);
+                    const preFailure = pre.ok
+                        ? undefined
+                        : requiresFailure(pres.indexOf(pre.failed), pre.failed, pre.error);
+                    banded({
+                        band: 'requires',
+                        clauses: pres.length,
+                        held: pre.ok,
+                        ...(preFailure ? {failed: preFailure.facts} : {}),
+                    });
+                    raiseRefused();
+                    if (!pre.ok) {
+                        const f = preFailure!;
+                        emitViolation(f.facts);
+                        // Policy-routed (DEC-080): `'warn'`/a handler falls through into the call below.
+                        applyViolationPolicy(new Error(f.message), callerSite);
+                    }
+                }
+
+                // Pre-state snapshot (axiform §9): capture BEFORE the body runs, so a postcondition's `old` reflects
+                // entry-state even if the body mutates an argument. Computed here (after the pre-call gate, which does
+                // not mutate args) and read in the postcondition band below.
+                const olds = posts.length ? captureOldState(posts, args) : undefined;
+                raiseRefused();
+
+                // 3. Call, timed and async-aware. The return/postcondition band runs on the SETTLED value; an
+                // onSettle throw propagates (sync) or rejects the returned promise (async) — that IS the enforcement.
+                const onSettle = (s: Settlement<unknown>): void => {
+                    if (sink && observation) {
+                        sink.record?.({
+                            kind: 'completed',
+                            observation,
+                            callId,
+                            durationMs: s.durationMs,
+                            outcome: s.outcome,
+                            settled: s.settled,
+                        });
+                    }
+                    if (frame && effects) {
+                        // 3b. The effects band (DEC-139), before the post bands. A use left pending did not finish in the
+                        //     step: reported now. A refused use whose throw the body caught (or replaced) is raised again,
+                        //     so catching the refusal never hides it; a softened one stays softened.
+                        frame.close();
+                        banded({
+                            band: 'effects',
+                            clauses: effects.length,
+                            held: frame.violations.length === 0,
+                            uses: frame.uses.length,
+                            ...(frame.violations.length
+                                ? {failed: effectFacts(frame.violations[0], effects)}
+                                : {}),
+                        });
+                        for (const v of frame.violations) if (!v.reported) reportEffect(v);
+                        const refused = frame.violations.find(v => v.refused);
+                        if (refused && !(s.outcome === 'threw' && thrown.has(s.error))) {
+                            applyViolationPolicy(
+                                new Error(effectMessage(refused, effects, siteName)),
+                                calleeSite,
+                            );
+                        }
+                    }
+                    if (s.outcome !== 'returned') return; // the body threw — a throw skips postconditions
+                    const result = s.value;
+
+                    // 4. Return descriptor (reified band first, DEC-033).
+                    let returnsFailed = false;
+                    for (const descriptor of returns) {
+                        const rr = Verify.check(descriptor, 'return', result);
+                        if (!rr.ok) {
+                            // `strict` narrows `rr` to the failure arm here (DEC-079) — no cast; shared builder.
+                            const f = returnsFailure(rr);
+                            emitViolation(f.facts);
+                            returnsFailed = true;
+                            banded({band: 'returns', clauses: returns.length, held: false, failed: f.facts});
+                            // Policy-routed (DEC-080): under `'warn'`/a suppressing handler, `onSettle` does not
+                            // throw, so `settle` returns the (contract-violating) value — as the decorator does.
+                            applyViolationPolicy(new Error(f.message), calleeSite);
+                            break;
+                        }
+                    }
+                    if (returns.length && !returnsFailed)
+                        banded({band: 'returns', clauses: returns.length, held: true});
+
+                    // 5. Closure postconditions — the same oracle @Ensures runs.
+                    if (posts.length) {
+                        const post = evaluatePostconditions(posts, result, args, olds);
+                        if (post.ok) banded({band: 'ensures', clauses: posts.length, held: true});
+                        if (!post.ok) {
+                            const f = ensuresFailure(posts.indexOf(post.failed), post.failed, post.error);
+                            emitViolation(f.facts);
+                            banded({band: 'ensures', clauses: posts.length, held: false, failed: f.facts});
+                            // Policy-routed (DEC-080): `'warn'`/a suppressing handler returns the value.
+                            applyViolationPolicy(new Error(f.message), calleeSite);
+                        }
+                    }
+                };
+
+                const invoke = (): unknown => settle(() => fn.apply(self, args), onSettle);
+                if (sink && sink.scope && observation) {
+                    const call: ObservationCall = {observation, thisArg: self, values: [], callId};
+                    return sink.scope(call, invoke);
+                }
+                return invoke();
+            }
         }
     };
 

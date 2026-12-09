@@ -17,6 +17,18 @@ export type {
     Attributes, AttributeValue, LogLevel, ObservationDetail, ObservationCall, SpanKind,
 } from './src/Core/Observation';
 
+// The run recorder seam (Hence DEC-404): opt-in, separate from the value-free sink. It is handed a `contract()` call's
+// arguments, every band's outcome, each effects violation and the terminal outcome; `guardProbing` tells a bag that a
+// call it answers is the frame's own probe. `adorn/record` is the recorder built on it.
+export {setCallRecorder, getCallRecorder, guardProbing} from './src/Core/callRecorder';
+export type {
+    CallRecorder,
+    BandOutcome,
+    RecordedBand,
+    RecordedEffect,
+    CallOutcome,
+} from './src/Core/callRecorder';
+
 export {settle} from './src/Core/settle';
 export type {Settlement, SettleKind} from './src/Core/settle';
 

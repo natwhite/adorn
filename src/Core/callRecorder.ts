@@ -1,0 +1,150 @@
+/**
+ * The call recorder seam (Hence DEC-404): a privileged, opt-in seam for a run recorder, separate from the telemetry
+ * sink.
+ *
+ * ## Why a second seam
+ *
+ * The observation sink is value-free by design (DEC-036): `scope` is handed no arguments, and only violations are
+ * emitted. A run recorder that a replay can serve and compare needs what the sink must never carry: the call's
+ * arguments as they were passed, the outcome of every band that was evaluated (a band that held, not only one that
+ * failed), each effect refusal where the guard made it, and one terminal outcome after the last band. Putting those on
+ * the sink would make every telemetry sink a channel for raw values; so they go to this seam instead, which nothing
+ * installs unless asked. It is meant for diagnostic records of runs on synthetic data (Hence's Adorn arm); a recorder
+ * on real data would need redaction, which this seam does not do.
+ *
+ * ## What reaches it, and when (`contract()` only)
+ *
+ * For each call of a `contract()` function, in order:
+ * 1. `enter`, before the first band, with the call's arguments as passed (capability bags not yet guarded);
+ * 2. `within`, around everything from the first band to the last, so the recorder can know which call is current
+ *    (Adorn's core imports no Node module, so it cannot track that itself across awaits);
+ * 3. `band`, once per band evaluated, held or failed (a band not reached has no entry);
+ * 4. `effect`, at each effects violation, with whether the use was refused;
+ * 5. `settle`, once, after the last band: the value the caller receives, or the error it is thrown (a promise's
+ *    settlement for an async call).
+ *
+ * The decorator weave (`@Contract`, `@Validate`) does not report to it.
+ *
+ * ## Guard probes
+ *
+ * The frame's guard asks the raw bag where a path lies (`locate`, `locateEntry`) and whether it exists, to judge a use.
+ * Those are not the step's uses, but they reach the raw bag like the step's own. {@link guardProbing} tells a bag
+ * whether the call it is answering is such a probe, and for which operation.
+ */
+
+import {globalSlot} from './singletons';
+import type {ViolationFacts} from './Observation';
+import type {EffectUse, EffectViolationReason} from './effects';
+
+/** The bands of a `contract()` call, in the order they are evaluated. */
+export type RecordedBand = 'params' | 'signature' | 'requires' | 'effects' | 'returns' | 'ensures';
+
+/** One band's outcome: how many clauses it evaluated, and whether every one held. */
+export interface BandOutcome {
+    readonly band: RecordedBand;
+    /** Clauses evaluated: parameters checked, preconditions, return descriptors, postconditions, declared effects. */
+    readonly clauses: number;
+    readonly held: boolean;
+    /** The first failure's value-free facts, when the band failed. */
+    readonly failed?: ViolationFacts;
+    /** For the effects band: how many uses the guard checked in the call. */
+    readonly uses?: number;
+}
+
+/** An effects violation as the guard met it. `refused` is whether the use was stopped (the policy threw). */
+export interface RecordedEffect {
+    readonly use: EffectUse;
+    readonly reason: EffectViolationReason;
+    readonly refused: boolean;
+}
+
+/** How a call ended, as its caller saw it. */
+export type CallOutcome =
+    | {readonly outcome: 'returned'; readonly value: unknown}
+    | {readonly outcome: 'threw'; readonly error: unknown};
+
+/** What a run recorder implements. Every member is called synchronously; a recorder must not throw. */
+export interface CallRecorder {
+    enter(call: {
+        readonly callId: number;
+        readonly name: string;
+        readonly args: ReadonlyArray<unknown>;
+    }): void;
+    within<T>(callId: number, run: () => T): T;
+    band(callId: number, outcome: BandOutcome): void;
+    effect(callId: number, effect: RecordedEffect): void;
+    settle(callId: number, outcome: CallOutcome): void;
+}
+
+const SLOT = globalSlot('callRecorder', () => ({
+    recorder: null as CallRecorder | null,
+    probing: undefined as string | undefined,
+}));
+
+/** Install a run recorder, or remove it with `null`. Nothing is recorded until one is installed. */
+export function setCallRecorder(next: CallRecorder | null): void {
+    if (next !== null) {
+        const r = next as unknown as Record<string, unknown>;
+        for (const m of ['enter', 'within', 'band', 'effect', 'settle']) {
+            if (typeof r[m] !== 'function')
+                throw new TypeError(`setCallRecorder: the recorder has no ${m}() (Hence DEC-404)`);
+        }
+    }
+    SLOT.recorder = next;
+}
+
+/** The installed run recorder, or `null`. */
+export function getCallRecorder(): CallRecorder | null {
+    return SLOT.recorder;
+}
+
+/**
+ * While the frame's guard probes the raw bag to judge a use, the operation it is judging (`files.write`); otherwise
+ * `undefined`. Probes are synchronous, so the answer is exact for the call a bag is answering.
+ */
+export function guardProbing(): string | undefined {
+    return SLOT.probing;
+}
+
+/** Run a guard probe for `operation`. Internal to the frame. */
+export function asGuardProbe<T>(operation: string, probe: () => T): T {
+    const before = SLOT.probing;
+    SLOT.probing = operation;
+    try {
+        return probe();
+    } finally {
+        SLOT.probing = before;
+    }
+}
+
+/**
+ * Report a call's terminal outcome to `recorder` once `result` settles: a synchronous value or throw at once, a
+ * promise when it settles. Returns what the caller receives, unchanged in kind (a sync call stays sync).
+ */
+export function settleRecorded(recorder: CallRecorder, callId: number, invoke: () => unknown): unknown {
+    let result: unknown;
+    try {
+        result = invoke();
+    } catch (error) {
+        recorder.settle(callId, {outcome: 'threw', error});
+        throw error;
+    }
+    if (
+        result !== null &&
+        typeof result === 'object' &&
+        typeof (result as {then?: unknown}).then === 'function'
+    ) {
+        return (result as PromiseLike<unknown>).then(
+            value => {
+                recorder.settle(callId, {outcome: 'returned', value});
+                return value;
+            },
+            error => {
+                recorder.settle(callId, {outcome: 'threw', error});
+                throw error;
+            },
+        );
+    }
+    recorder.settle(callId, {outcome: 'returned', value: result});
+    return result;
+}
