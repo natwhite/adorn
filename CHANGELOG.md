@@ -8,6 +8,9 @@ All notable changes to this project are documented here. The format is based on
 
 ### Added
 
+- **Documentation of `contract()` functions** in `adorn/schema` (DEC-151, for Hence DEC-418): `documentFunction(name,
+  fnOrSnapshot)` reads a function, or its stored `contractSnapshot`, into the documentation model; `renderFunctionsMarkdown`
+  renders it with its optional positions, its closure clauses (named, not readable) and its effects.
 - **`lockSettings()`** in `adorn/observe` (DEC-150, for Hence GAP-387 (2)): a trusted bootstrap locks the enforcement
   mode, the violation policy and the other settings for the rest of the process before it loads code it does not trust.
   Each covered setter then throws, the configuration state is frozen and the observation sink pinned.

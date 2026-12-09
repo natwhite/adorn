@@ -2506,3 +2506,19 @@ The operand helpers (`toOperand`, the own-property reader, `render`) moved from 
 **Not established.** That code cannot change behaviour through what is not covered (item 4), or through the realm's intrinsics: this pins Adorn's settings, not the process.
 
 **Verified.** `test/settings-lock.test.ts` (4 tests): the setters work before the lock; after it each covered setter throws by name and the pinned values hold; writes to the configuration state, its sink, the slot, the observation sink and the lock's flag through the registry throw; contracts are still enforced.
+## DEC-151 — Documentation of `contract()` functions: `documentFunction` and `renderFunctionsMarkdown`, from the function or its stored snapshot
+**Status:** ACCEPTED (Hence lane ADORN-ARM-3, 2026-12-09; Hence DEC-418, for Hence GAP-381 (4)(a) and GAP-383 (3)) · **BUILT** · unreleased
+
+**Context.** `generateMarkdown` renders `documentContracts()`, the registry of contracted classes. A `contract()` function is not in it, so a codebase of functions (Hence's Adorn arm requires them, its rule A1) reached no document. Hence's measure M2 compares the documentation Adorn generates from a realization's contracts with the program it realizes.
+
+**Decision.**
+1. **`documentFunction(name, source)`** in `adorn/schema`: the documentation model (`FunctionDoc`, a `MethodDoc` plus three members) of a `contract()` function or of its `contractSnapshot`, parsed JSON included, so a document can be made from a stored record without running the code. `name` is the caller's (an export or step name).
+2. **Read from the snapshot only.** Each constraint is rehydrated with `constraintFromJSON` and described by its own `describe()`; a clause's author-given `description` wins, as in `documentClass`. A constraint this process does not define is listed in `unknownConstraints` and rendered "not described", never guessed.
+3. **What a method's model does not carry:** `optional` (positions an absent argument may leave out); `closures` (each closure check, by band and position, with its `id` and `description` when given: it is enforced but cannot be read, so the document says it exists rather than dropping it as `documentClass` does); `effects` (`[]` is "none", absent is "not stated", never read as none).
+4. **`renderFunctionsMarkdown(docs, options)`** renders each function as `renderMarkdown` renders a method, then those three. Class documentation is unchanged.
+
+**Rejected.** Registering `contract()` functions in the class registry so `generateMarkdown` finds them (a function has no class, and the registry's enumeration is of classes); rendering in Hence's grader (the measure is of Adorn's documentation, so the renderer is Adorn's).
+
+**Not established.** That the document states the program's clauses: that is Hence's M2, by reviewer judgement. A closure's meaning is only its description.
+
+**Verified.** `src/Projections/docs.functions.test.ts` (6 tests): names, optional positions, a closure clause, returns, a relational `ensures` and effects read from a function; a stored snapshot documents identically; "none", "not stated" and declared effects rendered apart; an unknown constraint listed and not described; a non-contract function and an empty name refused; class documentation untouched.

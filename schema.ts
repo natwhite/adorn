@@ -10,6 +10,7 @@
 // prettier-ignore
 export {
     documentClass, documentContracts, renderMarkdown, generateMarkdown,
+    documentFunction, renderFunctionsMarkdown,
 } from './src/Projections/docs';
 export type {
     ClassDoc,
@@ -17,6 +18,7 @@ export type {
     ParameterDoc,
     ConstraintDoc,
     FieldDoc,
+    FunctionDoc,
     MarkdownOptions,
 } from './src/Projections/docs';
 
