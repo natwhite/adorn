@@ -11,6 +11,13 @@
  * global names (`fetch`, `console`, `process`, timers, `Date`, `Math.random`, `performance`, `crypto`'s random
  * draws, shared memory and workers), written bare or as `globalThis.X`; the random draws of an imported `crypto`; and
  * a global among these used as a value (aliased, destructured, passed on), whose later uses could not be followed.
+ *
+ * The clock and chance have doors beyond those names too (DEC-155; Hence REVIEW-43 finding 3): an `Event`'s
+ * `timeStamp` and a `PerformanceMark`'s `startTime` read the clock `performance.now()` reads, a `File` made with no
+ * `lastModified` is stamped with the current time, Web Crypto's `subtle` draws keys, `URL.createObjectURL` a random
+ * id, `AbortSignal.timeout` is a timer, `Buffer.allocUnsafe` hands out memory as it was left, and `navigator` names
+ * the host. An event or a `File` the runtime makes for the code (an `AbortController`'s abort event, a `FormData`
+ * entry) is not seen: a runner that must hold code to its bag also pins those members.
  * What it does not read: a capability-less channel a library reaches for you, a module imported under a name it does
  * not list, code in other files (scope `all` brings them in), and anything reached by an escape hatch (ADN0512).
  *
@@ -61,6 +68,7 @@ export const CHANNELS = {
         instead: NONE + "adorn's clock capability has no timer, and a step does not wait",
     },
     shared: {what: 'shared memory or a thread', instead: NONE + 'no capability gives one'},
+    memory: {what: 'uninitialized memory', instead: '`Buffer.alloc`, which fills what it gives'},
     host: {
         what: 'the host process',
         instead:
@@ -102,12 +110,44 @@ const GLOBALS: Readonly<Record<string, ChannelName>> = {
     setInterval: 'timer',
     setImmediate: 'timer',
     performance: 'clock',
+    // DEC-155 (Hence REVIEW-43 finding 3): the clock `performance.now()` reads, through an event's `timeStamp`, a
+    // performance entry's `startTime` and `Performance` itself; a `File`'s `lastModified`, the clock when not given.
+    Performance: 'clock',
+    PerformanceEntry: 'clock',
+    PerformanceMark: 'clock',
+    PerformanceMeasure: 'clock',
+    PerformanceObserver: 'clock',
+    PerformanceObserverEntryList: 'clock',
+    PerformanceResourceTiming: 'clock',
+    Event: 'clock',
+    CustomEvent: 'clock',
+    MessageEvent: 'clock',
+    File: 'clock',
+    // Web Crypto's classes, whose methods draw keys and nonces (DEC-155).
+    Crypto: 'random',
+    SubtleCrypto: 'random',
+    // The host: its processor count, platform and language (DEC-155).
+    navigator: 'host',
+    Navigator: 'host',
     SharedArrayBuffer: 'shared',
     Atomics: 'shared',
     Worker: 'shared',
 };
 
-/** `crypto`'s draws from a random source (Web Crypto and Node's module). */
+/**
+ * Globals whose own static members are a channel (DEC-155): the rest of their members and `new X()`, `X()` and
+ * `instanceof X` reach none. Used as a value or with a computed member, they are aliased under the first channel listed.
+ */
+const STATIC_MEMBERS: Readonly<Record<string, Readonly<Record<string, ChannelName>>>> = {
+    URL: {createObjectURL: 'random'}, // a fresh random id for each Blob
+    AbortSignal: {timeout: 'timer'},
+    Buffer: {allocUnsafe: 'memory', allocUnsafeSlow: 'memory'},
+};
+
+/**
+ * `crypto`'s draws from a random source (Web Crypto and Node's module). `subtle` and `webcrypto` are Web Crypto,
+ * whose key generation, signatures and encryption draw (DEC-155); key and prime generation draw too.
+ */
 const RANDOM_DRAWS = new Set([
     'randomUUID',
     'getRandomValues',
@@ -116,6 +156,14 @@ const RANDOM_DRAWS = new Set([
     'randomFill',
     'randomFillSync',
     'pseudoRandomBytes',
+    'subtle',
+    'webcrypto',
+    'generateKey',
+    'generateKeySync',
+    'generateKeyPair',
+    'generateKeyPairSync',
+    'generatePrime',
+    'generatePrimeSync',
 ]);
 
 /** `Date`'s own members that read no clock (DEC-154): its function members `call`, `apply` and `bind` call `Date()`. */
@@ -268,6 +316,21 @@ export const noAmbientEffect = createRule<ScopeOptions, MessageIds>({
                 if (fixed) return channel(node, name, fixed);
                 const m = memberOf(node);
                 const prop = m ? staticProperty(m) : null;
+                const members = own(STATIC_MEMBERS, name);
+                if (members) {
+                    const at = unwrapped(node);
+                    const p = at.parent;
+                    if (p && (p.type === 'NewExpression' || p.type === 'CallExpression') && p.callee === at)
+                        return;
+                    if (p && p.type === 'BinaryExpression' && p.operator === 'instanceof' && p.right === at)
+                        return;
+                    if (m && prop !== null) {
+                        const c = own(members, prop);
+                        if (c) channel(m, `${name}.${prop}`, c);
+                        return;
+                    }
+                    return aliased(node, name, Object.values(members)[0]);
+                }
                 switch (name) {
                     case 'Date': {
                         const p = node.parent;

@@ -65,6 +65,17 @@ ruleTester.run('no-ambient-effect (ADN0511)', noAmbientEffect, {
                 "export const p = Temporal.PlainDate.from('2020-01-01');\n" +
                 'export const g = Date.prototype.getTime.call(new Date(0));\n',
         ),
+        // DEC-155: URL, AbortSignal and Buffer other than their listed members, and a digest from node's crypto, reach
+        // no clock and no random source.
+        inScope(
+            "export const u = new URL('https://example.test/a').pathname + String(URL.canParse('x'));\n" +
+                'export const isUrl = (x: unknown) => x instanceof URL;\n' +
+                'export const r = (b: Blob) => URL.revokeObjectURL(String(b.size));\n' +
+                'export const a = [AbortSignal.abort(), new AbortController().signal];\n' +
+                "export const b = [Buffer.from('x'), Buffer.alloc(8), Buffer.isBuffer(0), Buffer.byteLength('x')];\n" +
+                'export const isBuf = (x: unknown) => x instanceof Buffer;\n' +
+                "import {createHash as hash} from 'node:crypto';\nexport const d = () => hash('sha256').digest('hex');\n",
+        ),
         // No step declared: the same ambient code is not this rule's business.
         outOfScope(
             "import * as fs from 'fs';\nexport const r = () => fs.readFileSync('x', 'utf8') + Date.now() + Math.random();\n",
@@ -227,6 +238,84 @@ ruleTester.run('no-ambient-effect (ADN0511)', noAmbientEffect, {
             ...inScope('export const t = (xs: never[]) => new Date(...xs);\n'),
             errors: [ambient('new Date(...)', 'clock')],
         },
+        // DEC-155 (Hence REVIEW-43 finding 3): the clock and chance through globals the rule did not list.
+        {
+            ...inScope("export const t = () => new Event('x').timeStamp;\n"),
+            errors: [ambient('Event', 'clock')],
+        },
+        {
+            ...inScope("export const t = () => new CustomEvent('x').timeStamp;\n"),
+            errors: [ambient('CustomEvent', 'clock')],
+        },
+        {
+            ...inScope("export const t = () => new MessageEvent('x').timeStamp;\n"),
+            errors: [ambient('MessageEvent', 'clock')],
+        },
+        {
+            ...inScope("export const t = () => new PerformanceMark('x').startTime;\n"),
+            errors: [ambient('PerformanceMark', 'clock')],
+        },
+        {
+            ...inScope('export const t = (p: object) => Performance.prototype.now.call(p);\n'),
+            errors: [ambient('Performance', 'clock')],
+        },
+        {
+            ...inScope('export const t = () => globalThis.PerformanceEntry;\n'),
+            errors: [ambient('PerformanceEntry', 'clock')],
+        },
+        {
+            ...inScope("export const t = () => new File([], 'n').lastModified;\n"),
+            errors: [ambient('File', 'clock')],
+        },
+        {
+            ...inScope(
+                "export const k = () => crypto.subtle.generateKey({name: 'HMAC', hash: 'SHA-256'}, true, ['sign']);\n",
+            ),
+            errors: [ambient('crypto.subtle', 'random')],
+        },
+        {
+            ...inScope('export const k = (c: object) => SubtleCrypto.prototype.generateKey.call(c);\n'),
+            errors: [ambient('SubtleCrypto', 'random')],
+        },
+        {
+            ...inScope("import {webcrypto} from 'node:crypto';\nvoid webcrypto;\n"),
+            errors: [ambient('webcrypto', 'random')],
+        },
+        {
+            ...inScope(
+                "import * as c from 'crypto';\nexport const k = () => c.generateKeyPairSync('ed25519');\n",
+            ),
+            errors: [ambient('c.generateKeyPairSync', 'random')],
+        },
+        {
+            ...inScope("export const u = () => URL.createObjectURL(new Blob(['']));\n"),
+            errors: [ambient('URL.createObjectURL', 'random')],
+        },
+        {
+            ...inScope("export const u = () => globalThis.URL['createObjectURL'](new Blob(['']));\n"),
+            errors: [ambient('URL.createObjectURL', 'random')],
+        },
+        {...inScope('export const U = URL;\n'), errors: [aliased('URL', 'random')]},
+        {
+            ...inScope("export const u = (k: 'createObjectURL') => URL[k];\n"),
+            errors: [aliased('URL', 'random')],
+        },
+        {
+            ...inScope('export const s = () => AbortSignal.timeout(10);\n'),
+            errors: [ambient('AbortSignal.timeout', 'timer')],
+        },
+        {
+            ...inScope('export const b = () => Buffer.allocUnsafe(8);\n'),
+            errors: [ambient('Buffer.allocUnsafe', 'memory')],
+        },
+        {
+            ...inScope('export const b = () => Buffer.allocUnsafeSlow(8);\n'),
+            errors: [ambient('Buffer.allocUnsafeSlow', 'memory')],
+        },
+        {
+            ...inScope('export const n = () => navigator.hardwareConcurrency;\n'),
+            errors: [ambient('navigator', 'host')],
+        },
         // {scope: 'all'}: a module with no step of its own is judged too.
         {
             ...outOfScope("import * as fs from 'fs';\nvoid fs;\n"),
@@ -253,6 +342,8 @@ ruleTester.run('no-escape-hatch (ADN0512)', noEscapeHatch, {
         inScope(
             "export class K { constructor(readonly n: number) {} }\nexport const o = {constructor: 1};\nexport type C = 'constructor';\nexport const it = Symbol.iterator;\nexport const s = Symbol('x');\n",
         ),
+        // DEC-156: `module.exports` and `typeof module` are no hatch.
+        inScope("module.exports.n = 1;\nexport const cjs = typeof module !== 'undefined';\n"),
     ],
     invalid: [
         {...inScope("export const v = eval('1');\n"), errors: [hatch('eval')]},
@@ -349,6 +440,19 @@ ruleTester.run('no-escape-hatch (ADN0512)', noEscapeHatch, {
         {...inScope("export const m = require('file:///tmp/m.js');\n"), errors: [hatch('url')]},
         {...inScope("import m = require('blob:nodedata:1');\nvoid m;\n"), errors: [hatch('url')]},
         {...inScope("import 'DATA:text/javascript,1';\n"), errors: [hatch('url')]},
+        // DEC-156 (Hence REVIEW-43 finding 1): CommonJS's module system, reached from `module`, compiles text as code.
+        {
+            ...inScope(
+                "const proto = Object.getPrototypeOf(module);\nexport const run = (t: string) => proto._compile.call(Object.create(proto), t, 'x.cjs');\n",
+            ),
+            errors: [hatch('cjsModule')],
+        },
+        {
+            ...inScope("export const c = (t: string) => module._compile(t, 'x.cjs');\n"),
+            errors: [hatch('cjsModule')],
+        },
+        {...inScope("export const c = (k: '_compile') => module[k];\n"), errors: [hatch('cjsModule')]},
+        {...inScope('export const m = module;\n'), errors: [hatch('cjsModule')]},
     ],
 });
 

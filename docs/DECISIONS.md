@@ -2567,3 +2567,32 @@ The operand helpers (`toOperand`, the own-property reader, `render`) moved from 
 **Not established.** An argument the rule cannot read that is `undefined` at run time (`f.format(maybe)`) is not seen; a runner should pin `format` to refuse no instant (Hence's child does).
 
 **Verified.** `addons/eslint/effects.test.ts`: twenty cases, each failing on the rule before this; one valid case with a formatter given its instant, `supportedLocalesOf`, `Intl.NumberFormat`, `Temporal.PlainDate` and `Date.prototype`.
+
+## DEC-155 — `no-ambient-effect` reads the clock and chance through events, performance entries, `File`, Web Crypto, `URL.createObjectURL`, `AbortSignal.timeout`, `Buffer.allocUnsafe` and `navigator`
+**Status:** ACCEPTED (Hence lane FIX-43-ADORN, 2026-12-09; Hence DEC-448, for Hence REVIEW-43 finding 3) · **BUILT** · unreleased
+
+**Context.** The rule listed `performance` as the clock and `crypto`'s named draws as chance. `new Event('x').timeStamp` and `new PerformanceMark('x').startTime` read the clock `performance.now()` reads; `crypto.subtle.generateKey(…)` drew a key; `URL.createObjectURL(blob)` gave a fresh random id. All four passed. A sweep of Node 22's globals found more: `CustomEvent`, `MessageEvent` (an event's `timeStamp`), `PerformanceEntry`, `PerformanceMeasure`, `PerformanceObserver(EntryList)`, `PerformanceResourceTiming`, `Performance` (its prototype's `now`), `File` (a `File` made with no `lastModified` is stamped with the current time), `Crypto` and `SubtleCrypto` (their prototypes' draws), `AbortSignal.timeout` (a timer), `Buffer.allocUnsafe`/`allocUnsafeSlow` (memory as it was left: most buffers were not zero in Node 22.23.5) and `navigator` (processor count, platform, language).
+
+**Decision.**
+1. The globals `Event`, `CustomEvent`, `MessageEvent`, `Performance`, `PerformanceEntry`, `PerformanceMark`, `PerformanceMeasure`, `PerformanceObserver`, `PerformanceObserverEntryList`, `PerformanceResourceTiming` and `File` are the clock wherever used; `Crypto` and `SubtleCrypto` are a random source; `navigator` and `Navigator` are the host.
+2. `subtle` and `webcrypto` join `crypto`'s random draws (global and imported), with node's key and prime generation (`generateKey(Sync)`, `generateKeyPair(Sync)`, `generatePrime(Sync)`).
+3. `URL.createObjectURL` is a random source, `AbortSignal.timeout` a timer, `Buffer.allocUnsafe` and `allocUnsafeSlow` a new channel, uninitialized memory (instead: `Buffer.alloc`). Their other members, `new X()`, `X()` and `instanceof X` are not; used as a value or with a computed member they are aliased.
+
+**Rejected.** Reporting only `crypto.subtle.generateKey` (RSA-OAEP encryption, ECDSA and RSA-PSS signatures draw as well, and the algorithm can be computed); reporting any `.timeStamp` or `.lastModified` read (a step's own records have such fields); allowing `Event` under `instanceof` (an event the code makes still carries the clock).
+
+**Not established.** An event or a `File` the runtime makes for the code (an `AbortController`'s abort event, a `FormData` entry made from a `Blob`) is not seen: a runner should pin `Event#timeStamp` and `File#lastModified` (Hence's child does). Node's `crypto` module has more randomized calls (`publicEncrypt` with OAEP, `sign` with ECDSA) that are not listed. `WeakRef` and `FinalizationRegistry` depend on the collector's timing and are not judged.
+
+**Verified.** `addons/eslint/effects.test.ts`: nineteen cases, each failing on the rule before this; one valid case with `new URL`, `URL.canParse`, `URL.revokeObjectURL`, `instanceof URL`, `AbortSignal.abort()`, `Buffer.from/alloc/isBuffer/byteLength`, `instanceof Buffer` and node's `createHash`.
+
+## DEC-156 — `no-escape-hatch` reports CommonJS's `module` other than `module.exports`
+**Status:** ACCEPTED (Hence lane FIX-43-ADORN, 2026-12-09; Hence DEC-447, for Hence REVIEW-43 finding 1) · **BUILT** · unreleased
+
+**Context.** The rule judged `module.require` and `module.constructor` only. In a CommonJS file, `Object.getPrototypeOf(module)._compile.call(m, text, name)` compiled a string built from pieces as a module; `--disallow-code-generation-from-strings` governs `eval` and `Function`, not Node's CommonJS compiler. In Hence's run image it wrote a forged `held` verdict.
+
+**Decision.** `module` read other than as `module.exports` (or under `typeof`) is the new `cjsModule` hatch: a member such as `_compile`, a computed member, or `module` as a value.
+
+**Rejected.** Reporting every `module` (`module.exports = …` is how a CommonJS file exports); judging sloppy-mode `this` here (a CommonJS file's plain function gets the global object as `this`; whether a file runs as CommonJS depends on its extension and the nearest package.json, which a rule does not read; a runner that loads untrusted code refuses CommonJS, as Hence's does).
+
+**Not established.** That the module system is reached by no other name.
+
+**Verified.** `addons/eslint/effects.test.ts`: four cases (the review's `_compile` route, `module._compile`, `module[k]`, `module` as a value), each failing on the rule before this; `module.exports.n` and `typeof module` are not reported.

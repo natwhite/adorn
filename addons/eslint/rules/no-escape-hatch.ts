@@ -23,6 +23,12 @@
  * the files linted. Any specifier with a URL scheme other than `node:` is reported, in an import, a re-export,
  * `import x = require()` or `require('<literal>')`. What a relative or package specifier resolves to is not judged
  * here: a runner that must hold its code to the files it linted checks that where it loads them.
+ *
+ * CommonJS's `module` object is a hatch other than as `module.exports` (DEC-156; Hence REVIEW-43 finding 1): its
+ * prototype is the module system's, and `Object.getPrototypeOf(module)._compile(text, name)` runs text as code, which
+ * `--disallow-code-generation-from-strings` does not stop. A CommonJS file also runs in sloppy mode, where a plain
+ * function's `this` is the global object; that is not judged here (a runner that loads untrusted code refuses
+ * CommonJS).
  */
 
 import type {TSESTree} from '@typescript-eslint/utils';
@@ -49,6 +55,8 @@ export const HATCHES = {
     url: 'a module named by a URL (`data:`, `http:`, `https:`, `blob:`, `file:` and the like), whose text the lint never reads',
     vm: 'the `vm` module',
     module: "the `module` module's `createRequire`",
+    cjsModule:
+        "CommonJS's `module` object other than `module.exports`, whose module system compiles text as code (`_compile`)",
     native: 'native code (an addon, `process.dlopen`, `process.binding`)',
     wasm: '`WebAssembly`',
     globalComputed: 'computed access to the global object',
@@ -154,8 +162,12 @@ export const noEscapeHatch = createRule<ScopeOptions, 'hatch'>({
                     case 'module': {
                         const m = memberOf(node);
                         const prop = m ? staticProperty(m) : null;
-                        if (prop === 'require' || prop === 'constructor') hatch(m!, 'require');
-                        return;
+                        if (prop === 'require' || prop === 'constructor') return hatch(m!, 'require');
+                        // DEC-156: CommonJS's `module` other than `module.exports` reaches the module system, whose
+                        // `_compile` runs text as code (`Object.getPrototypeOf(module)._compile`).
+                        if (prop === 'exports') return;
+                        if (p && p.type === 'UnaryExpression' && p.operator === 'typeof') return;
+                        return hatch(m ?? node, 'cjsModule');
                     }
                     case 'process': {
                         const m = memberOf(node);
