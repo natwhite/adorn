@@ -48,6 +48,7 @@ describe('the settings lock (Hence DEC-417)', () => {
             ['setEnforcementMode', () => setEnforcementMode('production')],
             ['setAssertEnforcement', () => setAssertEnforcement(false)],
             ['setDefaultTrust', () => setDefaultTrust('assert')],
+            // adorn-allow: the call is refused by the lock, which is what this checks; the guard stays on
             ['disableGuardEnforcement', () => disableGuardEnforcement({confirm: true, reason: 'a test'})],
             ['enableGuardEnforcement', () => enableGuardEnforcement()],
             ['setViolationPolicy', () => setViolationPolicy('warn')],
