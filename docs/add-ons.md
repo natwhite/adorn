@@ -1,4 +1,4 @@
-# Add-ons — `adorn/otel`, `adorn/test`, `adorn/eslint` and `adorn/effects`
+# Add-ons — `adorn/otel`, `adorn/test`, `adorn/eslint`, `adorn/effects` and `adorn/record`
 
 [← README](../README.md) · [Decorators & contracts](decorators.md) · [Schemas & projections](schemas.md) · [Functional API](functional-api.md) · [Observability & privacy](observability.md)
 
@@ -274,3 +274,44 @@ save(nodeCapabilities({files: {root: process.cwd()}})); // passes
   empty one. A bag must come from `capabilities()` or `nodeCapabilities()`: a plain object is not recognised. A bag
   reached through a closure, a module variable, a getter, a WeakMap or a private `#field` is not seen either; the
   search of the arguments and `this` stops after 100,000 objects and then fails the call rather than guess.
+
+## `adorn/record` — a run's record and its replay
+
+A diagnostic record of one run, and a replay that runs the code again against it (DEC-145 to DEC-147, written for Hence's
+Adorn arm). The record holds values in the clear: it is for runs on synthetic data. A run on real data would need
+redaction, which this add-on does not do.
+
+- **`recordRun({bags, run, build, out})`**, the trusted bootstrap. It pins the enforcement mode (`'development'`) and the
+  violation policy (`'throw'`), installs a recorder, makes a recording files bag per entry of `bags`, calls `run(bags)`
+  (its number is the exit code; a throw is 1), and writes the record to `out` after the run, outside every recorded bag.
+- **`createRecorder()`** and the core seam it implements, `setCallRecorder` in `adorn/observe` (DEC-145). Once
+  installed, every `contract()` call reports its arguments before the first band, each band's verdict (held or failed,
+  and how many clauses), each effects violation where the guard met it, and one terminal outcome after the last band.
+  The value-free observation sink is unchanged and still sees no arguments. The decorator weave does not report.
+- **`recordingCapabilities(inner, recorder, {bag, roles})`** (DEC-146): a bag that records every use of `files`,
+  `clock`, `randomness`, `environment` and `observability`, and refuses to wrap any other member. A `files` probe the
+  frame's own guard makes is marked `origin: 'guard'`.
+- **`replay({record, run, mode, build})`** (DEC-147): runs `run` with bags that answer from the record and perform no
+  write, then compares the new entries with the recorded ones. Calls are matched under their matched parent by step
+  name; uses by owner call, bag, operation and occurrence. Classes: `ExtraRequest`, `MissingRequest`,
+  `DifferentRequest`, `DifferentEffect`, `Order`, `RecordGap`. A use the record cannot answer stops the run there; what
+  it did not reach is unexamined, never missing. Strict mode (the default) reports the first divergence, lenient all.
+
+```ts
+import {recordRun, replay} from 'adorn/record';
+
+const {exitCode, record} = await recordRun({
+    bags: {io: {root: workDir, roles: {'in/inputs.json': 'input', 'out/outputs.json': 'output'}}},
+    run: bags => main(bags),
+    build: {code: 'sha256:…', entry: 'main.ts', export: 'run'},
+    out: path.join(workDir, 'out', 'adorn', 'record.jsonl'),
+});
+const result = await replay({record, run: bags => main(bags), build: {code: 'sha256:…', entry: 'main.ts', export: 'run'}});
+// result.divergences: [] when the run did again exactly what it recorded.
+```
+
+The format, `hence.adorn-record/0`, is JSON Lines: a `header` (schema, the build identity, the bag manifest), `absent`
+(the nondeterminism sources no bag offers), then `call`, `verdict`, `effect.refused`/`effect.softened`, `return`/`throw`,
+`input`/`output` and `world.read`/`world.write`/`world.probe` entries, and a `summary` (exit code, counts by kind,
+complete or not). There is no wall time or duration in it. `readRecord` refuses a record whose framing is broken (a gap in
+`seq`, no summary, counts that disagree, an incomplete trace): that is never reported as a divergence.

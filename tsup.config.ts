@@ -37,6 +37,8 @@ export default defineConfig({
         'test/index': 'addons/test/index.ts',
         'eslint/index': 'addons/eslint/index.ts',
         'effects/index': 'addons/effects/index.ts',
+        // The run record and its replay (Hence DEC-404 to DEC-406).
+        'record/index': 'addons/record/index.ts',
     },
     outDir: 'dist/esm',
     format: ['esm'],

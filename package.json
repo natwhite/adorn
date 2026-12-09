@@ -81,6 +81,12 @@
       "require": "./dist/addons/effects/index.js",
       "default": "./dist/addons/effects/index.js"
     },
+    "./record": {
+      "types": "./dist/addons/record/index.d.ts",
+      "import": "./dist/esm/record/index.mjs",
+      "require": "./dist/addons/record/index.js",
+      "default": "./dist/addons/record/index.js"
+    },
     "./package.json": "./package.json"
   },
   "bin": {

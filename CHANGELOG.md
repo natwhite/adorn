@@ -8,6 +8,15 @@ All notable changes to this project are documented here. The format is based on
 
 ### Added
 
+- **`adorn/record`** (DEC-145 to DEC-147, for Hence's Adorn arm): `recordRun` (a trusted bootstrap that pins the
+  enforcement mode and policy, records a run and writes `hence.adorn-record/0` after it), `createRecorder`,
+  `recordingCapabilities` (records every use of files, clock, randomness, environment and observability; refuses other
+  members) and `replay` (answers from the record, matches calls under their parents, reports `ExtraRequest`,
+  `MissingRequest`, `DifferentRequest`, `DifferentEffect`, `Order` and `RecordGap`). Values are in the clear: synthetic
+  data only.
+- **The call recorder seam** (DEC-145): `setCallRecorder`, `getCallRecorder` and `guardProbing` in `adorn/observe`. An
+  installed recorder gets each `contract()` call's arguments, every band's verdict, each effects violation and one
+  terminal outcome; the frame marks its own probes of a raw bag. The observation sink is unchanged.
 - **The frame rule** (DEC-139). `contract({effects: [{world, access, scope}]})` and `@Effects([...])` declare a
   step's effect capabilities in Hence's `hence.contract/0` vocabulary; `capabilities({...})` makes the bag a step
   reaches the world through (files, clock, randomness, environment, network, observability). Each use of a bag
