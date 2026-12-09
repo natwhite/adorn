@@ -21,6 +21,9 @@ export type {
 // arguments, every band's outcome, each effects violation and the terminal outcome; `guardProbing` tells a bag that a
 // call it answers is the frame's own probe. `adorn/record` is the recorder built on it.
 export {setCallRecorder, getCallRecorder, guardProbing} from './src/Core/callRecorder';
+// The settings lock (Hence DEC-417): a trusted bootstrap pins the enforcement mode, the violation policy and the other
+// settings before it loads code it does not trust, as it locks the call recorder.
+export {lockSettings, settingsLocked} from './src/Core/lockSettings';
 export type {
     CallRecorder,
     BandOutcome,

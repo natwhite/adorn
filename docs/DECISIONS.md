@@ -2489,3 +2489,20 @@ The operand helpers (`toOperand`, the own-property reader, `render`) moved from 
 **Not established.** Two closures with the same id and description are one contract to the digest. A private field's difference is never seen: it is reported as partly compared, not compared.
 
 **Verified.** `addons/record/hardening.test.ts` (F4, F12 and F13 groups, 6 tests), each failing on `2bec01e`; `record.test.ts` updated for `/1` and `notOffered`. Same full-suite figures as DEC-148.
+
+## DEC-150 — `lockSettings()`: a bootstrap locks the enforcement mode, the violation policy and the other settings before it loads untrusted code
+**Status:** ACCEPTED (Hence lane ADORN-ARM-3, 2026-12-09; Hence DEC-417, for Hence GAP-387 (2)) · **BUILT** · unreleased
+
+**Context.** Hence's Adorn arm runs a realization's code in a child process whose bootstrap pins the enforcement mode (`development`) and the violation policy (`throw`) and locks the call recorder (DEC-148). The code imports `adorn`, so it could still call `setEnforcementMode` or `setViolationPolicy`: a `warn` policy lets a violating call go on, and a changed mode is recorded nowhere. Nothing the lint reports names those setters.
+
+**Decision.**
+1. **`lockSettings()`**, in `adorn/observe` beside `setCallRecorder`, locks Adorn's settings for the rest of the process. There is no unlock; a second call does nothing.
+2. **Covered:** `setEnforcementMode`, `setAssertEnforcement`, `setDefaultTrust`, `disableGuardEnforcement`, `enableGuardEnforcement`, `setViolationPolicy`, `setObservationVerbosity`, `setConfigurationSink`, `resetConfiguration`, `setValueDisclosure`, `resetValueDisclosure` and `setObservationSink`. Each throws a `TypeError` naming the lock.
+3. **Not reached around:** the configuration state is frozen and its process-global slot pinned; the observation sink's binding is read-only (the call-id sequence stays writable); the lock's own flag is read-only and its slot pinned. A write to the registry on `globalThis` throws (ES modules are strict).
+4. **Not covered:** the contract diagnostics switch and sink, the `@Time` sink and the class enumeration switch. None changes a verdict or what a call recorder hears.
+
+**Rejected.** A lint rule reporting the setters (static, and a second path through the registry would stay open); locking each setter separately (a bootstrap would have to know every setting, and miss the next one added); an unlock for tests (a lock that can be undone is not one: tests that lock run in their own file).
+
+**Not established.** That code cannot change behaviour through what is not covered (item 4), or through the realm's intrinsics: this pins Adorn's settings, not the process.
+
+**Verified.** `test/settings-lock.test.ts` (4 tests): the setters work before the lock; after it each covered setter throws by name and the pinned values hold; writes to the configuration state, its sink, the slot, the observation sink and the lock's flag through the registry throw; contracts are still enforced.

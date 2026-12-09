@@ -8,6 +8,9 @@ All notable changes to this project are documented here. The format is based on
 
 ### Added
 
+- **`lockSettings()`** in `adorn/observe` (DEC-150, for Hence GAP-387 (2)): a trusted bootstrap locks the enforcement
+  mode, the violation policy and the other settings for the rest of the process before it loads code it does not trust.
+  Each covered setter then throws, the configuration state is frozen and the observation sink pinned.
 - **A recorded run whose code is in another process** (DEC-148, for Hence REVIEW-40): `remoteRun` (the child's side: a
   recorder that sends what `contract()` reports, and bags whose uses are asked of the host) and `serveRemote` (the
   host's: performs and records each use, and makes the record incomplete on a message it cannot take);

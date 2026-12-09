@@ -130,7 +130,8 @@ export type AssertEnforcement = boolean | 'auto';
  */
 export type ObservationVerbosity = 'normal' | 'detailed';
 
-import {globalSlot} from './singletons';
+import {settingsLocked, refuseIfSettingsLocked} from './settingsGuard';
+import {globalSlot, lockSlot} from './singletons';
 
 const DEFAULT_VERBOSITY: ObservationVerbosity = 'normal';
 
@@ -183,6 +184,7 @@ export function getEnforcementMode(): EnforcementMode {
 
 /** Pin the mode, ignoring `NODE_ENV`. Pass `'auto'` to go back to following the environment. */
 export function setEnforcementMode(mode: EnforcementMode | 'auto'): void {
+    refuseIfSettingsLocked('setEnforcementMode');
     state.mode = mode;
 }
 
@@ -204,6 +206,7 @@ export function shouldEnforce(trust: ContractTrust): boolean {
 
 /** Control whether internal `assert` contracts run. `'auto'` (the default) follows the mode. */
 export function setAssertEnforcement(enabled: AssertEnforcement): void {
+    refuseIfSettingsLocked('setAssertEnforcement');
     state.assert = enabled;
 }
 
@@ -223,6 +226,7 @@ export function getAssertEnforcement(): AssertEnforcement {
  * way here is a deliberate call in application code.
  */
 export function disableGuardEnforcement(options: {confirm: true; reason: string}): void {
+    refuseIfSettingsLocked('disableGuardEnforcement');
     if (
         !options ||
         options.confirm !== true ||
@@ -251,6 +255,7 @@ export function disableGuardEnforcement(options: {confirm: true; reason: string}
 
 /** Undo {@link disableGuardEnforcement}. Silent: turning enforcement back on is never the risk. */
 export function enableGuardEnforcement(): void {
+    refuseIfSettingsLocked('enableGuardEnforcement');
     state.guard = true;
 }
 
@@ -270,6 +275,7 @@ export function isGuardEnforcementEnabled(): boolean {
  * internal classes instead unless that really is what you mean.
  */
 export function setDefaultTrust(trust: ContractTrust): void {
+    refuseIfSettingsLocked('setDefaultTrust');
     state.defaultTrust = trust;
 }
 
@@ -300,6 +306,7 @@ export function resolveTrust(options?: TrustOptions): ContractTrust {
  * behaviour, so a change takes effect immediately.
  */
 export function setObservationVerbosity(verbosity: ObservationVerbosity): void {
+    refuseIfSettingsLocked('setObservationVerbosity');
     if (verbosity !== 'normal' && verbosity !== 'detailed') {
         throw new TypeError(
             `setObservationVerbosity: verbosity must be 'normal' or 'detailed', received ${String(verbosity)}`,
@@ -325,6 +332,7 @@ export function getObservationVerbosity(): ObservationVerbosity {
  * not visibility (DEC-036).
  */
 export function setViolationPolicy(policy: ViolationPolicy): void {
+    refuseIfSettingsLocked('setViolationPolicy');
     state.onViolation = policy;
 }
 
@@ -372,6 +380,7 @@ function describeViolation(violation: unknown): string {
 
 /** Route this module's own warnings somewhere other than `console.warn`. */
 export function setConfigurationSink(next: ((message: string) => void) | null): void {
+    refuseIfSettingsLocked('setConfigurationSink');
     CFG.sink = next;
 }
 
@@ -386,6 +395,21 @@ function emit(message: string): void {
 
 /** Restore every setting to its shipped default. Test support. */
 export function resetConfiguration(): void {
+    refuseIfSettingsLocked('resetConfiguration');
     Object.assign(state, initialState());
     CFG.sink = null;
+}
+
+/**
+ * Freeze the configuration for the rest of the process (Hence DEC-417). Internal to `lockSettings`: the state object is
+ * frozen, the warning sink's binding made read-only and the slot pinned, so neither a setter (each refuses once the
+ * settings are locked) nor a write to the process-global slot changes the mode, the trust, the guard, the policy or the
+ * verbosity.
+ */
+export function freezeConfiguration(): void {
+    if (!settingsLocked()) throw new TypeError('freezeConfiguration: lock the settings first (lockSettings)');
+    Object.freeze(state);
+    Object.defineProperty(CFG, 'sink', {value: CFG.sink, writable: false, configurable: false});
+    Object.freeze(CFG);
+    lockSlot('configuration');
 }

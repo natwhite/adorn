@@ -38,6 +38,7 @@
  */
 
 import type {ConstraintKind, ConstraintParams, SerializedConstraint} from './Descriptor';
+import {settingsLocked, refuseIfSettingsLocked} from './settingsGuard';
 import {globalSlot} from './singletons';
 
 // ---------------------------------------------------------------------------
@@ -373,10 +374,21 @@ export const NOOP_SINK: ObservationSink = Object.freeze({});
 
 /** Route every observation somewhere — an `@adorn/otel` adapter, a JSON logger, a test spy. */
 export function setObservationSink(next: ObservationSink | null): void {
+    refuseIfSettingsLocked('setObservationSink');
     OBS.sink = next || NOOP_SINK;
 }
 
 /** The installed sink, read live by the emitters. Compare against {@link NOOP_SINK} for the fast path. */
 export function getObservationSink(): ObservationSink {
     return OBS.sink || NOOP_SINK;
+}
+
+/**
+ * Pin the installed observation sink for the rest of the process (Hence DEC-417). Internal to `lockSettings`: the
+ * sink's binding is made read-only, so neither `setObservationSink` (which refuses once the settings are locked) nor a
+ * write to the process-global slot replaces it. The call-id sequence stays writable: every call takes the next id.
+ */
+export function pinObservationSink(): void {
+    if (!settingsLocked()) throw new TypeError('pinObservationSink: lock the settings first (lockSettings)');
+    Object.defineProperty(OBS, 'sink', {value: OBS.sink, writable: false, configurable: false});
 }

@@ -36,6 +36,8 @@
  * placeholder), so the placeholder itself does not need to encode it.
  */
 
+import {refuseIfSettingsLocked} from './settingsGuard';
+
 /**
  * Whether adorn may render raw values in its own emissions.
  *
@@ -66,6 +68,7 @@ export const REDACTED = '[REDACTED]';
  * in production — which is why it is off by default and why `@Sensitive` still vetoes it.
  */
 export function setValueDisclosure(mode: ValueDisclosure): void {
+    refuseIfSettingsLocked('setValueDisclosure');
     if (mode !== 'none' && mode !== 'all') {
         throw new TypeError(`setValueDisclosure: mode must be 'none' or 'all', received ${String(mode)}`);
     }
@@ -79,6 +82,7 @@ export function getValueDisclosure(): ValueDisclosure {
 
 /** Restore the shipped default (`'none'`). Test support, mirroring `resetConfiguration`. */
 export function resetValueDisclosure(): void {
+    refuseIfSettingsLocked('resetValueDisclosure');
     disclosure = DEFAULT_DISCLOSURE;
 }
 
