@@ -9,6 +9,7 @@ import {ConstraintDescriptor, localizeRejection, redactInputKeys} from '../../Co
 import {shouldDiscloseValue} from '../../Core/redaction';
 import {evaluatePostconditions, postconditionMessage} from '../../Core/Postconditions';
 import {clauseIdentity} from '../../Core/relations';
+import {monotonicNow} from '../../Core/clock';
 import {evaluatePreconditions, preconditionMessage} from '../../Core/Preconditions';
 import {evaluateEnabledness, enablednessMessage} from '../../Core/Enabledness';
 import {applyViolationPolicy, ContractTrust, ViolationSite} from '../../Core/Configuration';
@@ -354,13 +355,12 @@ export function errorStack(error: unknown): string | undefined {
 }
 
 /**
- * Highest-resolution monotonic clock available, for the `completed` event's `durationMs`. Matches the
- * clock `@Time`/`settle` read (`performance.now()` where available, `Date.now()` otherwise).
+ * Highest-resolution monotonic clock available, for the `completed` event's `durationMs`. The clock `@Time`/`settle`
+ * read: `performance.now()` where available, `Date.now()` otherwise, captured when Adorn loaded (`Core/clock`,
+ * DEC-157).
  */
 export function now(): number {
-    const perf = typeof performance !== 'undefined' ? performance : undefined;
-    if (perf && typeof perf.now === 'function') return perf.now();
-    return Date.now();
+    return monotonicNow();
 }
 
 /**

@@ -17,7 +17,8 @@
  * `lastModified` is stamped with the current time, Web Crypto's `subtle` draws keys, `URL.createObjectURL` a random
  * id, `AbortSignal.timeout` is a timer, `Buffer.allocUnsafe` hands out memory as it was left, and `navigator` names
  * the host. An event or a `File` the runtime makes for the code (an `AbortController`'s abort event, a `FormData`
- * entry) is not seen: a runner that must hold code to its bag also pins those members.
+ * entry) is not seen: a runner that must hold code to its bag also pins those members. `WeakRef` and
+ * `FinalizationRegistry` answer when the garbage collector ran, which differs from run to run (DEC-158).
  * What it does not read: a capability-less channel a library reaches for you, a module imported under a name it does
  * not list, code in other files (scope `all` brings them in), and anything reached by an escape hatch (ADN0512).
  *
@@ -69,6 +70,10 @@ export const CHANNELS = {
     },
     shared: {what: 'shared memory or a thread', instead: NONE + 'no capability gives one'},
     memory: {what: 'uninitialized memory', instead: '`Buffer.alloc`, which fills what it gives'},
+    collector: {
+        what: "the garbage collector's timing",
+        instead: NONE + 'when a value is collected differs from run to run, and no capability gives it',
+    },
     host: {
         what: 'the host process',
         instead:
@@ -132,6 +137,9 @@ const GLOBALS: Readonly<Record<string, ChannelName>> = {
     SharedArrayBuffer: 'shared',
     Atomics: 'shared',
     Worker: 'shared',
+    // DEC-158: `WeakRef#deref` and a `FinalizationRegistry`'s callback answer when the collector ran.
+    WeakRef: 'collector',
+    FinalizationRegistry: 'collector',
 };
 
 /**

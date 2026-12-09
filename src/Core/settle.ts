@@ -37,6 +37,8 @@
  * `require('rxjs')` string literal that already lived in `Time.ts`.
  */
 
+import {monotonicNow} from './clock';
+
 /** How the result was produced, and therefore what "settled" meant for it. Twin of `TimedResultKind`. */
 export type SettleKind = 'sync' | 'promise' | 'observable';
 
@@ -223,11 +225,9 @@ function loadObservable(): any {
 }
 
 /**
- * Highest-resolution monotonic clock available. `performance.now()` is monotonic and sub-millisecond,
- * which matters because plenty of settled work takes under 1ms; `Date.now()` is the wall-clock fallback.
+ * Highest-resolution monotonic clock available, read through the reference `./clock` captured when Adorn loaded
+ * (DEC-157), so a host that pins the global clocks afterwards does not stop Adorn's own timing.
  */
 function now(): number {
-    const perf = typeof performance !== 'undefined' ? performance : undefined;
-    if (perf && typeof perf.now === 'function') return perf.now();
-    return Date.now();
+    return monotonicNow();
 }

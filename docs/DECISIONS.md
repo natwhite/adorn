@@ -2596,3 +2596,29 @@ The operand helpers (`toOperand`, the own-property reader, `render`) moved from 
 **Not established.** That the module system is reached by no other name.
 
 **Verified.** `addons/eslint/effects.test.ts`: four cases (the review's `_compile` route, `module._compile`, `module[k]`, `module` as a value), each failing on the rule before this; `module.exports.n` and `typeof module` are not reported.
+
+## DEC-157 — Adorn's own timing reads a clock captured when Adorn loads
+**Status:** ACCEPTED (Hence lane ADORN-GRADER, 2026-12-09; Hence DEC-455, for Hence GAP-412 (3) and GAP-402 (2)) · **BUILT** · unreleased
+
+**Context.** `settle` (behind `@Time`, `contract()`'s verdicts and the `@adorn/otel` adapter) and the legacy adapters' `completed` event read `performance.now()` (or `Date.now()`) by name at each call. Hence's run child holds the code it runs to its capability bag by pinning the global clocks after Adorn is loaded and before the code is: `performance`, `Date.now` and `new Date()` throw. Looked up per call, Adorn's own timing would throw too, and every contracted call with it.
+
+**Decision.** `src/Core/clock.ts` captures the clock once, when the module loads (`performance.now` bound to `performance`, or `Date.now`), as `monotonicNow`. `settle` and the legacy `now()` read it. Nothing else in Adorn reads the clock by name (`addons/otel`'s sink reads `Date.now`; it is not loaded by such a host).
+
+**Rejected.** Exempting Adorn from the host's pins (the pins are on the realm's prototypes and globals, shared by every module); a setter for Adorn's clock (a setting the code could call, which `lockSettings` would then have to cover); leaving the pins off `performance` (the code could then read the clock through any route that reaches the global object).
+
+**Not established.** A host that replaces `performance` after Adorn loads, to slow or fake Adorn's clock, is not seen: nothing in Adorn relies on it.
+
+**Verified.** `src/Core/clock.test.ts`: with `performance` and `Date.now` made to throw after Adorn loaded, `settle` still reports a `durationMs` and the legacy `now()` a number; it fails on the per-call lookup. Hence's run image: the smoke record and replay with the pins on.
+
+## DEC-158 — `no-ambient-effect` reads the collector's timing through `WeakRef` and `FinalizationRegistry`
+**Status:** ACCEPTED (Hence lane ADORN-GRADER, 2026-12-09; Hence DEC-455, for Hence GAP-412 (2)) · **BUILT** · unreleased
+
+**Context.** `WeakRef#deref` answers whether the collector has run on its target, and a `FinalizationRegistry`'s callback runs when it has; both differ from run to run. DEC-155 left them unjudged.
+
+**Decision.** The globals `WeakRef` and `FinalizationRegistry` are a new channel, `collector` (no capability gives one), wherever used, bare or through `globalThis`.
+
+**Rejected.** Reporting only `deref()` and `register()` (a `WeakRef` passed on is dereferenced where the rule cannot follow it); allowing `instanceof WeakRef` (nothing a step needs).
+
+**Not established.** That no other route reports the collector's timing (a `WeakMap` does not: its entries cannot be enumerated).
+
+**Verified.** `addons/eslint/effects.test.ts`: three cases (`new WeakRef(o).deref()`, `new FinalizationRegistry(…)`, `globalThis.WeakRef`); on the rule before this the suite does not compile (it has no `collector` channel).

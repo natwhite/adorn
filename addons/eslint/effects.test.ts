@@ -316,6 +316,19 @@ ruleTester.run('no-ambient-effect (ADN0511)', noAmbientEffect, {
             ...inScope('export const n = () => navigator.hardwareConcurrency;\n'),
             errors: [ambient('navigator', 'host')],
         },
+        // DEC-158: the collector's timing, through WeakRef and FinalizationRegistry, bare or through globalThis.
+        {
+            ...inScope('export const w = (o: object) => new WeakRef(o).deref();\n'),
+            errors: [ambient('WeakRef', 'collector')],
+        },
+        {
+            ...inScope('export const r = () => new FinalizationRegistry((k: string) => void k);\n'),
+            errors: [ambient('FinalizationRegistry', 'collector')],
+        },
+        {
+            ...inScope('export const W = globalThis.WeakRef;\n'),
+            errors: [ambient('WeakRef', 'collector')],
+        },
         // {scope: 'all'}: a module with no step of its own is judged too.
         {
             ...outOfScope("import * as fs from 'fs';\nvoid fs;\n"),
