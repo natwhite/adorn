@@ -13,6 +13,14 @@
  * a global among these used as a value (aliased, destructured, passed on), whose later uses could not be followed.
  * What it does not read: a capability-less channel a library reaches for you, a module imported under a name it does
  * not list, code in other files (scope `all` brings them in), and anything reached by an escape hatch (ADN0512).
+ *
+ * The clock has more doors than `Date.now` (DEC-154; Hence REVIEW-42 finding 2): `Intl.DateTimeFormat`'s `format()` and
+ * `formatToParts()` given no instant (nothing, `undefined`, or a spread) format the current one; `Date.call()`,
+ * `Date.apply()` and `Date.bind()()` call `Date()`; `new Date(...xs)` reads it when `xs` is empty; `Temporal.Now` is
+ * the clock. A formatter is followed when it is used at once or bound to a `const`; one passed on, destructured or
+ * held in a `let`, `Intl` or `Temporal` as a value, and `Intl.DateTimeFormat` other than made or asked
+ * `supportedLocalesOf`, are reported as aliased. An argument the rule cannot read that is `undefined` when the code runs
+ * (`f.format(maybe)`) is not seen: a runner that must hold code to its bag also pins `format` to refuse no instant.
  */
 
 import type {TSESTree} from '@typescript-eslint/utils';
@@ -22,6 +30,7 @@ import {
     effectsScoped,
     globalName,
     globalReferences,
+    isGlobal,
     memberOf,
     moduleName,
     own,
@@ -109,6 +118,26 @@ const RANDOM_DRAWS = new Set([
     'pseudoRandomBytes',
 ]);
 
+/** `Date`'s own members that read no clock (DEC-154): its function members `call`, `apply` and `bind` call `Date()`. */
+const DATE_STATICS = new Set(['UTC', 'parse', 'prototype', 'length', 'name']);
+
+/** The formatter whose `format()` with no instant reads the clock (DEC-154). */
+const DTF = 'Intl.DateTimeFormat';
+
+const TS_WRAPPERS = new Set([
+    'TSAsExpression',
+    'TSSatisfiesExpression',
+    'TSNonNullExpression',
+    'TSTypeAssertion',
+]);
+
+/** The outermost of `node`'s `as`, `satisfies`, `!` and `<T>` wrappers (the node itself when it has none). */
+function unwrapped(node: TSESTree.Node): TSESTree.Node {
+    let cur = node;
+    while (cur.parent && TS_WRAPPERS.has(cur.parent.type)) cur = cur.parent;
+    return cur;
+}
+
 /** `process` members that are escape hatches (ADN0512 reports them), so they are not reported twice. */
 const PROCESS_NATIVE = new Set(['dlopen', 'binding', '_linkedBinding']);
 const PROCESS: Readonly<Record<string, ChannelName | 'exit'>> = {
@@ -165,6 +194,74 @@ export const noAmbientEffect = createRule<ScopeOptions, MessageIds>({
 
             const fromCrypto = (specifier: string) => moduleName(specifier) === 'crypto';
 
+            /** `undefined` (the global) or `void x`: an argument that gives a formatter no instant. */
+            const isUndefined = (n: TSESTree.Node) =>
+                (n.type === 'Identifier' && n.name === 'undefined' && isGlobal(context, n)) ||
+                (n.type === 'UnaryExpression' && n.operator === 'void');
+
+            /**
+             * A use of a formatter's member (DEC-154): `format` and `formatToParts` called with no instant, with
+             * `undefined` or with a spread (which may be empty) read the clock; either read without a call is a bound
+             * function passed on. A computed member is not followed. `resolvedOptions`, `formatRange` (which needs both
+             * instants) and the rest read no clock.
+             */
+            const formatterMember = (m: TSESTree.MemberExpression) => {
+                const prop = staticProperty(m);
+                if (prop === null) return aliased(m, DTF, 'clock');
+                if (prop !== 'format' && prop !== 'formatToParts') return;
+                const at = unwrapped(m);
+                const call = at.parent;
+                if (call && call.type === 'CallExpression' && call.callee === at) {
+                    const a = call.arguments[0];
+                    if (!a || a.type === 'SpreadElement' || isUndefined(a))
+                        channel(call, `${DTF}#${prop}()`, 'clock');
+                    return;
+                }
+                return aliased(m, `${DTF}#${prop}`, 'clock');
+            };
+
+            /**
+             * A formatter made at `made` (`new Intl.DateTimeFormat(...)` or a call): used at once through a member, or
+             * bound to a `const` whose every use is a member. Anything else (passed on, destructured, a `let`) cannot
+             * be followed.
+             */
+            const formatter = (made: TSESTree.Node) => {
+                const m = memberOf(made);
+                if (m) return formatterMember(m);
+                const at = unwrapped(made);
+                const p = at.parent;
+                if (
+                    p &&
+                    p.type === 'VariableDeclarator' &&
+                    p.init === at &&
+                    p.id.type === 'Identifier' &&
+                    p.parent.type === 'VariableDeclaration' &&
+                    p.parent.kind === 'const'
+                ) {
+                    for (const v of context.sourceCode.getDeclaredVariables(p)) {
+                        for (const ref of v.references) {
+                            if (ref.isWrite()) continue;
+                            const use = memberOf(ref.identifier);
+                            if (use) formatterMember(use);
+                            else aliased(ref.identifier, DTF, 'clock');
+                        }
+                    }
+                    return;
+                }
+                return aliased(made, DTF, 'clock');
+            };
+
+            /** `Intl.DateTimeFormat`, standing at `dtf` (DEC-154). */
+            const dateTimeFormat = (dtf: TSESTree.Node) => {
+                const at = unwrapped(dtf);
+                const p = at.parent;
+                if (p && (p.type === 'NewExpression' || p.type === 'CallExpression') && p.callee === at)
+                    return formatter(p);
+                const m = memberOf(dtf);
+                if (m && staticProperty(m) === 'supportedLocalesOf') return;
+                return aliased(dtf, DTF, 'clock');
+            };
+
             /** A global (or `globalThis.X`) named `name`, standing at `node`. */
             const judge = (name: string, node: TSESTree.Node) => {
                 const fixed = own(GLOBALS, name);
@@ -176,15 +273,29 @@ export const noAmbientEffect = createRule<ScopeOptions, MessageIds>({
                         const p = node.parent;
                         if (p && p.type === 'NewExpression' && p.callee === node) {
                             if (p.arguments.length === 0) channel(p, 'new Date()', 'clock');
+                            // `new Date(...xs)` reads the clock when `xs` is empty (DEC-154).
+                            else if (p.arguments[0].type === 'SpreadElement')
+                                channel(p, 'new Date(...)', 'clock');
                             return;
                         }
                         if (p && p.type === 'CallExpression' && p.callee === node)
                             return channel(p, 'Date()', 'clock');
                         if (p && p.type === 'BinaryExpression' && p.operator === 'instanceof') return;
                         if (m && prop === 'now') return channel(m, 'Date.now', 'clock');
-                        if (m && prop !== null) return; // Date.UTC, Date.parse: no clock
+                        if (m && prop !== null && DATE_STATICS.has(prop)) return; // Date.UTC, Date.parse: no clock
+                        // `Date.call()`, `Date.apply()` and `Date.bind()()` call `Date()`, which reads it (DEC-154).
+                        if (m && prop !== null) return channel(m, `Date.${prop}`, 'clock');
                         return aliased(node, 'Date', 'clock');
                     }
+                    case 'Intl':
+                        // `Intl` as a value or with a computed member can reach `DateTimeFormat` unseen (DEC-154).
+                        if (!m || prop === null) return aliased(node, 'Intl', 'clock');
+                        if (prop === 'DateTimeFormat') return dateTimeFormat(m);
+                        return; // NumberFormat, Collator, ...: no clock
+                    case 'Temporal':
+                        if (!m || prop === null) return aliased(node, 'Temporal', 'clock');
+                        if (prop === 'Now') return channel(m, 'Temporal.Now', 'clock');
+                        return; // Temporal.PlainDate, Temporal.Instant, ...: no clock
                     case 'Math':
                         if (m && prop === 'random') return channel(m, 'Math.random', 'random');
                         if (m && prop !== null) return;

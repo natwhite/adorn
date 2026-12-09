@@ -17,6 +17,12 @@
  * as a value, as `Reflect.get(f, 'constructor')` takes it), and `Symbol` read as a value or with a computed member,
  * or `Symbol.for` read without being called on a key the lint can read. A computed key the lint cannot read on any
  * other object is not followed: the runner that loads untrusted code must also deny code generation from strings.
+ *
+ * A module named by a URL (DEC-153; Hence REVIEW-42 finding 1) is a hatch too: `import x from 'data:text/javascript,…'`
+ * runs text that sits in a string, which no rule parses, and `http:`, `https:`, `blob:` and `file:` name text outside
+ * the files linted. Any specifier with a URL scheme other than `node:` is reported, in an import, a re-export,
+ * `import x = require()` or `require('<literal>')`. What a relative or package specifier resolves to is not judged
+ * here: a runner that must hold its code to the files it linted checks that where it loads them.
  */
 
 import type {TSESTree} from '@typescript-eslint/utils';
@@ -40,6 +46,7 @@ export const HATCHES = {
     constructor: "a function's `constructor` (the `Function` constructor by another name)",
     import: 'a dynamic `import()`',
     require: '`require` with a computed module name, or used as a value',
+    url: 'a module named by a URL (`data:`, `http:`, `https:`, `blob:`, `file:` and the like), whose text the lint never reads',
     vm: 'the `vm` module',
     module: "the `module` module's `createRequire`",
     native: 'native code (an addon, `process.dlopen`, `process.binding`)',
@@ -50,6 +57,9 @@ export const HATCHES = {
     recorder:
         'the run recorder seam (`setCallRecorder`, `getCallRecorder`, `guardProbing` from `adorn/observe`, or `adorn/record`), through which a step could write or hide the record of its own run (Hence DEC-410)',
 } as const;
+
+/** A specifier that starts with a URL scheme (`data:`, `https:`, `blob:`, `file:`, ...; DEC-153). */
+const URL_SCHEME = /^[A-Za-z][A-Za-z0-9+.-]*:/;
 
 /** The members of `adorn/observe` that reach the run recorder seam (Hence DEC-404, DEC-410). */
 const RECORDER_SEAM = new Set(['setCallRecorder', 'getCallRecorder', 'guardProbing']);
@@ -79,7 +89,9 @@ export const noEscapeHatch = createRule<ScopeOptions, 'hatch'>({
 
             const checkModule = (node: TSESTree.Node, specifier: string) => {
                 const name = moduleName(specifier);
-                if (name === 'vm') hatch(node, 'vm');
+                // DEC-153: a URL other than a `node:` built-in names text no lint reads (`data:` carries it inline).
+                if (URL_SCHEME.test(specifier) && !specifier.startsWith('node:')) hatch(node, 'url');
+                else if (name === 'vm') hatch(node, 'vm');
                 else if (name === 'module') hatch(node, 'module');
                 else if (name.endsWith('.node')) hatch(node, 'native');
                 else if (specifier === 'adorn/record') hatch(node, 'recorder');

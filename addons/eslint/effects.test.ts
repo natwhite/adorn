@@ -53,6 +53,18 @@ ruleTester.run('no-ambient-effect (ADN0511)', noAmbientEffect, {
                 'export const call = (fetch: () => number) => fetch();\n' +
                 "import * as path from 'path';\nexport const j = path.join('a', 'b');\n",
         ),
+        // DEC-154: a formatter given the instant it formats, Intl's other services, and Temporal without `Now` read no
+        // clock; `Date.prototype` reads none either.
+        inScope(
+            "const f = new Intl.DateTimeFormat('en-US', {timeZone: 'UTC'});\n" +
+                'export const t = (d: Date) => f.format(d) + f.formatToParts(d).length + f.resolvedOptions().locale;\n' +
+                "export const u = (d: Date) => new Intl.DateTimeFormat('en-US', {timeZone: 'UTC'}).format(d);\n" +
+                "export const v = (d: Date) => Intl.DateTimeFormat('en-US', {timeZone: 'UTC'}).formatToParts(d);\n" +
+                "export const s = Intl.DateTimeFormat.supportedLocalesOf(['en-US']);\n" +
+                "export const n = new Intl.NumberFormat('en-US').format(1);\n" +
+                "export const p = Temporal.PlainDate.from('2020-01-01');\n" +
+                'export const g = Date.prototype.getTime.call(new Date(0));\n',
+        ),
         // No step declared: the same ambient code is not this rule's business.
         outOfScope(
             "import * as fs from 'fs';\nexport const r = () => fs.readFileSync('x', 'utf8') + Date.now() + Math.random();\n",
@@ -129,6 +141,91 @@ ruleTester.run('no-ambient-effect (ADN0511)', noAmbientEffect, {
         {
             ...inScope('const {now} = Date;\nexport const n = now;\n'),
             errors: [aliased('Date', 'clock')],
+        },
+        // DEC-154 (Hence REVIEW-42 finding 2): the clock read through Intl, Temporal and Date's own function members.
+        {
+            ...inScope(
+                "export const t = () => new Intl.DateTimeFormat('en-US', {timeZone: 'UTC'}).format();\n",
+            ),
+            errors: [ambient('Intl.DateTimeFormat#format()', 'clock')],
+        },
+        {
+            ...inScope(
+                "export const t = () => Intl.DateTimeFormat('en-US', {timeZone: 'UTC'}).formatToParts();\n",
+            ),
+            errors: [ambient('Intl.DateTimeFormat#formatToParts()', 'clock')],
+        },
+        {
+            ...inScope(
+                "const f = new Intl.DateTimeFormat('en-US', {timeZone: 'UTC'});\nexport const t = () => f.format();\n",
+            ),
+            errors: [ambient('Intl.DateTimeFormat#format()', 'clock')],
+        },
+        {
+            ...inScope(
+                "const f = new Intl.DateTimeFormat('en-US', {timeZone: 'UTC'});\nexport const t = () => f.format(undefined);\n",
+            ),
+            errors: [ambient('Intl.DateTimeFormat#format()', 'clock')],
+        },
+        {
+            ...inScope(
+                "export const t = (xs: Date[]) => new Intl.DateTimeFormat('en-US', {timeZone: 'UTC'}).format(...xs);\n",
+            ),
+            errors: [ambient('Intl.DateTimeFormat#format()', 'clock')],
+        },
+        {
+            ...inScope(
+                "const f = new Intl.DateTimeFormat('en-US', {timeZone: 'UTC'});\nexport const g = f.format;\n",
+            ),
+            errors: [aliased('Intl.DateTimeFormat#format', 'clock')],
+        },
+        {
+            ...inScope(
+                "const f = new Intl.DateTimeFormat('en-US', {timeZone: 'UTC'});\nexport const g = [f];\n",
+            ),
+            errors: [aliased('Intl.DateTimeFormat', 'clock')],
+        },
+        {
+            ...inScope(
+                "let f = new Intl.DateTimeFormat('en-US', {timeZone: 'UTC'});\nexport const t = () => f;\n",
+            ),
+            errors: [aliased('Intl.DateTimeFormat', 'clock')],
+        },
+        {
+            ...inScope("export const {format} = new Intl.DateTimeFormat('en-US', {timeZone: 'UTC'});\n"),
+            errors: [aliased('Intl.DateTimeFormat', 'clock')],
+        },
+        {
+            ...inScope('export const D = Intl.DateTimeFormat;\n'),
+            errors: [aliased('Intl.DateTimeFormat', 'clock')],
+        },
+        {
+            ...inScope('export const p = Intl.DateTimeFormat.prototype;\n'),
+            errors: [aliased('Intl.DateTimeFormat', 'clock')],
+        },
+        {...inScope('export const I = Intl;\n'), errors: [aliased('Intl', 'clock')]},
+        {
+            ...inScope("export const I = (k: 'DateTimeFormat') => Intl[k];\n"),
+            errors: [aliased('Intl', 'clock')],
+        },
+        {
+            ...inScope('export const t = () => globalThis.Intl.DateTimeFormat().format();\n'),
+            errors: [ambient('Intl.DateTimeFormat#format()', 'clock')],
+        },
+        {
+            ...inScope('export const t = () => Temporal.Now.instant();\n'),
+            errors: [ambient('Temporal.Now', 'clock')],
+        },
+        {...inScope('export const T = Temporal;\n'), errors: [aliased('Temporal', 'clock')]},
+        {...inScope('export const t = () => Date.call(null);\n'), errors: [ambient('Date.call', 'clock')]},
+        {
+            ...inScope('export const t = () => Date.apply(null, []);\n'),
+            errors: [ambient('Date.apply', 'clock')],
+        },
+        {...inScope('export const t = () => Date.bind(null)();\n'), errors: [ambient('Date.bind', 'clock')]},
+        {
+            ...inScope('export const t = (xs: never[]) => new Date(...xs);\n'),
+            errors: [ambient('new Date(...)', 'clock')],
         },
         // {scope: 'all'}: a module with no step of its own is judged too.
         {
@@ -240,6 +337,18 @@ ruleTester.run('no-escape-hatch (ADN0512)', noEscapeHatch, {
             ...inScope("export const k = globalThis.Symbol.for('adorn.singletons.v1');\n"),
             errors: [hatch('registry')],
         },
+        // DEC-153 (Hence REVIEW-42 finding 1): a module named by a URL is text the lint never reads.
+        {
+            ...inScope(
+                'import reach from \'data:text/javascript,export default () => globalThis[Symbol.for("adorn.singletons.v1")]\';\nvoid reach;\n',
+            ),
+            errors: [hatch('url')],
+        },
+        {...inScope("export * from 'https://example.test/m.js';\n"), errors: [hatch('url')]},
+        {...inScope("export {x} from 'http://example.test/m.js';\n"), errors: [hatch('url')]},
+        {...inScope("export const m = require('file:///tmp/m.js');\n"), errors: [hatch('url')]},
+        {...inScope("import m = require('blob:nodedata:1');\nvoid m;\n"), errors: [hatch('url')]},
+        {...inScope("import 'DATA:text/javascript,1';\n"), errors: [hatch('url')]},
     ],
 });
 

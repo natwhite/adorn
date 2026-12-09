@@ -2538,3 +2538,32 @@ The operand helpers (`toOperand`, the own-property reader, `render`) moved from 
 **Not established.** That no other route to the `Function` constructor or the registry is open to a static rule: the rule reports what it names.
 
 **Verified.** `addons/eslint/effects.test.ts`: the review's two lines, `['constructor']`, two destructurings, `Reflect.get`, `Object.getPrototypeOf(async () => 0).constructor`, `Symbol.for` as a value, `Symbol` as a value, `Symbol[k]` and `globalThis.Symbol.for('adorn.…')` reported (each of the 10 fails on the rule before this); a class constructor, an object literal's key, a `'constructor'` type, `Symbol.iterator` and `Symbol('x')` not.
+## DEC-153 — `no-escape-hatch` reports a module named by a URL
+**Status:** ACCEPTED (Hence lane FIX-42-ADORN, 2026-12-09; Hence DEC-432, for Hence REVIEW-42 finding 1) · **BUILT** · unreleased
+
+**Context.** `checkModule` judged a specifier only as `vm`, `module`, a `.node` addon or `adorn/record`. `import reach from 'data:text/javascript,export default () => globalThis[Symbol.for("adorn.singletons.v1")]…'` passed: the text that reaches the registry sits inside a string no rule parses. In Hence's run image it wrote a forged `held` verdict into a record whose lint header said `refusing: 0`. `--disallow-code-generation-from-strings` governs `eval` and `Function`, not module loading.
+
+**Decision.** Any import, re-export, `import x = require()` or `require('<literal>')` whose specifier starts with a URL scheme other than `node:` (`data:`, `http:`, `https:`, `blob:`, `file:`, in any letter case) is the new `url` hatch. What a relative or package specifier resolves to is not judged by the rule: a runner that must hold code to the files it linted checks that where it loads them (Hence's run image does, with a resolve hook).
+
+**Rejected.** Reporting only `data:` (`file:` and `http:` name text outside the files linted just as well); judging relative paths against the lint's `cwd` here (a monorepo's `../shared` is ordinary; the containment is a runner's policy, not the rule's).
+
+**Not established.** That no other way of loading text as a module is open: the rule reads specifiers it can read, and a dynamic `import()` stays its own hatch.
+
+**Verified.** `addons/eslint/effects.test.ts`: six cases (`data:` with the registry text, `https:` re-export-all, `http:` named re-export, `require('file:…')`, `import = require('blob:…')`, upper-case `DATA:`), each failing on the rule before this.
+
+## DEC-154 — `no-ambient-effect` reads the clock through `Intl.DateTimeFormat`, `Temporal.Now` and `Date`'s function members
+**Status:** ACCEPTED (Hence lane FIX-42-ADORN, 2026-12-09; Hence DEC-437, for Hence REVIEW-42 finding 2) · **BUILT** · unreleased
+
+**Context.** The rule listed `Date`, `performance`, `process.hrtime` and timers as the clock. `new Intl.DateTimeFormat('en-US', {…}).format()` with no argument formats the current instant, and passed. So did `Date.call(null)` (any static member of `Date` but `now` was treated as `Date.UTC`), `new Date(...[])`, and `Temporal.Now`.
+
+**Decision.**
+1. `Intl.DateTimeFormat#format` and `#formatToParts` called with no argument, with `undefined`, `void x`, or a spread are the clock. A formatter is followed when it is used at once (`new Intl.DateTimeFormat(…).format(d)`) or bound to a `const` whose every use is a member; passed on, destructured or held in a `let` it is aliased. `format`/`formatToParts` read without a call (a bound function passed on) are aliased.
+2. `Intl` as a value or with a computed member, and `Intl.DateTimeFormat` other than constructed, called or asked `supportedLocalesOf`, are aliased (the clock). `Intl`'s other services read no clock.
+3. `Temporal.Now` is the clock; `Temporal` as a value or with a computed member is aliased; its other members are not.
+4. `Date`'s members other than `UTC`, `parse`, `prototype`, `length` and `name` are the clock (`Date.call`, `.apply`, `.bind`); `new Date(...xs)` is.
+
+**Rejected.** Reporting every `.format()` with no argument on any object (a step's own formatter types would be refused); reporting every use of `Intl.DateTimeFormat` (a step that formats a given date is ordinary).
+
+**Not established.** An argument the rule cannot read that is `undefined` at run time (`f.format(maybe)`) is not seen; a runner should pin `format` to refuse no instant (Hence's child does).
+
+**Verified.** `addons/eslint/effects.test.ts`: twenty cases, each failing on the rule before this; one valid case with a formatter given its instant, `supportedLocalesOf`, `Intl.NumberFormat`, `Temporal.PlainDate` and `Date.prototype`.
