@@ -6,7 +6,8 @@
  * made when the use is asked for (so the record keeps the order of requests) and completed when it settles: what was
  * read or written, its SHA-256, or the error it raised, which is then rethrown unchanged. A `files` probe (`exists`,
  * `locate`, `locateEntry`) is a `world.probe`, marked `origin: 'guard'` when the frame's guard made it to judge a use
- * (`guardProbing` from `adorn/observe`), else `origin: 'program'`.
+ * (`guardProbing` from `adorn/observe`, or the child's word for a use asked for from another process, Hence DEC-410),
+ * else `origin: 'program'`.
  *
  * The bag records; it does not judge. A contracted step handed it still has every use checked by its frame.
  */
@@ -21,7 +22,7 @@ import type {
     ObservabilityCapability,
     RandomnessCapability,
 } from '../../index';
-import {guardProbing} from '../../observe';
+import {probingNow} from './probing';
 import {encode, encodeError} from './encode';
 import type {EntryKind, Recorder, RecordEntry} from './recorder';
 import {sha256} from './recorder';
@@ -127,7 +128,7 @@ export function recordingCapabilities(
         const writeKind = (p: string): EntryKind =>
             roles[rolePath(p)] === 'output' ? 'output' : 'world.write';
         const probe = <T>(op: 'exists' | 'locate' | 'locateEntry', p: string, run: () => T): T => {
-            const judging = guardProbing();
+            const judging = probingNow();
             return sync(
                 'world.probe',
                 {

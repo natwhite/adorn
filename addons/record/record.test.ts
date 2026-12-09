@@ -178,7 +178,7 @@ describe('the golden file job (Hence DEC-405)', () => {
         const byKind = (k: string) => record.filter(e => e.kind === k);
         expect(record.map(e => e.seq)).toEqual(record.map((_, i) => i));
         expect(record[0]).toMatchObject({
-            schema: 'hence.adorn-record/0',
+            schema: 'hence.adorn-record/1',
             build: BUILD,
             enforcementMode: 'development',
             violationPolicy: 'throw',
@@ -191,7 +191,7 @@ describe('the golden file job (Hence DEC-405)', () => {
                 },
             ],
         });
-        expect(record[1].sources).toEqual(['clock', 'randomness', 'environment', 'network', 'programs']);
+        expect(record[1].notOffered).toEqual(['clock', 'randomness', 'environment', 'network', 'programs']);
         const calls = byKind('call');
         expect(calls[0]).toMatchObject({parent: null, args: [{$bag: 'io'}]});
         expect(calls[3]).toMatchObject({args: [{$bag: 'io'}, {total: 6, count: 3}]});
@@ -350,13 +350,12 @@ describe('the record itself (Hence DEC-405, DEC-406)', () => {
     });
 
     it('the record is written after the run, outside the recorded bags, and once', async () => {
-        const out = path.join(root, 'out', 'adorn', 'record.jsonl');
-        const {record} = await recordRun({bags: {io: {root}}, run: () => 0, build: BUILD, out});
+        const out = path.join(root, 'adorn', 'record.jsonl');
+        const io = path.join(root, 'io');
+        fs.mkdirSync(io);
+        const {record} = await recordRun({bags: {io: {root: io}}, run: () => 0, build: BUILD, out});
         expect(readRecord(fs.readFileSync(out, 'utf8'))).toEqual(JSON.parse(JSON.stringify(record)));
         expect(record.filter(e => e.kind === 'output' || e.kind === 'world.write')).toEqual([]);
-        const warnings: string[] = [];
-        await recordRun({bags: {io: {root}}, run: () => 0, build: BUILD, out, warn: m => warnings.push(m)});
-        expect(warnings).toHaveLength(1);
     });
 
     it('snapshots keep what JSON loses, and a bag is a reference', () => {

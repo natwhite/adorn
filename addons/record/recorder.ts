@@ -7,8 +7,8 @@
  * | kind | holds |
  * | --- | --- |
  * | `header` | `schema`, the caller's `build` identity and other header fields, and the bag manifest (`bags`) |
- * | `absent` | the nondeterminism sources no bag offers (`clock`, `randomness`, `environment`, `network`, `programs`) |
- * | `call` | a `contract()` call: `call` (its id), `parent` (the enclosing call's id or `null`), `step`, `args` |
+ * | `absent` | `notOffered`: the nondeterminism sources no bag offers (`clock`, `randomness`, `environment`, `network`, `programs`) |
+ * | `call` | a `contract()` call: `call` (its id), `parent` (the enclosing call's id or `null`), `step`, `args`, `contract` |
  * | `verdict` | one band evaluated: `band`, `clauses`, `held`, and `failed` (value-free facts) or `uses` (effects) |
  * | `effect.refused` / `effect.softened` | an effects violation where the guard met it, refused or let through |
  * | `return` / `throw` | the call's one terminal outcome after its last band: `value` or `error` |
@@ -18,15 +18,48 @@
  * | `summary` | `exitCode`, `counts` by kind, `complete`, and `error` when the run ended by a throw |
  *
  * Every entry after `absent` carries `call`: the call that was current when it was made, or `null` (the bootstrap).
+ *
+ * Format `/1` (Hence DEC-411) differs from `/0` in two places:
+ * - a `call` carries `contract`, `sha256:` over the canonical JSON of the step's `contractSnapshot`, or `null`
+ *   when the seam did not say which contract the call ran under. A replay compares it (`DifferentContract`).
+ * - `absent` names its list `notOffered`: it says which sources no bag offers, which is all a recorder can know.
+ *   Whether the code reached one some other way (a global clock, `Math.random`, `process.env`) is not in it: that is
+ *   the static check's, which a trusted runner states in the header.
  */
 
 import {AsyncLocalStorage} from 'async_hooks';
 import * as crypto from 'crypto';
+import {contractSnapshot} from '../../introspection';
 import type {BandOutcome, CallOutcome, CallRecorder, RecordedEffect} from '../../observe';
 import {canonical, encode, encodeError, type Json} from './encode';
 
+/** The earlier format, whose calls carry no contract: read as not a record of this version (Hence DEC-411). */
+const RECORD_SCHEMA_0 = 'hence.adorn-record/0';
+
+const digests = new WeakMap<object, string>();
+
+/**
+ * The identity of the contract a `contract()` function enforces (Hence DEC-411): `sha256:` over the canonical JSON of
+ * its `contractSnapshot`. A clause given as a closure is in the snapshot only as being one (with its id and
+ * description), so two closures that differ in what they check have one identity. `null` when there is no function,
+ * or it has no contract the snapshot can read.
+ */
+export function contractDigest(fn: unknown): string | null {
+    if (typeof fn !== 'function') return null;
+    const known = digests.get(fn);
+    if (known !== undefined) return known;
+    let digest: string;
+    try {
+        digest = `sha256:${sha256(canonical(JSON.parse(JSON.stringify(contractSnapshot(fn)))))}`;
+    } catch {
+        return null;
+    }
+    digests.set(fn, digest);
+    return digest;
+}
+
 /** The record format's name. */
-export const RECORD_SCHEMA = 'hence.adorn-record/0';
+export const RECORD_SCHEMA = 'hence.adorn-record/1';
 
 /** The nondeterminism sources whose absence a record states. */
 export const NONDETERMINISM_SOURCES = ['clock', 'randomness', 'environment', 'network', 'programs'] as const;
@@ -89,6 +122,11 @@ export interface Recorder extends CallRecorder {
     current(): number | null;
     /** Add a world entry, owned by the current call. Returns it, so an async use can complete it when it settles. */
     world(kind: EntryKind, fields: Record<string, unknown>): RecordEntry;
+    /**
+     * Add an entry made in another process (Hence DEC-410): `call`, `verdict`, `effect.*`, `return` or `throw`, with its
+     * fields as that process encoded them (`call` included). The framing kinds are refused: only {@link finish} makes them.
+     */
+    append(kind: EntryKind, fields: Record<string, unknown>): RecordEntry;
     /** Register a bag the recording bag made, for the manifest and for `$bag` references. */
     registerBag(bag: object, manifest: BagManifest): void;
     /** The id given to `bag`, if this recorder made it. */
@@ -126,7 +164,13 @@ export function createRecorder(options: RecorderOptions = {}): Recorder {
     const snapshot = (value: unknown): Json => encode(value, b => bagIds.get(b));
     return {
         enter(call) {
-            add('call', {call: call.callId, parent: current(), step: call.name, args: snapshot(call.args)});
+            add('call', {
+                call: call.callId,
+                parent: current(),
+                step: call.name,
+                args: snapshot(call.args),
+                contract: contractDigest(call.contract),
+            });
         },
         within(callId, run) {
             return store.run(callId, run);
@@ -159,6 +203,11 @@ export function createRecorder(options: RecorderOptions = {}): Recorder {
         world(kind, fields) {
             return add(kind, {call: current(), ...fields});
         },
+        append(kind, fields) {
+            if (kind === 'header' || kind === 'absent' || kind === 'summary' || !ENTRY_KINDS.includes(kind))
+                throw new TypeError(`record: an entry of kind ${String(kind)} cannot be appended`);
+            return add(kind, {...fields});
+        },
         registerBag(bag, manifest) {
             if (bags.some(b => b.id === manifest.id))
                 throw new TypeError(`record: two bags are named '${manifest.id}'`);
@@ -183,7 +232,7 @@ export function createRecorder(options: RecorderOptions = {}): Recorder {
             const absent: RecordEntry = {
                 seq: 1,
                 kind: 'absent',
-                sources: NONDETERMINISM_SOURCES.filter(s => !offered.has(s)),
+                notOffered: NONDETERMINISM_SOURCES.filter(s => !offered.has(s)),
             };
             finished = true;
             const all = [header, absent, ...entries];
@@ -241,6 +290,10 @@ export function readRecord(text: string): RecordEntry[] {
             throw new RecordInvalid(`entry ${i} has the unknown kind ${JSON.stringify(e.kind)}`);
     });
     const header = entries[0];
+    if (header.kind === 'header' && header.schema === RECORD_SCHEMA_0)
+        throw new RecordInvalid(
+            `the record is ${RECORD_SCHEMA_0}, made before a call carried its step's contract; record the run again for ${RECORD_SCHEMA}`,
+        );
     if (header.kind !== 'header' || header.schema !== RECORD_SCHEMA)
         throw new RecordInvalid(`the first entry is not a ${RECORD_SCHEMA} header`);
     if (entries[1].kind !== 'absent') throw new RecordInvalid('the second entry is not absent');

@@ -2453,3 +2453,39 @@ The operand helpers (`toOperand`, the own-property reader, `render`) moved from 
 **Not established.** Order is reported per inversion of matched entries, not as a minimal edit script. Matching repeated identical uses with no distinguishing site is first-in-first-out. Only adorn's own records are compared; agreement with another recorder's format is the caller's projection.
 
 **Verified.** `addons/record/record.test.ts`: the golden job replayed with its folder deleted gives no divergence, serves every probe, input and output, and writes nothing; a guard denial and an I/O error replay with no divergence; planted changes give, in strict mode, `DifferentEffect` (an output byte), `ExtraRequest` (an inserted call), `MissingRequest` (a deleted call), `Order` (two calls swapped), `DifferentRequest` (another path) and `RecordGap` (a second read); lenient reports both of two nonterminal changes; a truncated record and a different build are refused. Same full-suite figures as DEC-145.
+## DEC-148 — A recorded run whose code is in another process: the record file opened first, uses recorded by the host, the recorder seam locked and linted
+**Status:** ACCEPTED (Hence lane FIX-40-ADORN, 2026-12-08; Hence DEC-410, for Hence REVIEW-40 findings 1 and 2) · **BUILT** · unreleased · amends DEC-145 and DEC-146
+
+**Context.** Hence REVIEW-40 forged the Adorn arm's record from inside the run, twice: the code wrote the record file before the bootstrap did (whose `wx` write then failed on standard error only), and it reached the installed recorder through the process-global registry with no import, adding a step that never ran and hiding one that did. A strict replay found no divergence. While the bootstrap and the code share one process, nothing the bootstrap does is out of the code's reach.
+
+**Decision.**
+1. **The record file is the bootstrap's.** `openRecordFile` opens it exclusively before anything of the run is loaded; a file already there refuses the run (`RecordRefused`) and is left as it was. `recordRun` also refuses an `out` under a bag's root. The record is written through the descriptor opened first, and a failure to write it throws instead of warning: a warning on standard error is lost when the run passes.
+2. **The code in another process.** `remoteRun(channel)` is the child's side: a call recorder that sends what `contract()` reports, and bags whose every use is asked of the host. `serveRemote({recorder, bags})` is the host's: it performs each use on its own recording (or replaying) bags as the child's current call, records it, and answers; it checks every message's shape, and one it cannot take (a use by a call never entered, a step settled that never ran, a malformed message) is a recorder fault, so the record is not complete. The transport is the caller's. `startRecording` and `startReplay` are the bootstrap and the replay without the run, for that host.
+3. **The seam can be locked.** `setCallRecorder(recorder, {lock: true})` makes the slot's binding, and the registry's, read-only for the process; a later `setCallRecorder` or a write to the registry throws. A bootstrap locks before it loads the code.
+4. **The seam is an escape hatch.** `no-escape-hatch` (ADN0512) reports importing `setCallRecorder`, `getCallRecorder` or `guardProbing` from `adorn/observe`, the whole of `adorn/observe` (a namespace, `export *`, `require`), and anything of `adorn/record`.
+5. **A bag spec may reach only its roles** (`onlyRoles`): any other path is refused with `EACCES`, recorded.
+6. **What stays the child's word.** A call, a verdict, an effects violation and an outcome are reported where the contract runs: in the child. Locking stops code removing or replacing the recorder, not calling it; only the static check (item 4 and the registry rule) stands between code that reaches it and a forged verdict. The world uses, the record file and its framing are the host's.
+
+**Rejected.** Keeping the in-process bootstrap and adding a hash chain (the forger runs before the chain is closed); checking the caller of `enter` by stack (`Error.prepareStackTrace` is the code's to replace); freezing the realm's intrinsics in the child (a large surface, and not this library's to own); a host that re-derives verdicts (it would have to run the code).
+
+**Not established.** That no static pattern escapes the lint: it is a static check of the files linted. The child's process isolation (Node's permission model, an empty environment) is the caller's, and is Hence's (Hence DEC-412).
+
+**Verified.** `addons/record/hardening.test.ts` (F1 and F1/F2 groups, 7 tests), `test/call-recorder-lock.test.ts` (2), seven new `no-escape-hatch` cases and three valid ones in `addons/eslint/effects.test.ts`. Every new test fails on `2bec01e` (Hence `docs/lanes/fix-40-adorn/adorn-tests-on-2bec01e.txt`). Full suite after: 132 suites, 3,180 tests passed; typecheck exit 0; `eslint .` 0 errors, 286 warnings (as before); `lint:contracts` exit 0.
+
+## DEC-149 — The record carries each step's contract, and the replayer compares it; `absent` says what it lists; snapshots read by descriptor; format `hence.adorn-record/1`
+**Status:** ACCEPTED (Hence lane FIX-40-ADORN, 2026-12-08; Hence DEC-411, for Hence REVIEW-40 findings 4, 12 and 13) · **BUILT** · unreleased · amends DEC-146 and DEC-147
+
+**Context.** REVIEW-40 replayed a record against code whose write step declared every access to every file instead of a write of one file: no divergence, since a verdict is compared by its counts and outcome and a call by its arguments. It also read that `absent` claimed sources unused that were only not offered, and that a snapshot kept an instance's own enumerable string keys only, running any own getter.
+
+**Decision.**
+1. **The seam says which contract.** `enter` gets `contract`, the `contract()` function called. The recorder writes `contract`: `sha256:` over the canonical JSON of its `contractSnapshot`, or `null`.
+2. **`DifferentContract`**, a seventh divergence class: a matched call whose contract digest differs. A clause given as a closure is in the snapshot only as being one, so two closures that check different things are not told apart.
+3. **`absent` names its list `notOffered`**: the sources no bag offers, which is all a recorder knows. Whether the code reached one otherwise is a static check's, stated by the runner.
+4. **Snapshots read by descriptor.** Own enumerable members keyed by a symbol are kept (`symbols`); an accessor is written `{$accessor: 'get'}` and never run; a class instance carries `opaque` (its private fields cannot be read) and the names of its inherited accessors. A replay lists a match of such entries in `partlyCompared`.
+5. **Format `hence.adorn-record/1`.** `readRecord` refuses a `/0` record with words saying it was made before calls carried their contract.
+
+**Rejected.** Counting a contract change as `DifferentEffect` (it is not an outcome; a reader of M4 could not tell them apart); storing the whole snapshot in every call (a digest per call is enough to tell; the snapshot is the code's, read again); running getters to compare them (the snapshot would act); reading `/0` records with every contract unknown (each call would be a divergence or none, both wrong).
+
+**Not established.** Two closures with the same id and description are one contract to the digest. A private field's difference is never seen: it is reported as partly compared, not compared.
+
+**Verified.** `addons/record/hardening.test.ts` (F4, F12 and F13 groups, 6 tests), each failing on `2bec01e`; `record.test.ts` updated for `/1` and `notOffered`. Same full-suite figures as DEC-148.

@@ -38,13 +38,14 @@ describe('adorn/record stays out of core (DEC-044, Hence DEC-405)', () => {
         expect(files.filter(f => /['"](node:)?async_hooks['"]/.test(fs.readFileSync(f, 'utf8')))).toEqual([]);
     });
 
-    it("the add-on's production code reaches adorn only through the root, adorn/observe and adorn/effects", () => {
+    it("the add-on's production code reaches adorn only through the root, adorn/observe, adorn/introspection and adorn/effects", () => {
         for (const f of walk(__dirname).filter(x => !x.endsWith('.test.ts'))) {
             const imports = [...fs.readFileSync(f, 'utf8').matchAll(/from\s+'([^']+)'/g)].map(m => m[1]);
             for (const i of imports.filter(x => x.startsWith('.'))) {
-                expect(['../../index', '../../observe', '../effects'].includes(i) || i.startsWith('./')).toBe(
-                    true,
-                );
+                expect(
+                    ['../../index', '../../observe', '../../introspection', '../effects'].includes(i) ||
+                        i.startsWith('./'),
+                ).toBe(true);
             }
         }
     });

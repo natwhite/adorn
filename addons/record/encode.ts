@@ -6,6 +6,11 @@
  * `$`, and a plain object that has a key starting with `$` is itself wrapped (`{"$object": {...}}`), so the two never
  * collide. A capability bag is written as a reference (`{"$bag": "<id>"}`), never by its members. A cycle is written as
  * the path it returns to. Nothing here throws: a value that cannot be read is written as `{"$unreadable": "<why>"}`.
+ *
+ * An object's own enumerable members are read by descriptor (Hence DEC-411): members keyed by a symbol are kept (in
+ * `symbols`), and an accessor is written as `{"$accessor": "get"}` and never run. A class instance is
+ * `{"$instance": <class>, fields, symbols?, accessors?, opaque}`: its private fields cannot be read and its inherited
+ * accessors are named, not run, and `opaque` says so, so a replay reports a match of instances as partly compared.
  */
 
 /**
@@ -34,6 +39,35 @@ function errorFacts(error: unknown): {[key: string]: Json} {
         return out;
     }
     return {name: 'non-error', message: String(error)};
+}
+
+/** What an accessor member has: `get`, `set` or `get,set`. */
+function accessorKind(d: PropertyDescriptor): string {
+    return [d.get ? 'get' : '', d.set ? 'set' : ''].filter(Boolean).join(',') || 'none';
+}
+
+/** The names of the accessors a prototype chain defines, below `Object.prototype`, sorted; none is run. */
+function inheritedAccessors(proto: object): Json[] {
+    const names = new Set<string>();
+    for (let p: object | null = proto; p !== null && p !== Object.prototype; p = Object.getPrototypeOf(p)) {
+        for (const key of Reflect.ownKeys(p)) {
+            const d = Object.getOwnPropertyDescriptor(p, key);
+            if (d && (d.get || d.set))
+                names.add(typeof key === 'symbol' ? `[${key.description ?? ''}]` : key);
+        }
+    }
+    return [...names].sort();
+}
+
+/**
+ * Whether a snapshot holds a class instance (`$instance`), whose private fields and inherited accessors it does not
+ * read: two such snapshots that are equal may stand for values that differ there (Hence DEC-411).
+ */
+export function holdsOpaque(json: unknown): boolean {
+    if (json === null || typeof json !== 'object') return false;
+    if (Array.isArray(json)) return json.some(holdsOpaque);
+    if (Object.prototype.hasOwnProperty.call(json, '$instance')) return true;
+    return Object.values(json).some(holdsOpaque);
 }
 
 /** The snapshot of `value`. */
@@ -84,17 +118,40 @@ export function encode(value: unknown, nameBag: BagNamer = () => undefined): Jso
             if (o instanceof ArrayBuffer) return {$bytes: Buffer.from(o).toString('base64')};
             if (isError(o)) return {$error: errorFacts(o)};
             if (typeof (o as {then?: unknown}).then === 'function') return {$promise: true};
+            // Own enumerable members, read by descriptor (Hence DEC-411): a data member's value; an accessor is
+            // written as what it is and never run, since running a getter is the snapshot doing something; a member
+            // keyed by a symbol goes in `symbols`, by its description.
             const fields: {[key: string]: Json} = {};
+            const symbols: Json[] = [];
             let dollar = false;
-            for (const key of Object.keys(o)) {
-                if (key.startsWith('$')) dollar = true;
-                fields[key] = walk((o as Record<string, unknown>)[key], `${at}.${key}`);
+            for (const key of Reflect.ownKeys(o)) {
+                const d = Object.getOwnPropertyDescriptor(o, key);
+                if (!d || !d.enumerable) continue;
+                const shown = typeof key === 'symbol' ? `[${key.description ?? ''}]` : `.${key}`;
+                const value: Json =
+                    'value' in d ? walk(d.value, `${at}${shown}`) : {$accessor: accessorKind(d)};
+                if (typeof key === 'symbol') symbols.push([{$symbol: key.description ?? ''}, value]);
+                else {
+                    if (key.startsWith('$')) dollar = true;
+                    fields[key] = value;
+                }
             }
             const proto = Object.getPrototypeOf(o);
             if (proto !== Object.prototype && proto !== null) {
+                // A class instance: what it keeps in private (`#`) fields cannot be read by any reflection, and what
+                // its prototype's accessors would answer is not run. The snapshot says so (`opaque`), and names the
+                // inherited accessors, so a replay can say a match of two instances was partly compared.
                 const name = (proto?.constructor as {name?: string} | undefined)?.name || 'anonymous';
-                return {$instance: name, fields};
+                const inherited = inheritedAccessors(proto);
+                return {
+                    $instance: name,
+                    fields,
+                    ...(symbols.length ? {symbols} : {}),
+                    ...(inherited.length ? {accessors: inherited} : {}),
+                    opaque: 'private fields and inherited accessors are not read',
+                };
             }
+            if (symbols.length) return {$object: fields, symbols};
             return dollar ? {$object: fields} : fields;
         } catch (error) {
             return {$unreadable: errorFacts(error).message as string};

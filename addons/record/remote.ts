@@ -1,0 +1,482 @@
+/**
+ * A recorded run in another process (Hence DEC-410): the code runs in a child, and the trusted host keeps the record.
+ *
+ * ## Why
+ *
+ * In one process, nothing the bootstrap does is out of the code's reach: the code can write the record file before the
+ * bootstrap does, or reach the installed recorder through adorn's process-global registry and add or hide entries
+ * (Hence REVIEW-40 findings 1 and 2). So the code runs in a child process, and:
+ * - **every world use crosses to the host**, which performs it on its own recording bags and records it there. What
+ *   was read and written is the host's observation, not the child's word;
+ * - **the record file is the host's**: the child has no bag that reaches it, and a runner gives the child no other
+ *   way to write (Node's permission model, Hence DEC-412);
+ * - **what `contract()` reports** (a call, each band's verdict, an effects violation, the outcome) is sent by the child,
+ *   because that is where the contract runs. It is the child's claim. The child's bootstrap locks the recorder
+ *   (`setCallRecorder(..., {lock: true})`), so code cannot remove or replace it, but code that reaches it can still
+ *   call it: only a static check (`adorn/eslint` `no-escape-hatch`, which reports both the registry and the seam's
+ *   imports) stands between such code and a forged verdict. A runner states that check's result in the header.
+ *
+ * ## The protocol
+ *
+ * Messages are JSON, in one ordered stream from the child to the host. `enter`, `band`, `effect` and `settle` carry the
+ * recorder seam's reports, encoded in the child (a bag is named by its id); `use` asks for one world use and waits for
+ * its answer (`{ok: true, value}` with the value encoded, or `{ok: false, error}`); `end` says how the run ended. The
+ * transport is the runner's: {@link RemoteChannel} on the child's side, {@link serveRemote}'s `handle` on the host's.
+ * The host checks every message's shape, and a message it cannot take is a recorder fault, so the record is then not
+ * complete rather than wrong.
+ */
+
+import {AsyncLocalStorage} from 'async_hooks';
+import type {
+    Capabilities,
+    ClockCapability,
+    EnvironmentCapability,
+    FilesCapability,
+    ObservabilityCapability,
+    RandomnessCapability,
+} from '../../index';
+import {capabilities} from '../../index';
+import type {BandOutcome, CallOutcome, CallRecorder, RecordedEffect} from '../../observe';
+import {guardProbing} from '../../observe';
+import {decode, encode, encodeError, type Json} from './encode';
+import {answeringRemote} from './probing';
+import {contractDigest, type BagManifest, type Recorder} from './recorder';
+
+/** A world use asked for by the child. */
+export interface RemoteUse {
+    readonly t: 'use';
+    /** The call current in the child when it asked, or `null`. */
+    readonly call: number | null;
+    /** The operation the child's guard was judging, when the use is its probe. */
+    readonly for?: string;
+    readonly bag: string;
+    readonly world: string;
+    readonly op: string;
+    /** The path, channel or variable name, or the clock's or random source's place. */
+    readonly at: string;
+    /** What a write sends. */
+    readonly data?: string;
+    /** A file write's mode. */
+    readonly mode?: string;
+}
+
+/** The answer to a use. */
+export type RemoteAnswer =
+    | {readonly ok: true; readonly value: Json}
+    | {readonly ok: false; readonly error: {readonly [key: string]: Json}};
+
+/** Every message the child sends. */
+export type RemoteMessage =
+    | {
+          readonly t: 'enter';
+          readonly call: number;
+          readonly parent: number | null;
+          readonly step: string;
+          readonly args: Json;
+          readonly contract: string | null;
+      }
+    | {
+          readonly t: 'band';
+          readonly call: number;
+          readonly band: string;
+          readonly clauses: number;
+          readonly held: boolean;
+          readonly uses?: number;
+          readonly failed?: Json;
+      }
+    | {
+          readonly t: 'effect';
+          readonly call: number;
+          readonly world: string;
+          readonly access: string;
+          readonly place: string | null;
+          readonly operation: string;
+          readonly reason: string;
+          readonly refused: boolean;
+      }
+    | {readonly t: 'settle'; readonly call: number; readonly outcome: 'returned'; readonly value: Json}
+    | {
+          readonly t: 'settle';
+          readonly call: number;
+          readonly outcome: 'threw';
+          readonly error: {readonly [key: string]: Json};
+      }
+    | RemoteUse
+    | {readonly t: 'end'; readonly exitCode: number; readonly error?: {readonly [key: string]: Json}};
+
+/** The child's side of the transport. */
+export interface RemoteChannel {
+    /** Send a message that takes no answer, in order with every other. */
+    send(message: RemoteMessage): void;
+    /** Send a use and wait for its answer, synchronously. */
+    ask(message: RemoteUse): RemoteAnswer;
+}
+
+/** The child's side of a remote run: the recorder to install (locked) and the bags to hand the code. */
+export interface RemoteRun {
+    readonly recorder: CallRecorder;
+    /**
+     * The bags to hand the code, one per manifest the host sent (call once). The recorder exists before them, so it can
+     * be installed and locked before the code is loaded, and the code then names its places.
+     */
+    bags(manifests: ReadonlyArray<BagManifest>): Readonly<Record<string, Capabilities>>;
+    /** Say how the run ended (call once, last). */
+    end(end: {readonly exitCode: number; readonly error?: unknown}): void;
+}
+
+/** The error a use's answer carried, rebuilt to be thrown in the child. */
+function rebuilt(error: {readonly [key: string]: Json} | undefined): Error {
+    const e = (error ?? {}) as {name?: unknown; message?: unknown; code?: unknown};
+    const out = new Error(typeof e.message === 'string' ? e.message : 'the host refused the use');
+    out.name = typeof e.name === 'string' ? e.name : 'Error';
+    if (typeof e.code === 'string' || typeof e.code === 'number') Object.assign(out, {code: e.code});
+    return out;
+}
+
+/**
+ * The child's side (Hence DEC-410): a call recorder that sends what `contract()` reports, and one bag per manifest whose
+ * every use is asked of the host. Install the recorder with `setCallRecorder(run.recorder, {lock: true})` before the
+ * code is loaded.
+ */
+export function remoteRun(channel: RemoteChannel): RemoteRun {
+    const store = new AsyncLocalStorage<number>();
+    const current = (): number | null => store.getStore() ?? null;
+    const ids = new WeakMap<object, string>();
+    const name = (bag: object): string | undefined => ids.get(bag);
+
+    const recorder: CallRecorder = {
+        enter(call) {
+            channel.send({
+                t: 'enter',
+                call: call.callId,
+                parent: current(),
+                step: call.name,
+                args: encode(call.args, name),
+                contract: contractDigest(call.contract),
+            });
+        },
+        within(callId, run) {
+            return store.run(callId, run);
+        },
+        band(callId, outcome: BandOutcome) {
+            channel.send({
+                t: 'band',
+                call: callId,
+                band: outcome.band,
+                clauses: outcome.clauses,
+                held: outcome.held,
+                ...(outcome.uses !== undefined ? {uses: outcome.uses} : {}),
+                ...(outcome.failed ? {failed: JSON.parse(JSON.stringify(outcome.failed)) as Json} : {}),
+            });
+        },
+        effect(callId, effect: RecordedEffect) {
+            channel.send({
+                t: 'effect',
+                call: callId,
+                world: effect.use.world,
+                access: effect.use.access,
+                place: effect.use.place ?? null,
+                operation: effect.use.operation,
+                reason: effect.reason,
+                refused: effect.refused,
+            });
+        },
+        settle(callId, outcome: CallOutcome) {
+            channel.send(
+                outcome.outcome === 'returned'
+                    ? {t: 'settle', call: callId, outcome: 'returned', value: encode(outcome.value, name)}
+                    : {t: 'settle', call: callId, outcome: 'threw', error: encodeError(outcome.error)},
+            );
+        },
+    };
+
+    let made = false;
+    const bagsFor = (manifests: ReadonlyArray<BagManifest>): Record<string, Capabilities> => {
+        if (made) throw new Error('remoteRun: the bags were already made');
+        made = true;
+        const bags: Record<string, Capabilities> = {};
+        for (const manifest of manifests) {
+            const bag = manifest.id;
+            const ask = (
+                world: string,
+                op: string,
+                at: string,
+                extra: {data?: string; mode?: string} = {},
+            ): unknown => {
+                const probing = guardProbing();
+                const answer = channel.ask({
+                    t: 'use',
+                    call: current(),
+                    ...(probing ? {for: probing} : {}),
+                    bag,
+                    world,
+                    op,
+                    at,
+                    ...extra,
+                });
+                if (!answer.ok) throw rebuilt(answer.error);
+                return decode(answer.value);
+            };
+            const later = <T>(run: () => T): Promise<T> => {
+                try {
+                    return Promise.resolve(run());
+                } catch (error) {
+                    return Promise.reject(error);
+                }
+            };
+            const out: Record<string, unknown> = {};
+            for (const member of manifest.members) {
+                switch (member) {
+                    case 'files':
+                        out.files = {
+                            locate: p => ask('files', 'locate', p) as string | undefined,
+                            locateEntry: p => ask('files', 'locateEntry', p) as string | undefined,
+                            exists: p => ask('files', 'exists', p) as boolean,
+                            read: p => later(() => ask('files', 'read', p) as string),
+                            readSync: p => ask('files', 'read', p) as string,
+                            write: (p, d, m) =>
+                                later(
+                                    () =>
+                                        void ask('files', 'write', p, {
+                                            data: String(d),
+                                            ...(m ? {mode: m} : {}),
+                                        }),
+                                ),
+                            writeSync: (p, d, m) =>
+                                void ask('files', 'write', p, {data: String(d), ...(m ? {mode: m} : {})}),
+                            remove: p => later(() => void ask('files', 'remove', p)),
+                            removeSync: p => void ask('files', 'remove', p),
+                        } satisfies FilesCapability;
+                        break;
+                    case 'clock':
+                        out.clock = {
+                            now: () => ask('clock', 'now', 'wall') as number,
+                            monotonic: () => ask('clock', 'monotonic', 'monotonic') as number,
+                        } satisfies ClockCapability;
+                        break;
+                    case 'randomness': {
+                        const source = manifest.randomness;
+                        if (source !== 'seeded' && source !== 'cryptographic')
+                            throw new TypeError(`remoteRun: the bag ${bag} has randomness but no source`);
+                        out.randomness = {
+                            source,
+                            next: () => ask('randomness', 'next', source) as number,
+                        } satisfies RandomnessCapability;
+                        break;
+                    }
+                    case 'environment':
+                        out.environment = {
+                            ...(manifest.namesIgnoreCase !== undefined
+                                ? {namesIgnoreCase: manifest.namesIgnoreCase}
+                                : {}),
+                            get: n => ask('environment', 'get', n) as string | undefined,
+                            set: (n, v) => void ask('environment', 'set', n, {data: String(v)}),
+                        } satisfies EnvironmentCapability;
+                        break;
+                    case 'observability':
+                        out.observability = {
+                            write: (c, m) => void ask('observability', 'write', c, {data: String(m)}),
+                        } satisfies ObservabilityCapability;
+                        break;
+                    default:
+                        throw new TypeError(
+                            `remoteRun: the bag ${bag} lists the member ${member}, which is not recorded`,
+                        );
+                }
+            }
+            const one = capabilities(out as Capabilities);
+            ids.set(one, bag);
+            bags[bag] = one;
+        }
+        return bags;
+    };
+
+    let ended = false;
+    return {
+        recorder,
+        bags: bagsFor,
+        end(end) {
+            if (ended) return;
+            ended = true;
+            channel.send({
+                t: 'end',
+                exitCode: end.exitCode,
+                ...(end.error !== undefined ? {error: encodeError(end.error)} : {}),
+            });
+        },
+    };
+}
+
+/** The host's side of a remote run. */
+export interface RemoteHost {
+    /** Take one message, in the order the child sent them; a `use` gets its answer, any other `undefined`. */
+    handle(message: unknown): RemoteAnswer | undefined;
+    /** How the child said the run ended, or `undefined` when it has not (it may have been stopped or have crashed). */
+    ended(): {readonly exitCode: number; readonly error?: Error} | undefined;
+}
+
+const isInt = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v);
+const isText = (v: unknown): v is string => typeof v === 'string';
+const isFacts = (v: unknown): v is {[key: string]: Json} =>
+    v !== null && typeof v === 'object' && !Array.isArray(v);
+
+/**
+ * The host's side (Hence DEC-410): take the child's messages into `target.recorder`, and answer each `use` by
+ * performing it on `target.bags` (recording bags, or a replay's replaying bags) as the child's current call, so the
+ * host records it. A message the host cannot take is a recorder fault: the record is then not complete.
+ */
+export function serveRemote(target: {
+    readonly recorder: Recorder;
+    readonly bags: Readonly<Record<string, Capabilities>>;
+}): RemoteHost {
+    const {recorder, bags} = target;
+    const entered = new Set<number>();
+    let end: {exitCode: number; error?: Error} | undefined;
+    const refuse = (why: string): RemoteAnswer => {
+        recorder.fault(`the run's process sent ${why}`);
+        return {ok: false, error: {name: 'Error', message: `refused by the host: ${why}`}};
+    };
+    const drop = (why: string): undefined => {
+        refuse(why);
+        return undefined;
+    };
+    const known = (call: unknown): call is number => isInt(call) && entered.has(call);
+
+    const perform = (u: RemoteUse, bag: Capabilities): unknown => {
+        const f = bag.files;
+        switch (`${u.world}.${u.op}`) {
+            case 'files.locate':
+                return f?.locate(u.at);
+            case 'files.locateEntry':
+                return f?.locateEntry(u.at);
+            case 'files.exists':
+                return f?.exists(u.at);
+            case 'files.read':
+                return f?.readSync(u.at);
+            case 'files.write':
+                return f?.writeSync(
+                    u.at,
+                    String(u.data),
+                    u.mode as Parameters<FilesCapability['writeSync']>[2],
+                );
+            case 'files.remove':
+                return f?.removeSync(u.at);
+            case 'clock.now':
+                return bag.clock?.now();
+            case 'clock.monotonic':
+                return bag.clock?.monotonic();
+            case 'randomness.next':
+                return bag.randomness?.next();
+            case 'environment.get':
+                return bag.environment?.get(u.at);
+            case 'environment.set':
+                return bag.environment?.set(u.at, String(u.data));
+            case 'observability.write':
+                return bag.observability?.write(u.at, String(u.data));
+        }
+        throw new Error(`no such use: ${u.world}.${u.op}`);
+    };
+
+    const use = (m: Record<string, unknown>): RemoteAnswer => {
+        if (!(m.call === null || known(m.call)))
+            return refuse(`a use owned by a call it never entered (${String(m.call)})`);
+        if (!isText(m.bag) || !isText(m.world) || !isText(m.op) || !isText(m.at))
+            return refuse('a use without its bag, world, operation and place');
+        if (m.for !== undefined && !isText(m.for)) return refuse('a use whose guard operation is not text');
+        if (m.data !== undefined && !isText(m.data)) return refuse('a use whose data is not text');
+        if (m.mode !== undefined && !isText(m.mode)) return refuse('a use whose mode is not text');
+        const bag = Object.prototype.hasOwnProperty.call(bags, m.bag) ? bags[m.bag] : undefined;
+        if (!bag) return refuse(`a use of the bag ${m.bag}, which the host does not hold`);
+        const member = (bag as unknown as Record<string, unknown>)[m.world];
+        if (!member) return refuse(`a use of ${m.world}, which the bag ${m.bag} does not offer`);
+        const u = m as unknown as RemoteUse;
+        try {
+            const value = recorder.within(u.call as number, () =>
+                answeringRemote(u.for, () => perform(u, bag)),
+            );
+            return {ok: true, value: encode(value)};
+        } catch (error) {
+            return {ok: false, error: encodeError(error)};
+        }
+    };
+
+    return {
+        handle(message) {
+            if (end) return drop('a message after the run ended');
+            if (!isFacts(message)) return drop('a message that is not an object');
+            const m = message as Record<string, unknown>;
+            switch (m.t) {
+                case 'use':
+                    return use(m);
+                case 'enter':
+                    if (
+                        !isInt(m.call) ||
+                        entered.has(m.call) ||
+                        !(m.parent === null || known(m.parent)) ||
+                        !isText(m.step)
+                    )
+                        return drop('a call entered twice, or without its id, parent or step');
+                    if (!(m.contract === null || isText(m.contract)))
+                        return drop('a call whose contract is not a digest');
+                    entered.add(m.call);
+                    recorder.append('call', {
+                        call: m.call,
+                        parent: m.parent,
+                        step: m.step,
+                        args: (m.args ?? null) as Json,
+                        contract: m.contract,
+                    });
+                    return undefined;
+                case 'band':
+                    if (!known(m.call) || !isText(m.band) || !isInt(m.clauses) || typeof m.held !== 'boolean')
+                        return drop('a verdict without its call, band, clauses or outcome');
+                    if (m.uses !== undefined && !isInt(m.uses))
+                        return drop('a verdict whose uses are not a count');
+                    recorder.append('verdict', {
+                        call: m.call,
+                        band: m.band,
+                        clauses: m.clauses,
+                        held: m.held,
+                        ...(m.uses !== undefined ? {uses: m.uses} : {}),
+                        ...(m.failed !== undefined ? {failed: m.failed as Json} : {}),
+                    });
+                    return undefined;
+                case 'effect':
+                    if (
+                        !known(m.call) ||
+                        typeof m.refused !== 'boolean' ||
+                        ![m.world, m.access, m.operation, m.reason].every(isText)
+                    )
+                        return drop('an effects violation without its call or facts');
+                    recorder.append(m.refused ? 'effect.refused' : 'effect.softened', {
+                        call: m.call,
+                        world: m.world,
+                        access: m.access,
+                        place: isText(m.place) ? m.place : null,
+                        operation: m.operation,
+                        reason: m.reason,
+                    });
+                    return undefined;
+                case 'settle':
+                    if (!known(m.call)) return drop('an outcome for a call it never entered');
+                    if (m.outcome === 'returned')
+                        recorder.append('return', {call: m.call, value: (m.value ?? null) as Json});
+                    else if (m.outcome === 'threw' && isFacts(m.error))
+                        recorder.append('throw', {call: m.call, error: m.error});
+                    else return drop('an outcome that is neither a return nor a throw');
+                    return undefined;
+                case 'end':
+                    if (!isInt(m.exitCode)) return drop('an end without an exit code');
+                    end = {
+                        exitCode: m.exitCode,
+                        ...(m.error !== undefined
+                            ? {error: rebuilt(isFacts(m.error) ? m.error : undefined)}
+                            : {}),
+                    };
+                    return undefined;
+            }
+            return drop(`a message of the unknown type ${JSON.stringify(m.t)}`);
+        },
+        ended: () => end,
+    };
+}

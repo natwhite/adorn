@@ -8,6 +8,13 @@ All notable changes to this project are documented here. The format is based on
 
 ### Added
 
+- **A recorded run whose code is in another process** (DEC-148, for Hence REVIEW-40): `remoteRun` (the child's side: a
+  recorder that sends what `contract()` reports, and bags whose uses are asked of the host) and `serveRemote` (the
+  host's: performs and records each use, and makes the record incomplete on a message it cannot take);
+  `openRecordFile`, `startRecording` and `startReplay`; `setCallRecorder(recorder, {lock: true})`; a bag spec's
+  `onlyRoles`. `no-escape-hatch` reports the recorder seam's imports.
+- **`DifferentContract`** (DEC-149): each `call` entry carries a digest of its step's `contractSnapshot`, and a replay
+  reports a call that ran under another contract. `partlyCompared` lists matches of class instances.
 - **`adorn/record`** (DEC-145 to DEC-147, for Hence's Adorn arm): `recordRun` (a trusted bootstrap that pins the
   enforcement mode and policy, records a run and writes `hence.adorn-record/0` after it), `createRecorder`,
   `recordingCapabilities` (records every use of files, clock, randomness, environment and observability; refuses other
@@ -46,6 +53,10 @@ All notable changes to this project are documented here. The format is based on
 
 ### Changed
 
+- **`adorn/record`** (DEC-148, DEC-149): the format is `hence.adorn-record/1`, and `/0` is refused. `absent` names
+  its list `notOffered`. `recordRun` opens `out` exclusively before the run and refuses a file already there or under
+  a bag's root (`RecordRefused`); a failure to write the record throws (the `warn` option is gone). Snapshots read own
+  members by descriptor: symbol keys kept, accessors never run, a class instance marked `opaque`.
 - **The frame rule's corrections** (DEC-142, from Hence REVIEW-FR3). A capability bag, or one of its members, found
   anywhere in a call other than as a direct argument (inside an options object, an array, a Map, or a field of
   `this`) fails the `effects` band before the step runs (`unguardedCapability`). The guard is in place before

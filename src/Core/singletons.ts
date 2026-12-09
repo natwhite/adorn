@@ -50,3 +50,16 @@ export function globalSlot<T>(name: string, create: () => T): T {
     }
     return slots[name] as T;
 }
+
+/**
+ * Make the registry's binding of `name` read-only for the rest of the process (Hence DEC-410), so no code can put
+ * another object in its place for a copy of adorn loaded later; the registry is then pinned on `globalThis` too.
+ */
+export function lockSlot(name: string): void {
+    const holder = globalThis as unknown as Record<symbol, SlotRoot | undefined>;
+    const slots = root();
+    if (!(name in slots)) throw new TypeError(`lockSlot: no slot is named ${name}`);
+    Object.defineProperty(slots, name, {value: slots[name], writable: false, configurable: false});
+    if (Object.getOwnPropertyDescriptor(holder, ROOT_KEY)?.configurable !== false)
+        Object.defineProperty(holder, ROOT_KEY, {value: slots, writable: false, configurable: false});
+}

@@ -32,7 +32,7 @@
  * whether the call it is answering is such a probe, and for which operation.
  */
 
-import {globalSlot} from './singletons';
+import {globalSlot, lockSlot} from './singletons';
 import type {ViolationFacts} from './Observation';
 import type {EffectUse, EffectViolationReason} from './effects';
 
@@ -69,6 +69,11 @@ export interface CallRecorder {
         readonly callId: number;
         readonly name: string;
         readonly args: ReadonlyArray<unknown>;
+        /**
+         * The `contract()` function called (Hence DEC-410): `contractSnapshot(contract)` reads the contract the call
+         * ran under, so a recorder can tell two runs of one step under different contracts apart.
+         */
+        readonly contract?: (...args: never[]) => unknown;
     }): void;
     within<T>(callId: number, run: () => T): T;
     band(callId: number, outcome: BandOutcome): void;
@@ -81,14 +86,30 @@ const SLOT = globalSlot('callRecorder', () => ({
     probing: undefined as string | undefined,
 }));
 
-/** Install a run recorder, or remove it with `null`. Nothing is recorded until one is installed. */
-export function setCallRecorder(next: CallRecorder | null): void {
+/**
+ * Install a run recorder, or remove it with `null`. Nothing is recorded until one is installed.
+ *
+ * With `{lock: true}` (Hence DEC-410) the recorder is installed for the rest of the process: the slot's binding is made
+ * read-only, so a later `setCallRecorder`, or code writing the process-global slot directly, cannot remove, replace or
+ * hide it. A trusted bootstrap locks before it loads the code it records. Locking does not stop code that reaches the
+ * installed recorder from calling it: that is a static check's (`adorn/eslint` `no-escape-hatch`).
+ */
+export function setCallRecorder(next: CallRecorder | null, options: {readonly lock?: boolean} = {}): void {
+    if (Object.getOwnPropertyDescriptor(SLOT, 'recorder')?.writable === false)
+        throw new TypeError('setCallRecorder: the run recorder is locked for this process (Hence DEC-410)');
     if (next !== null) {
         const r = next as unknown as Record<string, unknown>;
         for (const m of ['enter', 'within', 'band', 'effect', 'settle']) {
             if (typeof r[m] !== 'function')
                 throw new TypeError(`setCallRecorder: the recorder has no ${m}() (Hence DEC-404)`);
         }
+    }
+    if (options.lock) {
+        if (next === null)
+            throw new TypeError('setCallRecorder: there is no recorder to lock (Hence DEC-410)');
+        Object.defineProperty(SLOT, 'recorder', {value: next, writable: false, configurable: false});
+        lockSlot('callRecorder');
+        return;
     }
     SLOT.recorder = next;
 }

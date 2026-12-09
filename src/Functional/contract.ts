@@ -1104,7 +1104,7 @@ function contractImpl<F extends AnyFn>(spec: ContractSpec, fn: F): F {
         const callId = observe || recorder ? nextCallId() : 0;
         const self = this;
         if (recorder) {
-            recorder.enter({callId, name: siteName, args: [...args]});
+            recorder.enter({callId, name: siteName, args: [...args], contract: wrapped});
             return settleRecorded(recorder, callId, () => recorder.within(callId, evaluate));
         }
         return evaluate();

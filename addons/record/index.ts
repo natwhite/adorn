@@ -6,7 +6,10 @@
  *   violation, each call's outcome, and every use of a recording bag.
  * - {@link recordingCapabilities}: a capability bag that records every use of the bag it wraps.
  * - {@link replay}: run code again with bags that answer from a record, and compare the new entries with it.
- * - {@link recordRun}: the trusted bootstrap of a recorded run.
+ * - {@link recordRun}: the trusted bootstrap of a recorded run; {@link openRecordFile} and {@link startRecording} are it
+ *   in parts, for a runner that runs the code in another process (Hence DEC-410).
+ * - {@link remoteRun} and {@link serveRemote}: a recorded or replayed run whose code is in a child process, its world
+ *   uses performed and recorded by the host (Hence DEC-410).
  *
  * The record holds values in the clear. It is for runs on synthetic data; a run on real data would need redaction,
  * which this add-on does not do.
@@ -21,13 +24,23 @@ export {
     RECORD_SCHEMA,
     ENTRY_KINDS,
     NONDETERMINISM_SOURCES,
+    contractDigest,
 } from './recorder';
 export type {Recorder, RecorderOptions, RecordEntry, EntryKind, BagManifest} from './recorder';
 export {recordingCapabilities, RECORDED_MEMBERS} from './bag';
 export type {RecordingBagOptions} from './bag';
-export {replay, compareRecords, CallMatcher, ReplayRefused, ReplayStopped} from './replay';
-export type {ReplayOptions, ReplayResult, Divergence, DivergenceClass} from './replay';
-export {recordRun} from './bootstrap';
-export type {RecordRunOptions, BootstrapBag} from './bootstrap';
-export {encode, decode, canonical} from './encode';
+export {replay, startReplay, compareRecords, CallMatcher, ReplayRefused, ReplayStopped} from './replay';
+export type {
+    ReplayOptions,
+    ReplayResult,
+    StartedReplay,
+    Divergence,
+    DivergenceClass,
+    PartlyCompared,
+} from './replay';
+export {recordRun, openRecordFile, startRecording, RecordRefused} from './bootstrap';
+export type {RecordRunOptions, BootstrapBag, RecordFile, Recording} from './bootstrap';
+export {remoteRun, serveRemote} from './remote';
+export type {RemoteChannel, RemoteRun, RemoteHost, RemoteMessage, RemoteUse, RemoteAnswer} from './remote';
+export {encode, decode, canonical, holdsOpaque} from './encode';
 export type {Json} from './encode';

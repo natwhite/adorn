@@ -26,6 +26,9 @@
  * - `DifferentRequest`: the same site, a different request: a call's arguments, a use's path or place.
  * - `DifferentEffect`: the same site and request, a different outcome: bytes written, an output, a result or error,
  *   a band's verdict, an effects violation, the exit code.
+ * - `DifferentContract` (Hence DEC-411): a matched call whose step ran under another contract than the recorded one:
+ *   its `contractSnapshot` differs (a widened `effects` declaration, a clause removed or changed). A closure clause is
+ *   compared only as being one, so two closures that check different things are not told apart.
  * - `Order`: a matched entry that comes before one matched earlier in the record.
  * - `RecordGap`: a use the record has nothing to serve for.
  *
@@ -43,13 +46,27 @@ import type {
     RandomnessCapability,
 } from '../../index';
 import {capabilities} from '../../index';
-import {getCallRecorder, guardProbing, setCallRecorder} from '../../observe';
+import {getCallRecorder, setCallRecorder} from '../../observe';
 import {recordingCapabilities} from './bag';
-import {canonical, decode, type Json} from './encode';
-import {createRecorder, readRecord, serialiseRecord, type BagManifest, type RecordEntry} from './recorder';
+import {canonical, decode, holdsOpaque, type Json} from './encode';
+import {probingNow} from './probing';
+import {
+    createRecorder,
+    readRecord,
+    serialiseRecord,
+    type BagManifest,
+    type Recorder,
+    type RecordEntry,
+} from './recorder';
 
 export type DivergenceClass =
-    'ExtraRequest' | 'MissingRequest' | 'DifferentRequest' | 'DifferentEffect' | 'Order' | 'RecordGap';
+    | 'ExtraRequest'
+    | 'MissingRequest'
+    | 'DifferentRequest'
+    | 'DifferentEffect'
+    | 'DifferentContract'
+    | 'Order'
+    | 'RecordGap';
 
 /** One divergence: its class, the entries involved (by `seq`), and what differed, in words. */
 export interface Divergence {
@@ -60,8 +77,20 @@ export interface Divergence {
     readonly detail: string;
 }
 
+/**
+ * A matched entry found equal whose snapshots hold a class instance (Hence DEC-411): its private fields and what its
+ * inherited accessors answer are not in a snapshot, so the two may differ there unseen.
+ */
+export interface PartlyCompared {
+    readonly kind: string;
+    readonly recordedSeq: number;
+    readonly replayedSeq: number;
+}
+
 /** What a replay found. */
 export interface ReplayResult {
+    /** Entries matched and found equal only as far as their snapshots go (Hence DEC-411). */
+    readonly partlyCompared: ReadonlyArray<PartlyCompared>;
     readonly mode: 'strict' | 'lenient';
     readonly divergences: ReadonlyArray<Divergence>;
     /** Recorded entries matched with a new one. */
@@ -225,7 +254,7 @@ function servingBag(manifest: BagManifest, session: ReplaySession, owner: () => 
             return Promise.reject(error);
         }
     };
-    const origin = (): string => (guardProbing() ? 'guard' : 'program');
+    const origin = (): string => (probingNow() ? 'guard' : 'program');
     const out: Record<string, unknown> = {};
     for (const member of manifest.members) {
         switch (member) {
@@ -361,7 +390,7 @@ export function compareRecords(
     recorded: ReadonlyArray<RecordEntry>,
     replayed: ReadonlyArray<RecordEntry>,
     options: {readonly mode?: 'strict' | 'lenient'; readonly stopped?: string} = {},
-): {divergences: Divergence[]; matched: number; unexamined: number} {
+): {divergences: Divergence[]; matched: number; unexamined: number; partlyCompared: PartlyCompared[]} {
     const mode = options.mode ?? 'strict';
     const matcher = new CallMatcher(recorded);
     for (const e of replayed) if (e.kind === 'call') matcher.add(e);
@@ -381,6 +410,7 @@ export function compareRecords(
     counted.clear();
 
     const divergences: Divergence[] = [];
+    const partly: PartlyCompared[] = [];
     const matched = new Set<RecordEntry>();
     let latest = -1;
     let stopAt: RecordEntry | undefined;
@@ -416,6 +446,17 @@ export function compareRecords(
         } else latest = twin.seq;
         const a = payload(twin);
         const b = payload(e);
+        if (e.kind === 'call' && canonical(twin.contract ?? null) !== canonical(e.contract ?? null)) {
+            divergences.push({
+                class: 'DifferentContract',
+                kind: e.kind,
+                recordedSeq: twin.seq,
+                replayedSeq: e.seq,
+                detail: `${describe(e)} ran under another contract: recorded ${String(twin.contract ?? null)}, now ${String(e.contract ?? null)}`,
+            });
+        }
+        if (a.request === b.request && a.outcome === b.outcome && (holdsOpaque(twin) || holdsOpaque(e)))
+            partly.push({kind: e.kind, recordedSeq: twin.seq, replayedSeq: e.seq});
         if (a.request !== b.request) {
             divergences.push({
                 class: 'DifferentRequest',
@@ -468,6 +509,7 @@ export function compareRecords(
         divergences: mode === 'strict' ? divergences.slice(0, 1) : divergences,
         matched: matched.size,
         unexamined,
+        partlyCompared: partly,
     };
 }
 
@@ -492,8 +534,41 @@ export interface ReplayOptions {
     readonly changedBuild?: boolean;
 }
 
+/** A replay, started: the replaying bags, the recorder of the new run, and how to finish it into a result. */
+export interface StartedReplay {
+    readonly bags: Readonly<Record<string, Capabilities>>;
+    /** The new run's recorder: install it where the code runs, or answer a run in another process with `serveRemote`. */
+    readonly recorder: Recorder;
+    /** The bags the record's header lists, for a run in another process to build its own of. */
+    readonly manifests: ReadonlyArray<BagManifest>;
+    /** Compare the new run with the record (call once). */
+    finish(end: {readonly exitCode: number; readonly error?: unknown}): ReplayResult;
+}
+
 /** Replay a record (Hence DEC-406). Installs its own run recorder for the run and restores the one before it. */
 export async function replay(options: ReplayOptions): Promise<ReplayResult> {
+    const started = startReplay(options);
+    const before = getCallRecorder();
+    setCallRecorder(started.recorder);
+    let exitCode: number;
+    let error: unknown;
+    try {
+        const result = await options.run(started.bags);
+        exitCode = typeof result === 'number' ? result : 0;
+    } catch (e) {
+        exitCode = 1;
+        error = e;
+    } finally {
+        setCallRecorder(before);
+    }
+    return started.finish({exitCode, ...(error !== undefined ? {error} : {})});
+}
+
+/**
+ * Start a replay without running anything (Hence DEC-410): read and check the record, check the build, and make the
+ * replaying bags and recorder. The caller runs the code, here or in another process.
+ */
+export function startReplay(options: Omit<ReplayOptions, 'run'>): StartedReplay {
     const recorded = readRecord(
         typeof options.record === 'string' ? options.record : serialiseRecord(options.record),
     );
@@ -522,34 +597,32 @@ export async function replay(options: ReplayOptions): Promise<ReplayResult> {
             ...(manifest.roles ? {roles: manifest.roles} : {}),
         });
     }
-    const before = getCallRecorder();
-    setCallRecorder(replaying);
-    let exitCode: number;
-    let error: unknown;
-    try {
-        const result = await options.run(bags);
-        exitCode = typeof result === 'number' ? result : 0;
-    } catch (e) {
-        exitCode = 1;
-        error = e;
-    } finally {
-        setCallRecorder(before);
-    }
-    const record = replaying.finish({exitCode, ...(error !== undefined ? {error} : {})});
-    const mode = options.mode ?? 'strict';
-    const compared = compareRecords(recorded, record, {
-        mode,
-        ...(session.stopped ? {stopped: session.stopped} : {}),
-    });
+    let finished = false;
     return {
-        mode,
-        divergences: compared.divergences,
-        matched: compared.matched,
-        served: session.served,
-        unexamined: compared.unexamined,
-        ...(session.stopped ? {stopped: session.stopped} : {}),
-        buildChecked,
-        exitCode: {recorded: recorded[recorded.length - 1].exitCode, replayed: exitCode},
-        record,
+        bags,
+        recorder: replaying,
+        manifests: (header.bags ?? []) as BagManifest[],
+        finish(end) {
+            if (finished) throw new Error('replay: finish() was called twice');
+            finished = true;
+            const record = replaying.finish(end);
+            const mode = options.mode ?? 'strict';
+            const compared = compareRecords(recorded, record, {
+                mode,
+                ...(session.stopped ? {stopped: session.stopped} : {}),
+            });
+            return {
+                mode,
+                divergences: compared.divergences,
+                matched: compared.matched,
+                served: session.served,
+                unexamined: compared.unexamined,
+                partlyCompared: compared.partlyCompared,
+                ...(session.stopped ? {stopped: session.stopped} : {}),
+                buildChecked,
+                exitCode: {recorded: recorded[recorded.length - 1].exitCode, replayed: end.exitCode},
+                record,
+            };
+        },
     };
 }

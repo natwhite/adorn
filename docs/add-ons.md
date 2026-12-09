@@ -277,13 +277,22 @@ save(nodeCapabilities({files: {root: process.cwd()}})); // passes
 
 ## `adorn/record` — a run's record and its replay
 
-A diagnostic record of one run, and a replay that runs the code again against it (DEC-145 to DEC-147, written for Hence's
+A diagnostic record of one run, and a replay that runs the code again against it (DEC-145 to DEC-149, written for Hence's
 Adorn arm). The record holds values in the clear: it is for runs on synthetic data. A run on real data would need
 redaction, which this add-on does not do.
 
 - **`recordRun({bags, run, build, out})`**, the trusted bootstrap. It pins the enforcement mode (`'development'`) and the
   violation policy (`'throw'`), installs a recorder, makes a recording files bag per entry of `bags`, calls `run(bags)`
   (its number is the exit code; a throw is 1), and writes the record to `out` after the run, outside every recorded bag.
+  `out` is opened exclusively before the run (DEC-148): a file already there, or one under a bag's root, refuses the run
+  (`RecordRefused`) and nothing runs; the record is written through that descriptor, and a failure to write it throws.
+  `openRecordFile` and `startRecording` are the same bootstrap in parts. A bag spec with `onlyRoles: true` reaches only
+  the paths its `roles` name.
+- **`remoteRun(channel)`** and **`serveRemote({recorder, bags})`** (DEC-148): the code runs in a child process; every world
+  use it makes is asked of the host, which performs it on its own recording (or replaying) bags and records it there.
+  What `contract()` reports is sent by the child: install `remoteRun`'s recorder with
+  `setCallRecorder(recorder, {lock: true})` before the code is loaded, so it cannot be removed or replaced. A message the
+  host cannot take makes the record incomplete. The transport (a pipe, the permission flags) is the caller's.
 - **`createRecorder()`** and the core seam it implements, `setCallRecorder` in `adorn/observe` (DEC-145). Once
   installed, every `contract()` call reports its arguments before the first band, each band's verdict (held or failed,
   and how many clauses), each effects violation where the guard met it, and one terminal outcome after the last band.
@@ -294,24 +303,29 @@ redaction, which this add-on does not do.
 - **`replay({record, run, mode, build})`** (DEC-147): runs `run` with bags that answer from the record and perform no
   write, then compares the new entries with the recorded ones. Calls are matched under their matched parent by step
   name; uses by owner call, bag, operation and occurrence. Classes: `ExtraRequest`, `MissingRequest`,
-  `DifferentRequest`, `DifferentEffect`, `Order`, `RecordGap`. A use the record cannot answer stops the run there; what
-  it did not reach is unexamined, never missing. Strict mode (the default) reports the first divergence, lenient all.
+  `DifferentRequest`, `DifferentEffect`, `DifferentContract` (DEC-149: a call whose step ran under another contract),
+  `Order`, `RecordGap`. A use the record cannot answer stops the run there; what it did not reach is unexamined, never
+  missing. Strict mode (the default) reports the first divergence, lenient all. `partlyCompared` lists matched entries
+  whose snapshots hold a class instance, found equal only as far as a snapshot reads. `startReplay` is the same in parts.
 
 ```ts
 import {recordRun, replay} from 'adorn/record';
 
 const {exitCode, record} = await recordRun({
-    bags: {io: {root: workDir, roles: {'in/inputs.json': 'input', 'out/outputs.json': 'output'}}},
+    bags: {io: {root: path.join(workDir, 'io'), roles: {'in/inputs.json': 'input', 'out/outputs.json': 'output'}}},
     run: bags => main(bags),
     build: {code: 'sha256:…', entry: 'main.ts', export: 'run'},
-    out: path.join(workDir, 'out', 'adorn', 'record.jsonl'),
+    out: path.join(workDir, 'adorn', 'record.jsonl'), // outside every bag's root, and not there yet
 });
 const result = await replay({record, run: bags => main(bags), build: {code: 'sha256:…', entry: 'main.ts', export: 'run'}});
 // result.divergences: [] when the run did again exactly what it recorded.
 ```
 
-The format, `hence.adorn-record/0`, is JSON Lines: a `header` (schema, the build identity, the bag manifest), `absent`
-(the nondeterminism sources no bag offers), then `call`, `verdict`, `effect.refused`/`effect.softened`, `return`/`throw`,
+The format, `hence.adorn-record/1` (DEC-149), is JSON Lines: a `header` (schema, the build identity, the bag manifest),
+`absent` (`notOffered`: the nondeterminism sources no bag offers; whether the code reached one otherwise is not in it),
+then `call` (with `contract`, a digest of the step's `contractSnapshot`), `verdict`, `effect.refused`/`effect.softened`, `return`/`throw`,
 `input`/`output` and `world.read`/`world.write`/`world.probe` entries, and a `summary` (exit code, counts by kind,
 complete or not). There is no wall time or duration in it. `readRecord` refuses a record whose framing is broken (a gap in
-`seq`, no summary, counts that disagree, an incomplete trace): that is never reported as a divergence.
+`seq`, no summary, counts that disagree, an incomplete trace) or that is `/0`: that is never reported as a divergence.
+A snapshot reads an object's own enumerable members by descriptor: symbol keys are kept, an accessor is named and never
+run, and a class instance is marked `opaque` (its private fields cannot be read).

@@ -7,7 +7,9 @@
  * name that is not a literal (or `require` used as a value), `vm`, `module.createRequire`, a native addon (`.node`,
  * `process.dlopen`, `process.binding`), `WebAssembly`, computed access to the global object or the global object
  * passed on as a value, and adorn's process-global registry (`Symbol.for('adorn.…')`), which holds every bag's
- * unguarded original. With one present, the step's effect set is unknown, never empty, so there is no opt-out
+ * unguarded original, and the run recorder seam (Hence DEC-410: `setCallRecorder`, `getCallRecorder` or
+ * `guardProbing` from `adorn/observe`, the whole of `adorn/observe`, or `adorn/record`), through which a step could
+ * write or hide the record of its own run. With one present, the step's effect set is unknown, never empty, so there is no opt-out
  * (Adorn DEC-139 decision 4).
  */
 
@@ -39,7 +41,12 @@ export const HATCHES = {
     globalComputed: 'computed access to the global object',
     globalValue: 'the global object passed on as a value',
     registry: "adorn's process-global registry (`Symbol.for('adorn.…')`), which holds the unguarded bags",
+    recorder:
+        'the run recorder seam (`setCallRecorder`, `getCallRecorder`, `guardProbing` from `adorn/observe`, or `adorn/record`), through which a step could write or hide the record of its own run (Hence DEC-410)',
 } as const;
+
+/** The members of `adorn/observe` that reach the run recorder seam (Hence DEC-404, DEC-410). */
+const RECORDER_SEAM = new Set(['setCallRecorder', 'getCallRecorder', 'guardProbing']);
 type Hatch = keyof typeof HATCHES;
 
 export const noEscapeHatch = createRule<ScopeOptions, 'hatch'>({
@@ -69,7 +76,24 @@ export const noEscapeHatch = createRule<ScopeOptions, 'hatch'>({
                 if (name === 'vm') hatch(node, 'vm');
                 else if (name === 'module') hatch(node, 'module');
                 else if (name.endsWith('.node')) hatch(node, 'native');
+                else if (specifier === 'adorn/record') hatch(node, 'recorder');
             };
+
+            /**
+             * An import or re-export from `adorn/observe` that names a member of the recorder seam, or takes the
+             * whole module (a namespace, or `require`), reaches the seam (Hence DEC-410).
+             */
+            const checkObserve = (
+                node: TSESTree.Node,
+                specifier: string,
+                names: ReadonlyArray<string | null> | 'all',
+            ) => {
+                if (specifier !== 'adorn/observe') return;
+                if (names === 'all' || names.some(n => n === null || RECORDER_SEAM.has(n)))
+                    hatch(node, 'recorder');
+            };
+            const nameOf = (n: TSESTree.Identifier | TSESTree.StringLiteral): string =>
+                n.type === 'Identifier' ? n.name : n.value;
 
             /** A global name (bare, or a static member of the global object) standing at `node`. */
             const judge = (name: string, node: TSESTree.Node) => {
@@ -85,7 +109,10 @@ export const noEscapeHatch = createRule<ScopeOptions, 'hatch'>({
                         // `require('<literal>')` is a static import (ADN0511 judges the module); anything else is not.
                         if (p && p.type === 'CallExpression' && p.callee === node) {
                             const spec = staticString(p.arguments[0]);
-                            if (spec !== null && p.arguments.length === 1) return checkModule(p, spec);
+                            if (spec !== null && p.arguments.length === 1) {
+                                checkObserve(p, spec, 'all');
+                                return checkModule(p, spec);
+                            }
                         }
                         return hatch(node, 'require');
                     case 'module': {
@@ -106,20 +133,39 @@ export const noEscapeHatch = createRule<ScopeOptions, 'hatch'>({
 
             return {
                 ImportDeclaration(n) {
-                    if (n.importKind !== 'type') checkModule(n.source, n.source.value);
+                    if (n.importKind === 'type') return;
+                    checkModule(n.source, n.source.value);
+                    checkObserve(
+                        n.source,
+                        n.source.value,
+                        n.specifiers
+                            .filter(s => !(s.type === 'ImportSpecifier' && s.importKind === 'type'))
+                            .map(s => (s.type === 'ImportSpecifier' ? nameOf(s.imported) : null)),
+                    );
                 },
                 ExportNamedDeclaration(n) {
-                    if (n.source && n.exportKind !== 'type') checkModule(n.source, n.source.value);
+                    if (!n.source || n.exportKind === 'type') return;
+                    checkModule(n.source, n.source.value);
+                    checkObserve(
+                        n.source,
+                        n.source.value,
+                        n.specifiers.filter(s => s.exportKind !== 'type').map(s => nameOf(s.local)),
+                    );
                 },
                 ExportAllDeclaration(n) {
-                    if (n.exportKind !== 'type') checkModule(n.source, n.source.value);
+                    if (n.exportKind === 'type') return;
+                    checkModule(n.source, n.source.value);
+                    checkObserve(n.source, n.source.value, 'all');
                 },
                 TSImportEqualsDeclaration(n) {
                     if (n.importKind === 'type' || n.moduleReference.type !== 'TSExternalModuleReference')
                         return;
                     const spec = staticString(n.moduleReference.expression);
                     if (spec === null) hatch(n.moduleReference, 'require');
-                    else checkModule(n.moduleReference, spec);
+                    else {
+                        checkModule(n.moduleReference, spec);
+                        checkObserve(n.moduleReference, spec, 'all');
+                    }
                 },
                 ImportExpression(n) {
                     hatch(n, 'import');

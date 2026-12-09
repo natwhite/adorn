@@ -148,6 +148,10 @@ ruleTester.run('no-escape-hatch (ADN0512)', noEscapeHatch, {
         inScope("export const s = [Symbol('x'), Symbol.for('my.app')];\n"),
         inScope('export type G = typeof globalThis;\nexport const A = globalThis.Array;\n'),
         outOfScope("export const v = eval('1');\n"),
+        // Hence DEC-410: the rest of `adorn/observe` is not the recorder seam, nor is a type.
+        inScope("import {nextCallId} from 'adorn/observe';\nvoid nextCallId;\n"),
+        inScope("import type {CallRecorder} from 'adorn/observe';\nexport type R = CallRecorder;\n"),
+        inScope("import {type CallRecorder} from 'adorn/observe';\nexport type R = CallRecorder;\n"),
     ],
     invalid: [
         {...inScope("export const v = eval('1');\n"), errors: [hatch('eval')]},
@@ -180,6 +184,23 @@ ruleTester.run('no-escape-hatch (ADN0512)', noEscapeHatch, {
             errors: [hatch('globalComputed'), hatch('registry')],
         },
         {...inScope('export const s = (k: string) => Symbol.for(k);\n'), errors: [hatch('registry')]},
+        // Hence REVIEW-40 finding 2 (Hence DEC-410): the run recorder seam, reached by import rather than the registry.
+        {
+            ...inScope("import {setCallRecorder} from 'adorn/observe';\nvoid setCallRecorder;\n"),
+            errors: [hatch('recorder')],
+        },
+        {
+            ...inScope("import {getCallRecorder as g} from 'adorn/observe';\nvoid g;\n"),
+            errors: [hatch('recorder')],
+        },
+        {...inScope("import * as o from 'adorn/observe';\nvoid o;\n"), errors: [hatch('recorder')]},
+        {...inScope("export {guardProbing} from 'adorn/observe';\n"), errors: [hatch('recorder')]},
+        {...inScope("export * from 'adorn/observe';\n"), errors: [hatch('recorder')]},
+        {
+            ...inScope("import {createRecorder} from 'adorn/record';\nvoid createRecorder;\n"),
+            errors: [hatch('recorder')],
+        },
+        {...inScope("export const o = require('adorn/observe');\n"), errors: [hatch('recorder')]},
     ],
 });
 
