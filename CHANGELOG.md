@@ -8,6 +8,9 @@ All notable changes to this project are documented here. The format is based on
 
 ### Added
 
+- **`no-escape-hatch` reports a hatch where it is read** (DEC-152, for Hence REVIEW-41 finding 5): any `constructor`
+  property read (called or not, destructured, or as the string `'constructor'`), `Symbol` as a value or with a computed
+  member, and `Symbol.for` read without a call on a key the lint reads.
 - **Documentation of `contract()` functions** in `adorn/schema` (DEC-151, for Hence DEC-418): `documentFunction(name,
   fnOrSnapshot)` reads a function, or its stored `contractSnapshot`, into the documentation model; `renderFunctionsMarkdown`
   renders it with its optional positions, its closure clauses (named, not readable) and its effects.

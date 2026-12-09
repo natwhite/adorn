@@ -11,6 +11,12 @@
  * `guardProbing` from `adorn/observe`, the whole of `adorn/observe`, or `adorn/record`), through which a step could
  * write or hide the record of its own run. With one present, the step's effect set is unknown, never empty, so there is no opt-out
  * (Adorn DEC-139 decision 4).
+ *
+ * A hatch is reported where it is read, not only where it is called (DEC-152; Hence REVIEW-41 finding 5): any read of
+ * a `constructor` property (`x.constructor`, `x['constructor']`, `{constructor: c} = x`, or the string `'constructor'`
+ * as a value, as `Reflect.get(f, 'constructor')` takes it), and `Symbol` read as a value or with a computed member,
+ * or `Symbol.for` read without being called on a key the lint can read. A computed key the lint cannot read on any
+ * other object is not followed: the runner that loads untrusted code must also deny code generation from strings.
  */
 
 import type {TSESTree} from '@typescript-eslint/utils';
@@ -105,6 +111,24 @@ export const noEscapeHatch = createRule<ScopeOptions, 'hatch'>({
                         return hatch(node, 'function');
                     case 'WebAssembly':
                         return hatch(node, 'wasm');
+                    case 'Symbol': {
+                        // `Symbol(...)` and `Symbol.<static>` (`Symbol.iterator`) are no hatch. `Symbol.for` is one
+                        // unless called on a key the lint reads that is not adorn's; `Symbol` as a value or with a
+                        // computed member can reach `for` unseen (DEC-152).
+                        if (p && p.type === 'CallExpression' && p.callee === node) return;
+                        const m = memberOf(node);
+                        if (!m) return hatch(node, 'registry');
+                        const prop = staticProperty(m);
+                        if (prop === null) return hatch(m, 'registry');
+                        if (prop !== 'for') return;
+                        const call = m.parent;
+                        if (call && call.type === 'CallExpression' && call.callee === m) {
+                            const key = staticString(call.arguments[0]);
+                            if (key === null || key.startsWith('adorn.')) hatch(call, 'registry');
+                            return;
+                        }
+                        return hatch(m, 'registry');
+                    }
                     case 'require':
                         // `require('<literal>')` is a static import (ADN0511 judges the module); anything else is not.
                         if (p && p.type === 'CallExpression' && p.callee === node) {
@@ -170,20 +194,32 @@ export const noEscapeHatch = createRule<ScopeOptions, 'hatch'>({
                 ImportExpression(n) {
                     hatch(n, 'import');
                 },
-                CallExpression(n) {
-                    const callee = n.callee;
-                    if (callee.type !== 'MemberExpression') return;
-                    const prop = staticProperty(callee);
-                    if (prop === 'constructor') return hatch(n, 'constructor');
-                    // Symbol.for(...) naming adorn's registry, or a name the lint cannot read.
+                // A function's `constructor` is the `Function` constructor: reported wherever it is read, called or
+                // not (DEC-152; Hence REVIEW-41 finding 5: `const make = (() => 0).constructor` passed).
+                MemberExpression(n) {
+                    if (staticProperty(n) === 'constructor') hatch(n, 'constructor');
+                },
+                Property(n) {
+                    if (n.parent.type !== 'ObjectPattern') return;
+                    const key = !n.computed && n.key.type === 'Identifier' ? n.key.name : staticString(n.key);
+                    if (key === 'constructor') hatch(n, 'constructor');
+                },
+                'Literal, TemplateLiteral'(n: TSESTree.Literal | TSESTree.TemplateLiteral) {
+                    if (staticString(n) !== 'constructor') return;
+                    const p = n.parent;
+                    // A member's or a pattern's key is judged above; a type, or an object literal's or a class's own
+                    // key, reads nothing.
+                    if (!p) return;
+                    if (p.type === 'MemberExpression' && p.property === n) return;
                     if (
-                        prop === 'for' &&
-                        callee.object.type === 'Identifier' &&
-                        callee.object.name === 'Symbol'
-                    ) {
-                        const key = staticString(n.arguments[0]);
-                        if (key === null || key.startsWith('adorn.')) hatch(n, 'registry');
-                    }
+                        (p.type === 'Property' ||
+                            p.type === 'MethodDefinition' ||
+                            p.type === 'PropertyDefinition') &&
+                        p.key === n
+                    )
+                        return;
+                    if (p.type === 'TSLiteralType' || p.type === 'TSPropertySignature') return;
+                    hatch(n, 'constructor');
                 },
                 'Program:exit'() {
                     for (const id of globalReferences(context)) {

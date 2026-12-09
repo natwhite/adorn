@@ -152,6 +152,10 @@ ruleTester.run('no-escape-hatch (ADN0512)', noEscapeHatch, {
         inScope("import {nextCallId} from 'adorn/observe';\nvoid nextCallId;\n"),
         inScope("import type {CallRecorder} from 'adorn/observe';\nexport type R = CallRecorder;\n"),
         inScope("import {type CallRecorder} from 'adorn/observe';\nexport type R = CallRecorder;\n"),
+        // DEC-152: a class's own constructor, an object literal's key, a type, and `Symbol`'s static members are no hatch.
+        inScope(
+            "export class K { constructor(readonly n: number) {} }\nexport const o = {constructor: 1};\nexport type C = 'constructor';\nexport const it = Symbol.iterator;\nexport const s = Symbol('x');\n",
+        ),
     ],
     invalid: [
         {...inScope("export const v = eval('1');\n"), errors: [hatch('eval')]},
@@ -201,6 +205,41 @@ ruleTester.run('no-escape-hatch (ADN0512)', noEscapeHatch, {
             errors: [hatch('recorder')],
         },
         {...inScope("export const o = require('adorn/observe');\n"), errors: [hatch('recorder')]},
+        // DEC-152, Hence REVIEW-41 finding 5: the Function constructor read as a value, then called, reached the
+        // recorder through the registry in a string the lint does not read.
+        {
+            ...inScope(
+                'const make = (() => 0).constructor;\nexport const r = make("return globalThis[Symbol.for(\'adorn.singletons.v1\')].callRecorder.recorder")();\n',
+            ),
+            errors: [hatch('constructor')],
+        },
+        {...inScope("export const make = (() => 0)['constructor'];\n"), errors: [hatch('constructor')]},
+        {
+            ...inScope('const {constructor: make} = () => 0;\nexport const m = make;\n'),
+            errors: [hatch('constructor')],
+        },
+        {
+            ...inScope("const {['constructor']: make} = () => 0;\nexport const m = make;\n"),
+            errors: [hatch('constructor')],
+        },
+        {
+            ...inScope("export const make = Reflect.get(() => 0, 'constructor');\n"),
+            errors: [hatch('constructor')],
+        },
+        {
+            ...inScope('export const make = Object.getPrototypeOf(async () => 0).constructor;\n'),
+            errors: [hatch('constructor')],
+        },
+        {...inScope('export const f = Symbol.for;\n'), errors: [hatch('registry')]},
+        {
+            ...inScope("const S = Symbol;\nexport const k = S.for('adorn.singletons.v1');\n"),
+            errors: [hatch('registry')],
+        },
+        {...inScope("export const f = (k: 'for') => Symbol[k];\n"), errors: [hatch('registry')]},
+        {
+            ...inScope("export const k = globalThis.Symbol.for('adorn.singletons.v1');\n"),
+            errors: [hatch('registry')],
+        },
     ],
 });
 

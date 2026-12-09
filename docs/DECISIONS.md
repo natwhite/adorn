@@ -2523,3 +2523,18 @@ The operand helpers (`toOperand`, the own-property reader, `render`) moved from 
 **Not established.** That the document states the program's clauses: that is Hence's M2, by reviewer judgement. A closure's meaning is only its description.
 
 **Verified.** `src/Projections/docs.functions.test.ts` (6 tests): names, optional positions, a closure clause, returns, a relational `ensures` and effects read from a function; a stored snapshot documents identically; "none", "not stated" and declared effects rendered apart; an unknown constraint listed and not described; a non-contract function and an empty name refused; class documentation untouched.
+## DEC-152 — `no-escape-hatch` reports a hatch where it is read: any `constructor` read, `Symbol` as a value, `Symbol.for` uncalled
+**Status:** ACCEPTED (Hence lane FIX-41-MISC, 2026-12-09; Hence DEC-422, for Hence REVIEW-41 finding 5) · **BUILT** · unreleased
+
+**Context.** The rule listed "a function's `constructor` (the `Function` constructor by another name)" but reported it only as the callee of a call: `const make = (() => 0).constructor` passed, and `make("return globalThis[Symbol.for('adorn.singletons.v1')]…")()` reached the installed recorder in Hence's run image with the lint gate passing. `Symbol.for` was judged only when called directly on the identifier `Symbol`.
+
+**Decision.**
+1. **Any read of a `constructor` property** is the `constructor` hatch: `x.constructor` and `x['constructor']` (called or not), a pattern's `constructor` key (`{constructor: c} = x`), and the string `'constructor'` used as a value (`Reflect.get(f, 'constructor')`). A class's own `constructor`, an object literal's key and a type are not reads.
+2. **`Symbol`**, the global (bare or through the global object): a call `Symbol(...)` and a static member other than `for` (`Symbol.iterator`) are no hatch; `Symbol.for` called on a key the lint reads that does not start `adorn.` is none; `Symbol.for` read without that call, `Symbol` with a computed member, or `Symbol` as a value is the `registry` hatch. A local named `Symbol` is not the global and is not judged (it was).
+3. **What a static rule cannot follow is said:** a computed key the lint cannot read on any other object (`f[k]`) is not followed, so a runner that loads untrusted code must also deny code generation from strings (Hence's runs the child with `--disallow-code-generation-from-strings`, Hence DEC-422).
+
+**Rejected.** Reporting every computed member access (most are ordinary indexing); reporting `.constructor` only when its object is a function expression or an identifier bound to one (the review's first suggestion: `Object.getPrototypeOf(f).constructor` and a parameter's `.constructor` pass it).
+
+**Not established.** That no other route to the `Function` constructor or the registry is open to a static rule: the rule reports what it names.
+
+**Verified.** `addons/eslint/effects.test.ts`: the review's two lines, `['constructor']`, two destructurings, `Reflect.get`, `Object.getPrototypeOf(async () => 0).constructor`, `Symbol.for` as a value, `Symbol` as a value, `Symbol[k]` and `globalThis.Symbol.for('adorn.…')` reported (each of the 10 fails on the rule before this); a class constructor, an object literal's key, a `'constructor'` type, `Symbol.iterator` and `Symbol('x')` not.
