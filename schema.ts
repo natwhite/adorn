@@ -10,15 +10,16 @@
 // prettier-ignore
 export {
     documentClass, documentContracts, renderMarkdown, generateMarkdown,
-    documentFunction, renderFunctionsMarkdown,
 } from './src/Projections/docs';
+// contract() functions (DEC-151; Hence DEC-418), from the function or its stored snapshot.
+export {documentFunction, renderFunctionsMarkdown} from './src/Projections/functionDocs';
+export type {FunctionDoc} from './src/Projections/functionDocs';
 export type {
     ClassDoc,
     MethodDoc,
     ParameterDoc,
     ConstraintDoc,
     FieldDoc,
-    FunctionDoc,
     MarkdownOptions,
 } from './src/Projections/docs';
 

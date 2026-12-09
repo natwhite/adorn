@@ -10,7 +10,8 @@ import {GreaterThanEqual as AtLeast} from '../Contracts/number';
 import {Arg, GreaterThanEqual, Result} from '../Contracts/relation';
 import {defineConstraint} from '../Core/Descriptor';
 import {contractSnapshot} from './contractDiff';
-import {documentContracts, documentFunction, renderFunctionsMarkdown} from './docs';
+import {documentContracts} from './docs';
+import {documentFunction, renderFunctionsMarkdown} from './functionDocs';
 
 const total = contract(
     {

@@ -2516,6 +2516,7 @@ The operand helpers (`toOperand`, the own-property reader, `render`) moved from 
 2. **Read from the snapshot only.** Each constraint is rehydrated with `constraintFromJSON` and described by its own `describe()`; a clause's author-given `description` wins, as in `documentClass`. A constraint this process does not define is listed in `unknownConstraints` and rendered "not described", never guessed.
 3. **What a method's model does not carry:** `optional` (positions an absent argument may leave out); `closures` (each closure check, by band and position, with its `id` and `description` when given: it is enforced but cannot be read, so the document says it exists rather than dropping it as `documentClass` does); `effects` (`[]` is "none", absent is "not stated", never read as none).
 4. **`renderFunctionsMarkdown(docs, options)`** renders each function as `renderMarkdown` renders a method, then those three. Class documentation is unchanged.
+5. **Its own module**, `src/Projections/functionDocs.ts`: `docs.ts` imports from `Core/` only (DEC-012), and a snapshot is a projection's. `docs.ts` exports its method renderer, `toConstraintDoc`, `escapeCell` and `DEFAULT_TITLE` to it (not from `adorn/schema`).
 
 **Rejected.** Registering `contract()` functions in the class registry so `generateMarkdown` finds them (a function has no class, and the registry's enumeration is of classes); rendering in Hence's grader (the measure is of Adorn's documentation, so the renderer is Adorn's).
 
