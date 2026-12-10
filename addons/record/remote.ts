@@ -40,6 +40,7 @@ import {capabilities} from '../../index';
 import type {BandOutcome, CallOutcome, CallRecorder, RecordedEffect} from '../../observe';
 import {guardProbing} from '../../observe';
 import {decode, encode, encodeError, fingerprint, freezeMembers, freezePlain, type Json} from './encode';
+import {isolation} from './isolate';
 import {answeringRemote} from './probing';
 import {
     changedArgs,
@@ -155,6 +156,16 @@ export interface RemoteRun {
     end(end: {readonly exitCode: number; readonly error?: unknown}): void;
 }
 
+/** How the child's side records. */
+export interface RemoteRunOptions {
+    /**
+     * Isolate each call of a step whose contract declares `effects: []` from its caller (DEC-181; Hence DEC-660): the
+     * body runs on fresh copies of its recorded arguments and the caller receives a fresh copy of its recorded outcome,
+     * so neither holds an object the other made or kept. What the record does not hold in full is refused.
+     */
+    readonly isolate?: boolean;
+}
+
 /** The error a use's answer carried, rebuilt to be thrown in the child. */
 function rebuilt(error: {readonly [key: string]: Json} | undefined): Error {
     const e = (error ?? {}) as {name?: unknown; message?: unknown; code?: unknown};
@@ -168,12 +179,19 @@ function rebuilt(error: {readonly [key: string]: Json} | undefined): Error {
  * The child's side (Hence DEC-410): a call recorder that sends what `contract()` reports, and one bag per manifest whose
  * every use is asked of the host. Install the recorder with `setCallRecorder(run.recorder, {lock: true})` before the
  * code is loaded.
+ *
+ * With `isolate` (DEC-181), a call of a step whose contract declares `effects: []` shares no object with its caller:
+ * its body runs on a fresh decode of its arguments as recorded, with no `this`, and its caller receives a fresh decode
+ * of its outcome as recorded; what the record does not hold in full is refused with a `TypeError` (`./isolate`).
  */
-export function remoteRun(channel: RemoteChannel): RemoteRun {
+export function remoteRun(channel: RemoteChannel, options: RemoteRunOptions = {}): RemoteRun {
     const store = new AsyncLocalStorage<number>();
     const current = (): number | null => store.getStore() ?? null;
     const ids = new WeakMap<object, string>();
     const name = (bag: object): string | undefined => ids.get(bag);
+    // The bags by id, for a fresh decode of an isolated call's arguments (DEC-181): a bag is decoded to itself.
+    const byId = new Map<string, object>();
+    const isolated = options.isolate ? isolation(id => byId.get(id)) : undefined;
 
     // What each open call's entry said of its arguments, and the result as the post bands were given it (DEC-163),
     // as fingerprints, wider than a snapshot (DEC-166); and what of each the fingerprint could not read.
@@ -197,6 +215,7 @@ export function remoteRun(channel: RemoteChannel): RemoteRun {
             entered.set(call.callId, print.text);
             argsOf.set(call.callId, call.args);
             if (print.blind !== undefined) blinds.set(call.callId, {args: print.blind});
+            isolated?.enter(call.callId, call.name, call.contract, args);
             channel.send({
                 t: 'enter',
                 call: call.callId,
@@ -271,16 +290,35 @@ export function remoteRun(channel: RemoteChannel): RemoteRun {
                 const value = encode(outcome.value, name);
                 if (before !== undefined && before !== fingerprint(outcome.value, name).text)
                     channel.send({t: 'changed', call: callId, what: 'result'});
+                isolated?.settled(callId, {value});
                 channel.send({t: 'settle', call: callId, outcome: 'returned', value});
-            } else
+            } else {
+                const error = encodeError(outcome.error);
+                isolated?.settled(callId, {error});
                 channel.send({
                     t: 'settle',
                     call: callId,
                     outcome: 'threw',
-                    error: encodeError(outcome.error),
+                    error,
                     ...(judgedValue !== undefined ? {judged: judgedValue} : {}),
                 });
+            }
         },
+        ...(isolated
+            ? {
+                  // DEC-181: an isolated call runs on fresh copies of its recorded arguments. Its arguments' fingerprint
+                  // and the values frozen with its result are then those copies', which the body was given.
+                  handIn(callId: number, args: ReadonlyArray<unknown>, thisArg: unknown) {
+                      const fresh = isolated.handIn(callId, args, thisArg);
+                      if (fresh !== undefined) {
+                          entered.set(callId, fingerprint(fresh, name).text);
+                          argsOf.set(callId, fresh);
+                      }
+                      return fresh;
+                  },
+                  handOut: (callId: number, outcome: CallOutcome) => isolated.handOut(callId, outcome),
+              }
+            : {}),
     };
 
     let made = false;
@@ -393,6 +431,7 @@ export function remoteRun(channel: RemoteChannel): RemoteRun {
             // Each member frozen, so the code holding the bag cannot answer a use in the host's place (DEC-161).
             const one = capabilities(freezeMembers(out) as Capabilities);
             ids.set(one, bag);
+            byId.set(bag, one);
             bags[bag] = one;
         }
         return bags;

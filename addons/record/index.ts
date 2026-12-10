@@ -41,7 +41,15 @@ export type {
 export {recordRun, openRecordFile, startRecording, RecordRefused} from './bootstrap';
 export type {RecordRunOptions, BootstrapBag, RecordFile, Recording} from './bootstrap';
 export {remoteRun, serveRemote} from './remote';
-export type {RemoteChannel, RemoteRun, RemoteHost, RemoteMessage, RemoteUse, RemoteAnswer} from './remote';
+export type {
+    RemoteChannel,
+    RemoteRun,
+    RemoteRunOptions,
+    RemoteHost,
+    RemoteMessage,
+    RemoteUse,
+    RemoteAnswer,
+} from './remote';
 // DEC-178: the freeze record mode applies (DEC-172, DEC-176), for a process that runs a step without the recorder (a
 // fuzzer's raw target) and must freeze as the run does.
 export {encode, encodeError, decode, canonical, holdsOpaque, freezePlain} from './encode';
