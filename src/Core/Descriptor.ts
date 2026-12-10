@@ -422,6 +422,25 @@ export function constraintFromJSON<P extends ConstraintParams = ConstraintParams
 // Construction
 // ---------------------------------------------------------------------------
 
+/**
+ * Every descriptor this copy of adorn made (DEC-164, Hence REVIEW-46 finding 1). A descriptor is known by where it
+ * came from, not by its shape: an object spread from a real descriptor with its `predicate` replaced has every member a
+ * shape check reads (`constraint`, `predicate`, `toJSON`), so a shape check took it as the check, while its `toJSON`
+ * described the real one to the snapshot, the contract digest, the docs and the fuzzer's oracle. Only
+ * {@link createDescriptor} adds to this set, and nothing outside this module can reach it. A consumer constraint is made
+ * through `defineConstraint`, so it is in the set too.
+ *
+ * Per copy, like the definition table above: a descriptor made by another loaded copy of adorn is not this copy's,
+ * and `contract()` refuses it (rebuild it here with `constraintFromJSON(d.toJSON())`, whose check is derived again
+ * from the params it states).
+ */
+const MADE = new WeakSet<object>();
+
+/** Whether `value` is a descriptor this copy of adorn made (DEC-164): known by provenance, never by its shape. */
+export function isMadeDescriptor(value: unknown): value is ConstraintDescriptor<ConstraintParams, unknown> {
+    return typeof value === 'object' && value !== null && MADE.has(value);
+}
+
 function createDescriptor<P extends ConstraintParams>(
     definition: ConstraintDefinition<P>,
     rawParams: P,
@@ -474,7 +493,9 @@ function createDescriptor<P extends ConstraintParams>(
         Object.defineProperty(descriptor, 'locate', {value: locateOf(params), enumerable: true});
     }
 
-    return Object.freeze(descriptor);
+    const made = Object.freeze(descriptor);
+    MADE.add(made);
+    return made;
 }
 
 /**

@@ -12,6 +12,7 @@
  */
 
 import type {ConstraintDescriptor, ConstraintKind, ConstraintParams, JsonValue} from './Descriptor';
+import {isMadeDescriptor} from './Descriptor';
 import type {Postcondition, Precondition} from './ContractRegistry';
 
 /** What a reified precondition is checked against. */
@@ -26,14 +27,36 @@ export interface EnsuresBindings {
     readonly old?: unknown;
 }
 
-/** A descriptor rather than a closure or an options object: it carries identity, params, and `toJSON`. */
+/**
+ * A descriptor rather than a closure or an options object: one this copy of adorn made (DEC-164). It used to be
+ * known by its shape (a `constraint` string, a `predicate` and a `toJSON` function), so a copy of a real descriptor
+ * with its `predicate` replaced was taken as the check while it described the real one (Hence REVIEW-46 finding 1).
+ */
 export function isDescriptor(value: unknown): value is ConstraintDescriptor<ConstraintParams, unknown> {
-    return (
-        !!value &&
-        typeof value === 'object' &&
-        typeof (value as {constraint?: unknown}).constraint === 'string' &&
-        typeof (value as {predicate?: unknown}).predicate === 'function' &&
-        typeof (value as {toJSON?: unknown}).toJSON === 'function'
+    return isMadeDescriptor(value);
+}
+
+/**
+ * Whether `value` has a descriptor's shape (`constraint`, `predicate`, `toJSON`) without being one this copy of adorn
+ * made (DEC-164): a copy, a hand-made object, or a descriptor of another loaded copy. Read by descriptor, running no
+ * getter, so asking runs none of the value's code. Used only to word a refusal.
+ */
+export function looksLikeDescriptor(value: unknown): boolean {
+    if (value === null || typeof value !== 'object' || isMadeDescriptor(value)) return false;
+    const data = (key: string): unknown => {
+        const d = Object.getOwnPropertyDescriptor(value, key);
+        return d && 'value' in d ? d.value : undefined;
+    };
+    return typeof data('constraint') === 'string' && typeof data('predicate') === 'function';
+}
+
+/** The refusal for a value shaped like a descriptor that adorn did not make (DEC-164). */
+export function notMadeHere(where: string): TypeError {
+    return new TypeError(
+        `${where} is shaped like a constraint descriptor but was not made by this copy of adorn (a copy or spread of ` +
+            "one, a hand-made object, or another copy's descriptor). A descriptor is known by where it came from: make " +
+            'it with a factory (NumberContracts.GreaterThanEqual(0)) or defineConstraint, or rebuild one with ' +
+            'constraintFromJSON(d.toJSON()) (DEC-164).',
     );
 }
 

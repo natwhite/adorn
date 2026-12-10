@@ -57,6 +57,7 @@
  */
 
 import {ConstraintDescriptor} from '../Core/Descriptor';
+import {isDescriptor, looksLikeDescriptor, notMadeHere} from '../Core/relations';
 import {MethodKey, recordReturnConstraint} from '../Core/ContractRegistry';
 import {notePendingContract} from '../Adapters/legacy/ContractDiagnostics';
 
@@ -68,7 +69,9 @@ import {notePendingContract} from '../Adapters/legacy/ContractDiagnostics';
  * @param description reserved; see the module note. Validated when supplied, not stored in v1.
  */
 export function Returns(descriptor: ConstraintDescriptor, description?: string): MethodDecorator {
-    if (!descriptor || typeof descriptor.predicate !== 'function') {
+    // Known by provenance (DEC-164): a copy of a descriptor with its predicate replaced is refused, as `contract()` does.
+    if (looksLikeDescriptor(descriptor)) throw notMadeHere('@Returns: the descriptor');
+    if (!isDescriptor(descriptor)) {
         throw new TypeError(
             '@Returns: expected a ConstraintDescriptor (e.g. NumberContracts.GreaterThanEqual(0)). A ' +
                 'bare predicate carries no identity or params and cannot be projected — use @Ensures for ' +

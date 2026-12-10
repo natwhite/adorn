@@ -148,35 +148,3 @@ export function asGuardProbe<T>(operation: string, probe: () => T): T {
         SLOT.probing = before;
     }
 }
-
-/**
- * Report a call's terminal outcome to `recorder` once `result` settles: a synchronous value or throw at once, a
- * promise when it settles. Returns what the caller receives, unchanged in kind (a sync call stays sync).
- */
-export function settleRecorded(recorder: CallRecorder, callId: number, invoke: () => unknown): unknown {
-    let result: unknown;
-    try {
-        result = invoke();
-    } catch (error) {
-        recorder.settle(callId, {outcome: 'threw', error});
-        throw error;
-    }
-    if (
-        result !== null &&
-        typeof result === 'object' &&
-        typeof (result as {then?: unknown}).then === 'function'
-    ) {
-        return (result as PromiseLike<unknown>).then(
-            value => {
-                recorder.settle(callId, {outcome: 'returned', value});
-                return value;
-            },
-            error => {
-                recorder.settle(callId, {outcome: 'threw', error});
-                throw error;
-            },
-        );
-    }
-    recorder.settle(callId, {outcome: 'returned', value: result});
-    return result;
-}

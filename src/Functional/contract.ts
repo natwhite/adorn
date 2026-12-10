@@ -52,6 +52,8 @@ import {
     clauseIdentity,
     isBuiltInRelation,
     isDescriptor,
+    looksLikeDescriptor,
+    notMadeHere,
     relationalPostcondition,
     relationalPrecondition,
 } from '../Core/relations';
@@ -78,7 +80,7 @@ import {
     ViolationFacts,
     SpanKind,
 } from '../Core/Observation';
-import {getCallRecorder, settleRecorded, type BandOutcome} from '../Core/callRecorder';
+import {getCallRecorder, type BandOutcome, type CallOutcome} from '../Core/callRecorder';
 
 /** Any descriptor. */
 type AnyDescriptor = ConstraintDescriptor<ConstraintParams, unknown>;
@@ -479,42 +481,85 @@ export function contractSpecOf(fn: unknown): ContractSpec | undefined {
  * or accepted by the same rules), with no function wrapped: what `contractSnapshot(spec)` reads. Package-internal.
  */
 export function contractMetaOfSpec(spec: ContractSpec, where: string): ContractMeta {
-    const pres = (spec.requires || []).map(toPrecondition);
-    const posts = (spec.ensures || []).map(toPostcondition);
-    const {slots, max, extraArgs, effects} = declare(spec, undefined, where, pres, posts);
-    return {
-        spec,
-        target: () => undefined,
-        pres,
-        posts,
-        slots,
-        signature: {max, extraArgs},
-        returns: spec.returns ? [spec.returns] : [],
-        entries: {requires: spec.requires ?? [], ensures: spec.ensures ?? []},
-        ...(effects ? {effects} : {}),
-    };
+    return metaOf(spec, undefined, where);
 }
 
 /** The meta of `contract(spec, fn)` before it is composed with an inner contract's and frozen. */
 function declareOwn(spec: ContractSpec, fn: AnyFn): ContractMeta {
-    const pres = (spec.requires || []).map(toPrecondition);
-    const posts = (spec.ensures || []).map(toPostcondition);
-    const {slots, max, extraArgs, effects} = declare(spec, fn, 'contract()', pres, posts);
+    return metaOf(spec, fn, 'contract()');
+}
+
+/**
+ * The spec's fields, each read once (DEC-164). A spec is the consumer's object: a getter on it could answer the bands
+ * one list and the snapshot another (`requires` was read once for the bands and again for `entries`, which the
+ * snapshot reads). Every field is read here, once, and the `requires`/`ensures` lists copied, so everything built from
+ * the spec is built from one reading.
+ */
+function readSpec(spec: ContractSpec, where: string): ContractSpec {
+    if (spec === null || typeof spec !== 'object')
+        throw new TypeError(
+            `${where}: the spec must be an object, received ${spec === null ? 'null' : typeof spec}`,
+        );
+    const list = <T>(v: ReadonlyArray<T> | undefined): ReadonlyArray<T> | undefined =>
+        Array.isArray(v) ? Object.freeze(Array.from(v as ReadonlyArray<T>)) : v;
+    const {params, extraArgs, requires, ensures, returns, observe, effects} = spec;
+    const read: {-readonly [K in keyof ContractSpec]: ContractSpec[K]} = {};
+    if (params !== undefined) read.params = params;
+    if (extraArgs !== undefined) read.extraArgs = extraArgs;
+    if (requires !== undefined) read.requires = list(requires);
+    if (ensures !== undefined) read.ensures = list(ensures);
+    if (returns !== undefined) read.returns = returns;
+    if (observe !== undefined) read.observe = observe;
+    if (effects !== undefined) read.effects = effects;
+    return Object.freeze(read);
+}
+
+/**
+ * The `returns` band (DEC-164): a descriptor this copy of adorn made, or nothing. It was taken as written, unchecked, so
+ * a copy of a real descriptor with its `predicate` replaced was the check while its `toJSON` described the real one to
+ * the snapshot, the digest, the docs and the fuzzer (Hence REVIEW-46 finding 1).
+ */
+function returnsOf(returns: unknown, where: string): ReadonlyArray<AnyDescriptor> {
+    if (!returns) return [];
+    if (isDescriptor(returns)) return [returns];
+    if (looksLikeDescriptor(returns)) throw notMadeHere(`${where}: returns`);
+    throw new TypeError(
+        `${where}: returns must be a constraint descriptor (e.g. NumberContracts.GreaterThanEqual(0)); a closure ` +
+            'postcondition goes in ensures (DEC-164)',
+    );
+}
+
+/** The meta a spec declares, read once (DEC-164): `fn` is the wrapped function, absent for a spec alone. */
+function metaOf(spec: ContractSpec, fn: AnyFn | undefined, where: string): ContractMeta {
+    const read = readSpec(spec, where);
+    const pres = (read.requires || []).map(toPrecondition);
+    const posts = (read.ensures || []).map(toPostcondition);
+    const {slots, max, extraArgs, effects} = declare(read, fn, where, pres, posts);
     return {
         spec,
-        target: fn,
+        target: fn ?? (() => undefined),
         pres,
         posts,
         slots,
         signature: {max, extraArgs},
-        returns: spec.returns ? [spec.returns] : [],
-        entries: {requires: spec.requires ?? [], ensures: spec.ensures ?? []},
+        returns: returnsOf(read.returns, where),
+        entries: {requires: read.requires ?? [], ensures: read.ensures ?? []},
         ...(effects ? {effects} : {}),
     };
 }
 
+/** A bare entry shaped like a descriptor that adorn did not make is refused, not run as a closure (DEC-164). */
+function refuseCopiedDescriptor(entry: unknown, where: string): void {
+    if (looksLikeDescriptor(entry)) throw notMadeHere(where);
+    if (entry && typeof entry === 'object' && 'relation' in entry) {
+        const relation = (entry as {relation?: unknown}).relation;
+        if (!isDescriptor(relation) && looksLikeDescriptor(relation)) throw notMadeHere(`${where}: relation`);
+    }
+}
+
 const toPrecondition = (entry: NonNullable<ContractSpec['requires']>[number]): Precondition => {
     if (typeof entry === 'function') return {predicate: entry};
+    refuseCopiedDescriptor(entry, 'contract() requires');
     // A descriptor also has a `predicate`. Only a built-in `relation.*` one is a bare relation; any other keeps
     // its pre-DEC-098 meaning, a `{predicate}` clause called as `predicate(...args)` (a consumer's relation is
     // passed as `{relation: d}`).
@@ -531,6 +576,7 @@ const toPrecondition = (entry: NonNullable<ContractSpec['requires']>[number]): P
 
 const toPostcondition = (entry: NonNullable<ContractSpec['ensures']>[number]): Postcondition => {
     if (typeof entry === 'function') return {predicate: entry};
+    refuseCopiedDescriptor(entry, 'contract() ensures');
     // As in `toPrecondition`: any other bare descriptor stays a `{predicate}` clause, `predicate(result, ...args)`.
     if (isBuiltInRelation(entry)) return relationalPostcondition(entry, {}, 'contract() ensures');
     if ('relation' in entry) {
@@ -644,6 +690,7 @@ function slotAt(params: ReadonlyArray<unknown>, i: number, where: string): Slot 
     if (slot === undefined)
         throw new TypeError(`${at} is undefined. Every parameter is typed (DEC-118): ${SLOT_FIX}.`);
     if (isDescriptor(slot)) return {stack: [slot], optional: false};
+    if (looksLikeDescriptor(slot)) throw notMadeHere(at);
     if (typeof slot === 'function') {
         throw new TypeError(
             `${at} is a function, not a descriptor. A slot is data, not a predicate (DEC-010, DEC-118): ${SLOT_FIX}. ` +
@@ -681,6 +728,7 @@ function slotAt(params: ReadonlyArray<unknown>, i: number, where: string): Slot 
     stack.forEach((d, k) => {
         if (!isDescriptor(d)) {
             const name = Array.isArray(descriptor) ? `${at}.descriptor[${k}]` : `${at}.descriptor`;
+            if (looksLikeDescriptor(d)) throw notMadeHere(name);
             throw new TypeError(`${name} is not a descriptor (DEC-118): ${SLOT_FIX}.`);
         }
     });
@@ -1153,9 +1201,24 @@ function contractImpl<F extends AnyFn>(spec: ContractSpec, fn: F): F {
         const self = this;
         // The arguments as `enter` is given them; `checking` is handed the same array before the body (DEC-163).
         const given = recorder ? [...args] : undefined;
+        // The call's outcome is reported once (DEC-165), from the one classification `settle` made of the result, after
+        // the post bands: the value the bands judged and the caller receives, or the error the caller is thrown. It
+        // used to be reported by reading the result's `then` again after the bands, which a getter could answer
+        // differently, and through callbacks the result's own code was handed and could call twice.
+        let reported = false;
+        const report = (outcome: CallOutcome): void => {
+            if (reported || !recorder) return;
+            reported = true;
+            recorder.settle(callId, outcome);
+        };
         if (recorder) {
             recorder.enter({callId, name: siteName, args: given!, contract: wrapped});
-            return settleRecorded(recorder, callId, () => recorder.within(callId, evaluate));
+            try {
+                return recorder.within(callId, evaluate);
+            } catch (error) {
+                report({outcome: 'threw', error});
+                throw error;
+            }
         }
         return evaluate();
 
@@ -1354,7 +1417,22 @@ function contractImpl<F extends AnyFn>(spec: ContractSpec, fn: F): F {
 
                 // The preconditions and `old` captures have run: a recorder checks the arguments are still as entered.
                 recorder?.checking?.(callId, 'args', given);
-                const invoke = (): unknown => settle(() => fn.apply(self, args), onSettle);
+                // The outcome reported once the post bands have run (DEC-165): a band that throws is what the caller
+                // receives, so it is the outcome; otherwise the settlement `settle` classified.
+                const settled = (s: Settlement<unknown>): void => {
+                    try {
+                        onSettle(s);
+                    } catch (error) {
+                        report({outcome: 'threw', error});
+                        throw error;
+                    }
+                    report(
+                        s.outcome === 'returned'
+                            ? {outcome: 'returned', value: s.value}
+                            : {outcome: 'threw', error: s.error},
+                    );
+                };
+                const invoke = (): unknown => settle(() => fn.apply(self, args), settled);
                 if (sink && sink.scope && observation) {
                     const call: ObservationCall = {observation, thisArg: self, values: [], callId};
                     return sink.scope(call, invoke);
@@ -1413,14 +1491,15 @@ function checked<F extends AnyFn>(
     fn: F,
     options?: {readonly evaluate?: 'first' | 'all'},
 ): CheckedFn<F> {
-    const pres = (spec.requires || []).map(toPrecondition);
-    const posts = (spec.ensures || []).map(toPostcondition);
-    const declared = declare(spec, fn, 'contract.checked()', pres, posts);
+    const read = readSpec(spec, 'contract.checked()');
+    const pres = (read.requires || []).map(toPrecondition);
+    const posts = (read.ensures || []).map(toPostcondition);
+    const declared = declare(read, fn, 'contract.checked()', pres, posts);
     const {max, extraArgs} = declared;
-    const returns: ReadonlyArray<AnyDescriptor> = spec.returns ? [spec.returns] : [];
+    const returns = returnsOf(read.returns, 'contract.checked()');
     const evaluate: 'first' | 'all' = options && options.evaluate === 'all' ? 'all' : 'first';
     // Named as the enforcing wrapper names its site, so the two throw and report the same message.
-    const signature = {max, extraArgs, name: (spec.observe && spec.observe.name) || fn.name || 'anonymous'};
+    const signature = {max, extraArgs, name: (read.observe && read.observe.name) || fn.name || 'anonymous'};
     const run = function (this: unknown, ...args: any[]): ContractVerdict | Promise<ContractVerdict> {
         return evaluateToVerdict(fn, declared, returns, pres, posts, this, args, evaluate, signature);
     };

@@ -95,45 +95,56 @@ export function settle<T>(operation: () => T, onSettle: OnSettle<T>): T {
         throw error;
     }
 
-    if (isThenable(result)) return settleThenable(result, started, onSettle) as any;
-    if (isObservableLike(result)) return settleObservable(result, onSettle) as any;
+    // Classified once (DEC-165): `then` and `subscribe` are each read once, by descriptor, and the function found is the
+    // one called. A getter is never run, so it cannot answer this classification one thing and a later read another.
+    const then = methodOf(result, 'then');
+    if (then) return settleThenable(result, then, started, onSettle) as any;
+    if (methodOf(result, 'subscribe')) return settleObservable(result, onSettle) as any;
 
     onSettle({outcome: 'returned', value: result, durationMs: now() - started, kind: 'sync', settled: true});
     return result;
 }
 
 // ---------------------------------------------------------------------------
-// Result kinds — duck-typed, never `instanceof` (extracted verbatim from Time.ts)
+// Result kinds — duck-typed, never `instanceof`
 // ---------------------------------------------------------------------------
 
-function isThenable(value: any): boolean {
-    return (
-        !!value &&
-        (typeof value === 'object' || typeof value === 'function') &&
-        typeof value.then === 'function'
-    );
+/**
+ * The function a result holds as `key`, as a data member of it or its prototype chain, read by descriptor (DEC-165,
+ * Hence REVIEW-46 finding 2); `undefined` for none, a non-function or an accessor. Duck-typed, never `instanceof`:
+ * adorn does not depend on rxjs, and a second copy of it breaks `instanceof` across realms anyway.
+ *
+ * It was `typeof value.then === 'function'`, a plain read that runs a getter. A `then` getter answering `undefined` to
+ * the classification and a function to a later read made a result that was judged as a value and then reported, to the
+ * run recorder, through the getter's function: the code chose what the record said the call returned, and called the
+ * recorder's callbacks twice. An accessor `then` is not a thenable here; a native promise's `then` is a data member of
+ * `Promise.prototype`, found as one.
+ */
+function methodOf(value: unknown, key: 'then' | 'subscribe'): ((...args: any[]) => unknown) | undefined {
+    if (value === null || (typeof value !== 'object' && typeof value !== 'function')) return undefined;
+    for (let p: object | null = value as object; p !== null; p = Object.getPrototypeOf(p)) {
+        const d = Object.getOwnPropertyDescriptor(p, key);
+        if (d) return 'value' in d && typeof d.value === 'function' ? d.value : undefined;
+    }
+    return undefined;
 }
 
 /**
- * Duck-typed, never `instanceof`. adorn does not depend on rxjs, so there is no `Observable` to be an
- * instance of unless the consumer supplies one; and a second copy of rxjs in `node_modules` breaks
- * `instanceof` across realms anyway. `subscribe` is the only member required — the only one called.
+ * Assimilated into a promise adorn makes, through the `then` found when the result was classified (DEC-165), so a
+ * hand-rolled thenable whose `then` returns `undefined` still hands the caller their value, as `await` does
+ * (SMELL-15). The `then` is called once, with a native promise's resolving functions, which take only the first
+ * settlement: a thenable that calls back twice settles the call once. `Promise.resolve(result)` read `then` again.
  */
-function isObservableLike(value: any): boolean {
-    return (
-        !!value &&
-        (typeof value === 'object' || typeof value === 'function') &&
-        typeof value.subscribe === 'function'
-    );
-}
-
-/**
- * `Promise.resolve(result)` rather than `result.then(...)` directly, so a hand-rolled thenable whose
- * `then` returns `undefined` still hands the caller their value. This is the same normalisation `await`
- * performs (SMELL-15): a method returning a *custom* thenable gets a genuine `Promise` back.
- */
-function settleThenable<T>(result: any, started: number, onSettle: OnSettle<T>): any {
-    return Promise.resolve(result).then(
+function settleThenable<T>(
+    result: any,
+    then: (...args: any[]) => unknown,
+    started: number,
+    onSettle: OnSettle<T>,
+): any {
+    const assimilated = new Promise<any>((resolve, reject) => {
+        Reflect.apply(then, result, [resolve, reject]);
+    });
+    return assimilated.then(
         (value: any) => {
             onSettle({
                 outcome: 'returned',
