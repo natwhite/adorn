@@ -2622,3 +2622,16 @@ The operand helpers (`toOperand`, the own-property reader, `render`) moved from 
 **Not established.** That no other route reports the collector's timing (a `WeakMap` does not: its entries cannot be enumerated).
 
 **Verified.** `addons/eslint/effects.test.ts`: three cases (`new WeakRef(o).deref()`, `new FinalizationRegistry(…)`, `globalThis.WeakRef`); on the rule before this the suite does not compile (it has no `collector` channel).
+
+## DEC-159 — Once the settings are locked, Adorn's clock is withheld from the code it runs
+**Status:** ACCEPTED (Hence lane ADORN-SWEEP, 2026-12-09; Hence DEC-457, for Hence GAP-417 (1)) · **BUILT** · unreleased
+
+**Context.** DEC-157 has Adorn read its own clock through a reference captured when it loads, so a host that pins `performance` and `Date.now` before loading code it does not trust (Hence's run child) keeps Adorn's timing working. Three of Adorn's public outlets hand that duration to whoever asks, and the code can ask: a `@Time({sink})` of its own, `setTimingSink`, and a `contract.checked()` verdict's `durationMs`. Hence's sweep (ADORN-SWEEP) read a sub-millisecond monotonic number through the first two inside the pinned child, with no rule reporting it. `lockSettings` did not cover the `@Time` sink ("none of them changes a verdict").
+
+**Decision.** After `lockSettings()`: `setTimingSink` throws (the lock's message); `Time({sink})` throws when the decorator is made; a `contract.checked()` verdict keeps every field but `durationMs`, whose read throws (`Core/clock.ts` `withDuration`). `@Time()` with no sink of its own still runs (the default sink writes to the console, which the code cannot read back). The host's own outlets keep the duration: the observation sink and the call recorder are pinned by the lock and installed by the host.
+
+**Rejected.** A `durationMs` of `0` or `NaN` after the lock (a number the code would take as measured); dropping the member (a `{...verdict}` would silently lose it, and the type says it is there); refusing `contract.checked()` itself (a verdict as data is a legitimate step tool); a Hence lint rule only (a namespace import reaches `Time` unseen).
+
+**Not established.** That no other export hands the code a clock reading: Hence's sweep calls every function it reaches with no argument, so an outlet needing a particular argument is found only by reading (this one was).
+
+**Verified.** `src/Core/clockWithheld.test.ts` (3 tests): before the lock each outlet carries a number; after it `setTimingSink`, `@Time({sink})` and each verdict kind's `durationMs` throw while `ok`, `value` and `band` read. On the tree before this the second test fails (no throw).

@@ -58,6 +58,7 @@ import {
 import {applyViolationPolicy, DEFAULT_TRUST, type ViolationSite} from '../Core/Configuration';
 import type {Precondition, Postcondition} from '../Core/ContractRegistry';
 import {settle, Settlement} from '../Core/settle';
+import {withDuration} from '../Core/clock';
 import {ExtraArgs, passedCount, resolveExtraArgs, signatureFacts, signatureMessage} from '../Core/signature';
 import {
     EffectFrame,
@@ -850,8 +851,8 @@ function failureVerdict<R>(
         index: first.index,
         facts: first.facts,
         message: first.message,
-        durationMs,
     };
+    withDuration(verdict, durationMs); // DEC-159: withheld from the code once the settings are locked
     if (first.id !== undefined) verdict.id = first.id;
     if (ran) verdict.value = value;
     if (all) verdict.failures = failures;
@@ -1002,7 +1003,7 @@ function evaluateToVerdict<R>(
             }
         }
         if (s.outcome !== 'returned') {
-            verdict = {ok: false, band: 'body', error: s.error, durationMs: s.durationMs};
+            verdict = withDuration({ok: false as const, band: 'body' as const, error: s.error}, s.durationMs);
             return; // a body throw skips the post bands, exactly as the enforcing path does
         }
         const result = s.value as R;
@@ -1036,7 +1037,7 @@ function evaluateToVerdict<R>(
         verdict =
             post.length > 0
                 ? failureVerdict<R>(post, true, result, s.durationMs, all)
-                : {ok: true, value: result, durationMs: s.durationMs};
+                : withDuration({ok: true as const, value: result}, s.durationMs);
     };
 
     let out: unknown;
@@ -1057,7 +1058,7 @@ function evaluateToVerdict<R>(
     }
     // Sync return (verdict set by `onSettle`), or an Observable passthrough (settle fires `onSettle` only on
     // subscription, which has not happened): the stream is handed back as the value, post-bands unchecked.
-    return verdict ?? {ok: true, value: out as R, durationMs: 0};
+    return verdict ?? withDuration({ok: true as const, value: out as R}, 0);
 }
 
 /**

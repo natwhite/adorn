@@ -11,8 +11,11 @@
  *   read-only, so a write to adorn's registry on `globalThis` does not reach around the setters either (an ES module
  *   is strict, so such a write throws).
  *
- * Not covered: the contract diagnostics switch and sink, the `@Time` sink and the class enumeration switch. None of
- * them changes a verdict or what a call recorder hears. The call recorder has its own lock (`setCallRecorder(r, {lock:
+ * - Adorn's clock is withheld from the code (DEC-159): `setTimingSink` throws, `@Time` given a `sink` of its own throws,
+ *   and reading a `contract.checked()` verdict's `durationMs` throws.
+ *
+ * Not covered: the contract diagnostics switch and sink and the class enumeration switch. Neither changes a verdict or
+ * what a call recorder hears, nor hands over a clock reading. The call recorder has its own lock (`setCallRecorder(r, {lock:
  * true})`, Hence DEC-410). The lock cannot be undone: there is no unlock.
  *
  * A setting changed BEFORE the lock stays as it was set: lock after pinning what you mean to pin.

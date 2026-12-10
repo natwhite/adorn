@@ -33,6 +33,8 @@
 
 import {CreateMethodDecorator, InvocationContext} from '../Adapters/legacy/MethodDecoratorFactory';
 import {settle} from '../Core/settle';
+import {refuseIfSettingsLocked, settingsLocked} from '../Core/settingsGuard';
+import {WITHHELD} from '../Core/clock';
 
 // ---------------------------------------------------------------------------
 // The record
@@ -90,8 +92,11 @@ let sink: TimingSink = DEFAULT_SINK;
  * Pass `null` to restore the default `console.log`. The default is a deliberate placeholder: it
  * exists so the decorator does something visible out of the box, not because logging is the intended
  * destination.
+ *
+ * Refused once Adorn's settings are locked (DEC-159): a sink the code installs would hand it Adorn's clock.
  */
 export function setTimingSink(next: TimingSink | null): void {
+    refuseIfSettingsLocked('setTimingSink');
     sink = next || DEFAULT_SINK;
 }
 
@@ -119,6 +124,8 @@ export function getTimingSink(): TimingSink {
 export function Time(options?: TimeOptions): MethodDecorator {
     const label = options && options.label;
     const local = options && options.sink;
+    // DEC-159: a sink of the decorated code's own, given once the settings are locked, would hand it Adorn's clock.
+    if (local && settingsLocked()) throw new TypeError(WITHHELD('@Time({sink})'));
 
     return CreateMethodDecorator(function (context: InvocationContext, proceed: () => any) {
         const report = buildReporter(context, label, local);
