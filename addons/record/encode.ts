@@ -76,6 +76,38 @@ function dataOf(o: object, key: PropertyKey): unknown {
     return undefined;
 }
 
+/**
+ * The built-in error classes' names, by prototype, captured when this module loads. A host may make a frozen
+ * prototype's `name` an accessor (Hence DEC-457's realm freeze turns a writable `name` into one, so code can still
+ * set its own), which a snapshot does not run; the class's own name is known without it.
+ */
+const ERROR_NAMES = new Map<object, string>(
+    [
+        Error,
+        TypeError,
+        RangeError,
+        SyntaxError,
+        ReferenceError,
+        EvalError,
+        URIError,
+        (globalThis as {AggregateError?: ErrorConstructor}).AggregateError,
+    ]
+        .filter((c): c is ErrorConstructor => typeof c === 'function')
+        .map(c => [c.prototype, c.name] as [object, string]),
+);
+
+/** An error's name: an own data `name`, else the nearest built-in error class's, else a data `name` up the chain. */
+function errorName(o: object): unknown {
+    for (let p: object | null = o; p !== null; p = Object.getPrototypeOf(p)) {
+        const d = Object.getOwnPropertyDescriptor(p, 'name');
+        if (d && 'value' in d) return d.value;
+        const known = ERROR_NAMES.get(p);
+        if (known !== undefined) return known;
+        if (d) return undefined;
+    }
+    return undefined;
+}
+
 /** Whether `v` is an error, from this realm or another (a Node built-in's error under a test runner's sandbox). */
 function isError(v: unknown): v is Error {
     return (
@@ -90,7 +122,7 @@ function errorFacts(error: unknown): {[key: string]: Json} {
     if (isError(error)) {
         const text = (v: unknown, none: string): string => (typeof v === 'string' ? v : none);
         const out: {[key: string]: Json} = {
-            name: text(dataOf(error, 'name'), 'Error'),
+            name: text(errorName(error), 'Error'),
             message: text(dataOf(error, 'message'), '(not read: the message is not text)'),
         };
         const code = dataOf(error, 'code');

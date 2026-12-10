@@ -279,3 +279,23 @@ describe("a snapshot runs none of the value's code (DEC-163)", () => {
         expect(ran).toBe(0);
     });
 });
+
+describe("an error's name under a frozen realm (DEC-163)", () => {
+    it("is the built-in class's name when the prototype's name is an accessor, which is not run", () => {
+        const before = Object.getOwnPropertyDescriptor(TypeError.prototype, 'name')!;
+        let ran = 0;
+        Object.defineProperty(TypeError.prototype, 'name', {
+            get: () => (ran++, 'forged'),
+            set: () => undefined,
+            configurable: true,
+        });
+        try {
+            expect(encodeError(new TypeError('x'))).toEqual({name: 'TypeError', message: 'x'});
+            class Mine extends Error {}
+            expect(encodeError(new Mine('y'))).toEqual({name: 'Error', message: 'y'});
+            expect(ran).toBe(0);
+        } finally {
+            Object.defineProperty(TypeError.prototype, 'name', before);
+        }
+    });
+});
