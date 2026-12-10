@@ -58,6 +58,15 @@ export function contractDigest(fn: unknown): string | null {
     return digest;
 }
 
+/**
+ * The faults a recorder states when a value changed while a call's bands were checking it (DEC-163): the record would
+ * otherwise carry arguments the body did not run on, or a result its bands did not judge.
+ */
+export const changedArgs = (call: number): string =>
+    `call ${call}'s arguments changed after its call entry recorded them and before its body ran (a clause or a capture wrote them)`;
+export const changedResult = (call: number): string =>
+    `call ${call}'s result changed after its bands began checking it (a clause wrote it), so the record's return is not the value they judged`;
+
 /** The record format's name. */
 export const RECORD_SCHEMA = 'hence.adorn-record/1';
 
@@ -162,13 +171,18 @@ export function createRecorder(options: RecorderOptions = {}): Recorder {
     };
     const current = (): number | null => store.getStore() ?? null;
     const snapshot = (value: unknown): Json => encode(value, b => bagIds.get(b));
+    // What each open call's entry said of its arguments, and the result as the post bands were given it (DEC-163).
+    const entered = new Map<number, string>();
+    const judged = new Map<number, string>();
     return {
         enter(call) {
+            const args = snapshot(call.args);
+            entered.set(call.callId, JSON.stringify(args));
             add('call', {
                 call: call.callId,
                 parent: current(),
                 step: call.name,
-                args: snapshot(call.args),
+                args,
                 contract: contractDigest(call.contract),
             });
         },
@@ -195,9 +209,24 @@ export function createRecorder(options: RecorderOptions = {}): Recorder {
                 reason: effect.reason,
             });
         },
+        checking(callId, what, value) {
+            const now = JSON.stringify(snapshot(value));
+            if (what === 'result') {
+                judged.set(callId, now);
+                return;
+            }
+            if (entered.has(callId) && entered.get(callId) !== now) faults.push(changedArgs(callId));
+        },
         settle(callId, outcome: CallOutcome) {
-            if (outcome.outcome === 'returned') add('return', {call: callId, value: snapshot(outcome.value)});
-            else add('throw', {call: callId, error: encodeError(outcome.error)});
+            entered.delete(callId);
+            const before = judged.get(callId);
+            judged.delete(callId);
+            if (outcome.outcome === 'returned') {
+                const value = snapshot(outcome.value);
+                if (before !== undefined && before !== JSON.stringify(value))
+                    faults.push(changedResult(callId));
+                add('return', {call: callId, value});
+            } else add('throw', {call: callId, error: encodeError(outcome.error)});
         },
         current,
         world(kind, fields) {

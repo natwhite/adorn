@@ -17,6 +17,8 @@
  * The brand every capability bag carries (`Symbol.for`, so it is the same in every loaded copy of adorn, DEC-095 and
  * DEC-142). Read here rather than through a core export: a snapshot only needs to know that a value is a bag.
  */
+import {types} from 'util';
+
 const BAG_BRAND = Symbol.for('adorn.effects.bag.v1');
 const isCapabilities = (o: object): boolean => Object.getOwnPropertyDescriptor(o, BAG_BRAND)?.value === true;
 
@@ -41,19 +43,63 @@ export type Json = null | boolean | number | string | Json[] | {[key: string]: J
 /** How a bag is named in a snapshot: the id its recorder gave it, or `undefined` for one it did not make. */
 export type BagNamer = (bag: object) => string | undefined;
 
+/**
+ * Reading a value runs none of its code (DEC-163). A snapshot is taken twice of a call's result, before its bands and
+ * at its settlement, and compared; a getter, a proxy trap, an own `then`, `toString` or `message` accessor, or an own
+ * property shadowing a built-in's getter (a typed array's `buffer`) could answer the snapshot one thing and the bands
+ * another. So a member is read by its descriptor and an accessor is never run, a proxy is not read at all, and a
+ * built-in's internal state is read through the intrinsic captured here when this module loads.
+ */
+const intrinsic = <T>(proto: object, key: string): T => {
+    const d = Object.getOwnPropertyDescriptor(proto, key)!;
+    return (d.get ?? d.value) as T;
+};
+const TYPED_ARRAY = Object.getPrototypeOf(Uint8Array.prototype) as object;
+const TA_BUFFER = intrinsic<() => ArrayBufferLike>(TYPED_ARRAY, 'buffer');
+const TA_OFFSET = intrinsic<() => number>(TYPED_ARRAY, 'byteOffset');
+const TA_LENGTH = intrinsic<() => number>(TYPED_ARRAY, 'byteLength');
+const DV_BUFFER = intrinsic<() => ArrayBufferLike>(DataView.prototype, 'buffer');
+const DV_OFFSET = intrinsic<() => number>(DataView.prototype, 'byteOffset');
+const DV_LENGTH = intrinsic<() => number>(DataView.prototype, 'byteLength');
+const DATE_TIME = intrinsic<() => number>(Date.prototype, 'getTime');
+const DATE_ISO = intrinsic<() => string>(Date.prototype, 'toISOString');
+const MAP_ENTRIES = intrinsic<() => IterableIterator<[unknown, unknown]>>(Map.prototype, 'entries');
+const SET_VALUES = intrinsic<() => IterableIterator<unknown>>(Set.prototype, 'values');
+const call = <T>(f: (...a: never[]) => T, self: unknown): T => Reflect.apply(f, self, []);
+
+/** A data member's value found on `o` or its prototype chain; `undefined` for an accessor (not run) or none. */
+function dataOf(o: object, key: PropertyKey): unknown {
+    for (let p: object | null = o; p !== null; p = Object.getPrototypeOf(p)) {
+        const d = Object.getOwnPropertyDescriptor(p, key);
+        if (d) return 'value' in d ? d.value : undefined;
+    }
+    return undefined;
+}
+
 /** Whether `v` is an error, from this realm or another (a Node built-in's error under a test runner's sandbox). */
 function isError(v: unknown): v is Error {
-    return v instanceof Error || Object.prototype.toString.call(v) === '[object Error]';
+    return (
+        typeof v === 'object' &&
+        v !== null &&
+        !types.isProxy(v) &&
+        (v instanceof Error || types.isNativeError(v))
+    );
 }
 
 function errorFacts(error: unknown): {[key: string]: Json} {
     if (isError(error)) {
-        const out: {[key: string]: Json} = {name: error.name, message: error.message};
-        const code = (error as {code?: unknown}).code;
+        const text = (v: unknown, none: string): string => (typeof v === 'string' ? v : none);
+        const out: {[key: string]: Json} = {
+            name: text(dataOf(error, 'name'), 'Error'),
+            message: text(dataOf(error, 'message'), '(not read: the message is not text)'),
+        };
+        const code = dataOf(error, 'code');
         if (typeof code === 'string' || typeof code === 'number') out.code = code;
         return out;
     }
-    return {name: 'non-error', message: String(error)};
+    if (error === null || (typeof error !== 'object' && typeof error !== 'function'))
+        return {name: 'non-error', message: String(error)};
+    return {name: 'non-error', message: '(an object that is not an error: not read)'};
 }
 
 /** What an accessor member has: `get`, `set` or `get,set`. */
@@ -85,6 +131,9 @@ export function holdsOpaque(json: unknown): boolean {
     return Object.values(json).some(holdsOpaque);
 }
 
+/** What a snapshot writes for a proxy, whose every member is answered by code (DEC-163). */
+const PROXY = 'a proxy: its members are answered by code, so it is not read';
+
 /** The snapshot of `value`. */
 export function encode(value: unknown, nameBag: BagNamer = () => undefined): Json {
     const seen = new Map<object, string>();
@@ -105,11 +154,15 @@ export function encode(value: unknown, nameBag: BagNamer = () => undefined): Jso
                 return {$bigint: v.toString()};
             case 'symbol':
                 return {$symbol: v.description ?? ''};
-            case 'function':
-                return {$function: (v as {name?: string}).name || 'anonymous'};
+            case 'function': {
+                if (types.isProxy(v)) return {$unreadable: PROXY};
+                const name = Object.getOwnPropertyDescriptor(v, 'name');
+                return {$function: (name && typeof name.value === 'string' && name.value) || 'anonymous'};
+            }
         }
         if (v === null) return null;
         const o = v as object;
+        if (types.isProxy(o)) return {$unreadable: PROXY};
         if (isCapabilities(o))
             return {$bag: nameBag(o) ?? '(a bag this recorder did not make, or a guarded copy)'};
         const back = seen.get(o);
@@ -117,22 +170,47 @@ export function encode(value: unknown, nameBag: BagNamer = () => undefined): Jso
         seen.set(o, at);
         try {
             if (Array.isArray(o)) {
+                // By descriptor, as an object's members are: an element with a getter is named, not run (DEC-163).
                 const items: Json[] = [];
-                for (let i = 0; i < o.length; i++)
-                    items.push(i in o ? walk(o[i], `${at}[${i}]`) : {$hole: true});
+                for (let i = 0; i < o.length; i++) {
+                    const d = Object.getOwnPropertyDescriptor(o, i);
+                    items.push(
+                        !d
+                            ? {$hole: true}
+                            : 'value' in d
+                              ? walk(d.value, `${at}[${i}]`)
+                              : {$accessor: accessorKind(d)},
+                    );
+                }
                 return items;
             }
-            if (o instanceof Date) return {$date: Number.isNaN(o.getTime()) ? 'invalid' : o.toISOString()};
-            if (o instanceof Map)
+            if (types.isDate(o)) {
+                const time = call(DATE_TIME, o);
+                return {$date: Number.isNaN(time) ? 'invalid' : call(DATE_ISO, o)};
+            }
+            if (types.isMap(o))
                 return {
-                    $map: [...o].map(([k, x], i) => [walk(k, `${at}<key ${i}>`), walk(x, `${at}<${i}>`)]),
+                    $map: [...call(MAP_ENTRIES, o)].map(([k, x], i) => [
+                        walk(k, `${at}<key ${i}>`),
+                        walk(x, `${at}<${i}>`),
+                    ]),
                 };
-            if (o instanceof Set) return {$set: [...o].map((x, i) => walk(x, `${at}<${i}>`))};
-            if (ArrayBuffer.isView(o))
-                return {$bytes: Buffer.from(o.buffer, o.byteOffset, o.byteLength).toString('base64')};
-            if (o instanceof ArrayBuffer) return {$bytes: Buffer.from(o).toString('base64')};
+            if (types.isSet(o)) return {$set: [...call(SET_VALUES, o)].map((x, i) => walk(x, `${at}<${i}>`))};
+            if (types.isTypedArray(o))
+                return {
+                    $bytes: Buffer.from(
+                        new Uint8Array(call(TA_BUFFER, o), call(TA_OFFSET, o), call(TA_LENGTH, o)),
+                    ).toString('base64'),
+                };
+            if (types.isDataView(o))
+                return {
+                    $bytes: Buffer.from(
+                        new Uint8Array(call(DV_BUFFER, o), call(DV_OFFSET, o), call(DV_LENGTH, o)),
+                    ).toString('base64'),
+                };
+            if (types.isAnyArrayBuffer(o)) return {$bytes: Buffer.from(new Uint8Array(o)).toString('base64')};
             if (isError(o)) return {$error: errorFacts(o)};
-            if (typeof (o as {then?: unknown}).then === 'function') return {$promise: true};
+            if (typeof dataOf(o, 'then') === 'function') return {$promise: true};
             // Own enumerable members, read by descriptor (Hence DEC-411): a data member's value; an accessor is
             // written as what it is and never run, since running a getter is the snapshot doing something; a member
             // keyed by a symbol goes in `symbols`, by its description.
@@ -156,7 +234,10 @@ export function encode(value: unknown, nameBag: BagNamer = () => undefined): Jso
                 // A class instance: what it keeps in private (`#`) fields cannot be read by any reflection, and what
                 // its prototype's accessors would answer is not run. The snapshot says so (`opaque`), and names the
                 // inherited accessors, so a replay can say a match of two instances was partly compared.
-                const name = (proto?.constructor as {name?: string} | undefined)?.name || 'anonymous';
+                const ctor = dataOf(proto, 'constructor');
+                const named =
+                    typeof ctor === 'function' ? Object.getOwnPropertyDescriptor(ctor, 'name') : undefined;
+                const name = (named && typeof named.value === 'string' && named.value) || 'anonymous';
                 const inherited = inheritedAccessors(proto);
                 return {
                     $instance: name,

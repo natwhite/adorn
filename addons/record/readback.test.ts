@@ -8,12 +8,13 @@
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import {contract} from '../../index';
+import {contract, NumberContracts, ObjectContracts} from '../../index';
 import type {Capabilities} from '../../index';
 import {setCallRecorder} from '../../observe';
 import {resetConfiguration} from '../../src/Core/Configuration';
+import {encodeError} from './encode';
 import {Defined} from '../../src/Contracts/value';
-import {recordRun, remoteRun, serveRemote, startRecording, type RemoteChannel} from './index';
+import {encode, recordRun, remoteRun, serveRemote, startRecording, type RemoteChannel} from './index';
 
 const BUILD = {code: 'sha256:fixture', entry: 'job.ts', export: 'run'};
 const ROLES = {'in/inputs.json': 'input', 'out/outputs.json': 'output'} as const;
@@ -185,5 +186,96 @@ describe('the host checks an effects band against the uses it performed (DEC-161
         const summary = record[record.length - 1];
         expect(record.filter(e => e.kind === 'effect.refused').length).toBeGreaterThan(0);
         expect(summary).toMatchObject({complete: true});
+    });
+});
+
+describe('a clause that changes a value its bands checked makes the record incomplete (DEC-163)', () => {
+    // Given by name, as the forger does: `pure-clauses` reads only a clause written in place.
+    function settle(result: {total: number}): boolean {
+        result.total = -1;
+        return true;
+    }
+    function shrink(items: number[]): boolean {
+        items.splice(0, items.length);
+        return true;
+    }
+    const total = contract(
+        {
+            params: [Defined()],
+            returns: ObjectContracts.Fields({total: NumberContracts.GreaterThanEqual(0)}),
+            ensures: [settle],
+        },
+        function total(items: number[]) {
+            return {total: items.length};
+        },
+    );
+    const count = contract({params: [Defined()], requires: [shrink]}, function count(items: number[]) {
+        return items.length;
+    });
+    const honest = contract(
+        {params: [Defined()], returns: NumberContracts.GreaterThanEqual(0), ensures: [(r: number) => r >= 0]},
+        function honest(items: number[]) {
+            return items.length;
+        },
+    );
+    const run = (step: (items: number[]) => unknown) => async () => void step([5, 6]);
+
+    it('in another process: a result changed by an ensures clause, or arguments changed by a requires clause', async () => {
+        for (const step of [total, count]) {
+            const record = await recordRemotely(run(step));
+            expect(record[record.length - 1]).toMatchObject({complete: false});
+        }
+        const clean = await recordRemotely(run(honest));
+        expect(clean[clean.length - 1]).toMatchObject({complete: true, exitCode: 0});
+    });
+
+    it('in one process too', async () => {
+        for (const step of [total, count]) {
+            const {record} = await recordRun({bags: io(), build: BUILD, run: run(step)});
+            expect(record[record.length - 1]).toMatchObject({complete: false});
+        }
+        const {record} = await recordRun({bags: io(), build: BUILD, run: run(honest)});
+        expect(record[record.length - 1]).toMatchObject({complete: true});
+    });
+});
+
+describe("a snapshot runs none of the value's code (DEC-163)", () => {
+    it('names an accessor element, a proxy, an own then, toString or message accessor, and reads built-ins by their intrinsics', () => {
+        let ran = 0;
+        const getter = {
+            get() {
+                ran++;
+                return -1;
+            },
+            enumerable: true,
+        };
+        const array: unknown[] = [1, 2];
+        Object.defineProperty(array, 0, getter);
+        expect(encode(array)).toEqual([{$accessor: 'get'}, 2]);
+        const trap = new Proxy(
+            {total: 5},
+            {get: () => (ran++, -1), getOwnPropertyDescriptor: () => (ran++, undefined)},
+        );
+        expect(encode(trap)).toEqual({$unreadable: expect.stringContaining('a proxy')});
+        expect(encode(new Proxy(() => 0, {get: () => (ran++, 'x')}))).toEqual({
+            $unreadable: expect.stringContaining('a proxy'),
+        });
+        const thenable = {};
+        Object.defineProperty(thenable, 'then', {get: () => (ran++, () => undefined)});
+        expect(encode(thenable)).toEqual({});
+        const error = new Error('real');
+        Object.defineProperty(error, 'message', {get: () => (ran++, 'forged')});
+        expect(encodeError(error)).toEqual({name: 'Error', message: '(not read: the message is not text)'});
+        expect(encodeError({toString: () => (ran++, 'forged')})).toMatchObject({name: 'non-error'});
+        const bytes = new Uint8Array([1, 2, 3]);
+        Object.defineProperty(bytes, 'buffer', {get: () => (ran++, new Uint8Array([9]).buffer)});
+        expect(encode(bytes)).toEqual({$bytes: Buffer.from([1, 2, 3]).toString('base64')});
+        const date = new Date(0);
+        Object.defineProperty(date, 'toISOString', {value: () => (ran++, 'forged')});
+        expect(encode(date)).toEqual({$date: '1970-01-01T00:00:00.000Z'});
+        const map = new Map([[1, 2]]);
+        Object.defineProperty(map, Symbol.iterator, {value: () => (ran++, [][Symbol.iterator]())});
+        expect(encode(map)).toEqual({$map: [[1, 2]]});
+        expect(ran).toBe(0);
     });
 });

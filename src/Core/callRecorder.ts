@@ -23,6 +23,9 @@
  * 5. `settle`, once, after the last band: the value the caller receives, or the error it is thrown (a promise's
  *    settlement for an async call).
  *
+ * And, to a recorder that has it, `checking` (DEC-163): the arguments just before the body, and the result before the
+ * post bands.
+ *
  * The decorator weave (`@Contract`, `@Validate`) does not report to it.
  *
  * ## Guard probes
@@ -79,6 +82,14 @@ export interface CallRecorder {
     band(callId: number, outcome: BandOutcome): void;
     effect(callId: number, effect: RecordedEffect): void;
     settle(callId: number, outcome: CallOutcome): void;
+    /**
+     * Optional (DEC-163): told the values the bands judge, at the two points where a clause the consumer wrote may have
+     * run on them: `'args'` just before the body runs, with the same array `enter` was given (the preconditions and
+     * `old` captures have run); `'result'` when the body has returned, before the effects, returns and ensures bands. A
+     * recorder that compares them with what `enter` and `settle` are given can tell when a clause changed a value
+     * after it was recorded or checked, so the record would describe a value the call did not run on or return.
+     */
+    checking?(callId: number, what: 'args' | 'result', value: unknown): void;
 }
 
 const SLOT = globalSlot('callRecorder', () => ({

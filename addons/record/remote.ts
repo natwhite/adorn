@@ -19,7 +19,8 @@
  * ## The protocol
  *
  * Messages are JSON, in one ordered stream from the child to the host. `enter`, `band`, `effect` and `settle` carry the
- * recorder seam's reports, encoded in the child (a bag is named by its id); `use` asks for one world use and waits for
+ * recorder seam's reports, encoded in the child (a bag is named by its id); `changed` says a call's arguments or result
+ * changed while its bands checked them (DEC-163), which the host makes a fault; `use` asks for one world use and waits for
  * its answer (`{ok: true, value}` with the value encoded, or `{ok: false, error}`); `end` says how the run ended. The
  * transport is the runner's: {@link RemoteChannel} on the child's side, {@link serveRemote}'s `handle` on the host's.
  * The host checks every message's shape, and a message it cannot take is a recorder fault, so the record is then not
@@ -40,7 +41,7 @@ import type {BandOutcome, CallOutcome, CallRecorder, RecordedEffect} from '../..
 import {guardProbing} from '../../observe';
 import {decode, encode, encodeError, freezeMembers, type Json} from './encode';
 import {answeringRemote} from './probing';
-import {contractDigest, type BagManifest, type Recorder} from './recorder';
+import {changedArgs, changedResult, contractDigest, type BagManifest, type Recorder} from './recorder';
 
 /** A world use asked for by the child. */
 export interface RemoteUse {
@@ -101,6 +102,7 @@ export type RemoteMessage =
           readonly outcome: 'threw';
           readonly error: {readonly [key: string]: Json};
       }
+    | {readonly t: 'changed'; readonly call: number; readonly what: 'args' | 'result'}
     | RemoteUse
     | {readonly t: 'end'; readonly exitCode: number; readonly error?: {readonly [key: string]: Json}};
 
@@ -144,16 +146,27 @@ export function remoteRun(channel: RemoteChannel): RemoteRun {
     const ids = new WeakMap<object, string>();
     const name = (bag: object): string | undefined => ids.get(bag);
 
+    // What each open call's entry said of its arguments, and the result as the post bands were given it (DEC-163).
+    const entered = new Map<number, string>();
+    const judged = new Map<number, string>();
     const recorder: CallRecorder = {
         enter(call) {
+            const args = encode(call.args, name);
+            entered.set(call.callId, JSON.stringify(args));
             channel.send({
                 t: 'enter',
                 call: call.callId,
                 parent: current(),
                 step: call.name,
-                args: encode(call.args, name),
+                args,
                 contract: contractDigest(call.contract),
             });
+        },
+        checking(callId, what, value) {
+            const now = JSON.stringify(encode(value, name));
+            if (what === 'result') judged.set(callId, now);
+            else if (entered.has(callId) && entered.get(callId) !== now)
+                channel.send({t: 'changed', call: callId, what: 'args'});
         },
         within(callId, run) {
             return store.run(callId, run);
@@ -182,11 +195,21 @@ export function remoteRun(channel: RemoteChannel): RemoteRun {
             });
         },
         settle(callId, outcome: CallOutcome) {
-            channel.send(
-                outcome.outcome === 'returned'
-                    ? {t: 'settle', call: callId, outcome: 'returned', value: encode(outcome.value, name)}
-                    : {t: 'settle', call: callId, outcome: 'threw', error: encodeError(outcome.error)},
-            );
+            entered.delete(callId);
+            const before = judged.get(callId);
+            judged.delete(callId);
+            if (outcome.outcome === 'returned') {
+                const value = encode(outcome.value, name);
+                if (before !== undefined && before !== JSON.stringify(value))
+                    channel.send({t: 'changed', call: callId, what: 'result'});
+                channel.send({t: 'settle', call: callId, outcome: 'returned', value});
+            } else
+                channel.send({
+                    t: 'settle',
+                    call: callId,
+                    outcome: 'threw',
+                    error: encodeError(outcome.error),
+                });
         },
     };
 
@@ -490,6 +513,13 @@ export function serveRemote(target: {
                         operation: m.operation,
                         reason: m.reason,
                     });
+                    return undefined;
+                case 'changed':
+                    if (!known(m.call) || (m.what !== 'args' && m.what !== 'result'))
+                        return drop('a changed value without its call or what changed');
+                    recorder.fault(
+                        `the run's process reported that ${m.what === 'args' ? changedArgs(m.call) : changedResult(m.call)}`,
+                    );
                     return undefined;
                 case 'settle':
                     if (!known(m.call)) return drop('an outcome for a call it never entered');

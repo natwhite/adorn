@@ -1151,8 +1151,10 @@ function contractImpl<F extends AnyFn>(spec: ContractSpec, fn: F): F {
         const recorder = getCallRecorder();
         const callId = observe || recorder ? nextCallId() : 0;
         const self = this;
+        // The arguments as `enter` is given them; `checking` is handed the same array before the body (DEC-163).
+        const given = recorder ? [...args] : undefined;
         if (recorder) {
-            recorder.enter({callId, name: siteName, args: [...args], contract: wrapped});
+            recorder.enter({callId, name: siteName, args: given!, contract: wrapped});
             return settleRecorded(recorder, callId, () => recorder.within(callId, evaluate));
         }
         return evaluate();
@@ -1279,6 +1281,8 @@ function contractImpl<F extends AnyFn>(spec: ContractSpec, fn: F): F {
                 // 3. Call, timed and async-aware. The return/postcondition band runs on the SETTLED value; an
                 // onSettle throw propagates (sync) or rejects the returned promise (async) — that IS the enforcement.
                 const onSettle = (s: Settlement<unknown>): void => {
+                    // The value the post bands judge, before any of them runs a clause on it (DEC-163).
+                    if (s.outcome === 'returned') recorder?.checking?.(callId, 'result', s.value);
                     if (sink && observation) {
                         sink.record?.({
                             kind: 'completed',
@@ -1348,6 +1352,8 @@ function contractImpl<F extends AnyFn>(spec: ContractSpec, fn: F): F {
                     }
                 };
 
+                // The preconditions and `old` captures have run: a recorder checks the arguments are still as entered.
+                recorder?.checking?.(callId, 'args', given);
                 const invoke = (): unknown => settle(() => fn.apply(self, args), onSettle);
                 if (sink && sink.scope && observation) {
                     const call: ObservationCall = {observation, thisArg: self, values: [], callId};
