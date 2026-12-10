@@ -50,6 +50,20 @@ export type {
     ParamSnapshot,
 } from './src/Projections/contractDiff';
 
+// The bands of a recorded call judged again (DEC-169, Hence DEC-469): the core of the out-of-process verifier, which
+// `adorn/record` builds on. Tooling that re-checks a recorded call against its frozen contract, so not the root.
+export {judgeBands, loadStep, stepsOfModule} from './src/Functional/verifier';
+export type {
+    BandVerdict,
+    ContractFunction,
+    HostUse,
+    LoadedStep,
+    RecordedCallValues,
+    RecordedValue,
+    RefusedUse,
+    VerifiedBand,
+    VerifierSource,
+} from './src/Functional/verifier';
 // `normalise` rehydrates the whole built-in vocabulary (a `Satisfies` over any descriptor, a time comparison),
 // and an identity is only rehydratable once its defining module has been evaluated. A tool that imports just
 // this subpath (a CI diff of two serialised clauses) has loaded nothing else, so the built-in vocabulary is

@@ -437,9 +437,15 @@ export function fingerprint(value: unknown, nameBag: BagNamer = () => undefined)
 
 /**
  * The value a snapshot stands for, for the kinds a replay serves (strings, numbers, booleans, `undefined`, plain data).
- * A reference (`$bag`, `$function`, `$promise`) has no value to give back and is returned as written.
+ * A reference (`$bag`, `$function`, `$promise`) has no value to give back and is returned as written, except that a
+ * `$bag` is handed to `bag` when one is given (the verifier's stand-in, DEC-169).
  */
-export function decode(json: Json): unknown {
+export function decode(json: Json, bag?: (id: string) => unknown): unknown {
+    return decodeWith(json, bag);
+}
+
+function decodeWith(json: Json, bag: ((id: string) => unknown) | undefined): unknown {
+    const decode = (j: Json): unknown => decodeWith(j, bag);
     if (json === null || typeof json !== 'object') return json;
     if (Array.isArray(json)) {
         const items: unknown[] = new Array(json.length);
@@ -473,6 +479,8 @@ export function decode(json: Json): unknown {
                 return new Set((body as Json[]).map(decode));
             case '$bytes':
                 return new Uint8Array(Buffer.from(body as string, 'base64'));
+            case '$bag':
+                return bag ? bag(String(body)) : json;
             case '$object':
                 return Object.fromEntries(
                     Object.entries(body as object).map(([k, v]) => [k, decode(v as Json)]),

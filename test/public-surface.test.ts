@@ -604,6 +604,10 @@ describe('DEC-097 surface curation: the subpaths carry exactly what the root she
             'fragmentImplies',
             'contractDiff',
             'contractSnapshot',
+            // DEC-169: the bands of a recorded call judged again, the core of the out-of-process verifier.
+            'loadStep',
+            'judgeBands',
+            'stepsOfModule',
         ]) {
             expect(typeof (introspection as Record<string, unknown>)[name]).toBe('function');
             notOnRoot(name);

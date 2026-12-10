@@ -1,0 +1,514 @@
+/**
+ * The verifier's evaluator (DEC-169; Adorn DEC-168, Hence DEC-469).
+ *
+ * - One evaluator: the same calls, judged in process by `contract()` (recorded) and again from the record by the
+ *   verifier, give the same verdict and the same failure facts for every band the run reached, under the default
+ *   policy and under a policy that lets every band run; and both go through `src/Functional/bands.ts`.
+ * - Fresh decodes, snapshot-derived checks, the host's log, and `unknown` where a value does not decode.
+ * - Load once, verify many.
+ */
+
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+import {
+    contract,
+    NumberContracts,
+    ObjectContracts,
+    RelationContracts as R,
+    setViolationPolicy,
+} from '../../index';
+import type {Capabilities} from '../../index';
+import {contractSnapshot} from '../../introspection';
+import {setCallRecorder} from '../../observe';
+import {resetConfiguration} from '../../src/Core/Configuration';
+import {Defined} from '../../src/Contracts/value';
+import * as bands from '../../src/Functional/bands';
+import * as record from './index';
+import {
+    callsOfRecord,
+    contractDigest,
+    createVerifier,
+    snapshotDigest,
+    startRecording,
+    stepsOfModule,
+    verifyRecord,
+    type CallVerdicts,
+    type Json,
+    type RecordEntry,
+    type RecordedCall,
+} from './index';
+
+const BUILD = {code: 'sha256:fixture', entry: 'job.ts', export: 'run'};
+
+let root: string;
+beforeEach(() => {
+    root = fs.mkdtempSync(path.join(os.tmpdir(), 'adorn-verify-'));
+    fs.mkdirSync(path.join(root, 'in'));
+    fs.writeFileSync(path.join(root, 'in', 'a.txt'), 'alpha');
+    fs.writeFileSync(path.join(root, 'secret.txt'), 'shh');
+});
+afterEach(() => {
+    setCallRecorder(null);
+    resetConfiguration();
+    fs.rmSync(root, {recursive: true, force: true});
+});
+
+// ---------------------------------------------------------------------------
+// The steps: honest code, each band failing on some input.
+// ---------------------------------------------------------------------------
+
+const scale = contract(
+    {
+        params: [NumberContracts.Between(0, 100)],
+        requires: [R.GreaterThan(R.Arg(0), R.Value(0))],
+        returns: NumberContracts.GreaterThanEqual(0),
+        ensures: [{predicate: (r: number, n: number) => r === n * 2, description: 'doubles', id: 'double'}],
+        effects: [],
+    },
+    function scale(n: number): number {
+        if (n === 7) return -1; // the returns band fails
+        if (n === 9) return 19; // the ensures band fails
+        return n * 2;
+    },
+);
+
+const grow = contract(
+    {
+        params: [ObjectContracts.Fields({count: NumberContracts.GreaterThanEqual(0)})],
+        ensures: [
+            {
+                relation: R.Equal(R.Result('count'), R.Old('count')),
+                capture: (o: {count: number}) => ({count: o.count + 1}),
+                description: 'one more',
+            },
+        ],
+        effects: [],
+    },
+    function grow(o: {count: number}): {count: number} {
+        return {count: o.count === 3 ? 99 : o.count + 1};
+    },
+);
+
+const readOne = contract(
+    {
+        params: [Defined(), Defined()],
+        effects: [{world: 'files', access: ['read'], scope: {paths: ['in/*']}}],
+    },
+    function readOne(io: Capabilities, p: string): string {
+        return io.files!.readSync(p);
+    },
+);
+
+const STEPS = {scale, grow, readOne};
+
+/** Run `body` recorded in process; return the record. */
+function recordInProcess(body: (io: Capabilities) => void, policy: 'throw' | 'suppress'): RecordEntry[] {
+    const recording = startRecording({bags: {io: {root}}, build: BUILD});
+    if (policy === 'suppress') setViolationPolicy(() => undefined);
+    setCallRecorder(recording.recorder);
+    try {
+        body(recording.bags.io);
+    } finally {
+        setCallRecorder(null);
+    }
+    return recording.finish({exitCode: 0});
+}
+
+const attempt = (f: () => unknown): void => {
+    try {
+        f();
+    } catch {
+        // a band's refusal: the record holds it
+    }
+};
+
+const CALLS = (io: Capabilities): void => {
+    for (const n of [5, 500, 0, 7, 9]) attempt(() => scale(n));
+    attempt(() => (scale as (...a: unknown[]) => unknown)(5, 6)); // past the signature
+    for (const count of [1, 3, -1]) attempt(() => grow({count}));
+    attempt(() => readOne(io, 'in/a.txt'));
+    attempt(() => readOne(io, 'secret.txt'));
+};
+
+/**
+ * Every band the run reached: the verifier says what the run said, with the same failure facts. The one exception is a
+ * band after the body of a call that threw: the record holds no result, so the verifier leaves it unknown. Returns how
+ * many bands were compared, and how many were left unknown so.
+ */
+function expectAgreement(
+    entries: RecordEntry[],
+    verdicts: CallVerdicts[],
+): {compared: number; noResult: number} {
+    const calls = callsOfRecord(entries);
+    let compared = 0;
+    let noResult = 0;
+    calls.forEach((call, k) => {
+        const v = verdicts[k];
+        expect(v.faults).toEqual([]);
+        expect(v.contract).toBe('matches');
+        for (const c of call.claimed ?? []) {
+            const band = v.bands.find(b => b.band === c.band)!;
+            if (band.verdict === 'unknown') {
+                expect(call.outcome?.kind).toBe('throw');
+                expect(band.partly).toMatch(/the call threw: the record holds no result/);
+                noResult += 1;
+                continue;
+            }
+            expect({call: call.call, band: c.band, verdict: band.verdict}).toEqual({
+                call: call.call,
+                band: c.band,
+                verdict: c.held ? 'held' : 'failed',
+            });
+            expect(band.clauses).toBe(c.clauses);
+            expect(JSON.parse(JSON.stringify(band.failed ?? null))).toEqual(c.failed ?? null);
+            if (c.band === 'effects') expect(band.uses).toBe(c.uses);
+            compared += 1;
+        }
+    });
+    return {compared, noResult};
+}
+
+describe('one evaluator: in process and out of process judge the same calls alike (DEC-169)', () => {
+    it.each(['throw', 'suppress'] as const)(
+        'every band the run reached, under the %s policy, has the same verdict and facts',
+        policy => {
+            const entries = recordInProcess(CALLS, policy);
+            const verifier = createVerifier(stepsOfModule(STEPS));
+            const {compared, noResult} = expectAgreement(entries, verifyRecord(verifier, entries));
+            // Under a policy that lets every band run, every call returns, so every band is compared.
+            if (policy === 'suppress') expect(noResult).toBe(0);
+            // scale(7)'s returns; scale(9)'s returns (held) and ensures; grow({count: 3})'s ensures.
+            else expect(noResult).toBe(4);
+            // Each band failed somewhere, and held somewhere.
+            const claimed = callsOfRecord(entries).flatMap(c => c.claimed ?? []);
+            for (const band of ['params', 'signature', 'requires', 'effects', 'returns', 'ensures'])
+                expect(new Set(claimed.filter(c => c.band === band).map(c => c.held))).toEqual(
+                    new Set([true, false]),
+                );
+            expect(compared).toBeGreaterThan(policy === 'throw' ? 30 : 40);
+        },
+    );
+
+    it('both go through the band evaluator: contract() and the verifier call the same judges', () => {
+        const spy = jest.spyOn(bands, 'judgeReturns');
+        try {
+            attempt(() => scale(7));
+            expect(spy).toHaveBeenCalledTimes(1);
+            const verifier = createVerifier({scale});
+            verifier.verify({step: 'scale', args: [7], outcome: {kind: 'return', value: -1}});
+            expect(spy).toHaveBeenCalledTimes(2);
+            expect(spy.mock.results.map(r => (r.value as bands.BandJudgement).outcome.held)).toEqual([
+                false,
+                false,
+            ]);
+        } finally {
+            spy.mockRestore();
+        }
+    });
+});
+
+describe('what the verifier is given and how it judges', () => {
+    it('a call ran under the contract it says: the digest is the snapshot digest the recorder writes', () => {
+        const verifier = createVerifier({scale});
+        expect(snapshotDigest(contractSnapshot(scale))).toBe(contractDigest(scale));
+        const good = verifier.verify({
+            step: 'scale',
+            contract: contractDigest(scale),
+            args: [5],
+            outcome: {kind: 'return', value: 10},
+        });
+        expect(good.contract).toBe('matches');
+        expect(good.faults).toEqual([]);
+        const other = verifier.verify({
+            step: 'scale',
+            contract: 'sha256:other',
+            args: [5],
+            outcome: {kind: 'return', value: 10},
+        });
+        expect(other.contract).toBe('differs');
+        expect(other.faults[0]).toMatch(/does not declare/);
+    });
+
+    it('a snapshot alone judges every reified band; a closure clause is unknown without the module', () => {
+        const json = JSON.parse(JSON.stringify(contractSnapshot(scale)));
+        const verifier = createVerifier({scale: {snapshot: json}});
+        const v = verifier.verify({step: 'scale', args: [7], outcome: {kind: 'return', value: -1}});
+        const by = Object.fromEntries(v.bands.map(b => [b.band, b]));
+        expect(by.params.verdict).toBe('held');
+        expect(by.requires.verdict).toBe('held');
+        expect(by.returns.verdict).toBe('failed');
+        expect(by.ensures.verdict).toBe('unknown');
+        expect(by.ensures.partly).toMatch(/closure, and no module/);
+        // With the module beside it, the closure runs.
+        const both = createVerifier({scale: {snapshot: json, contract: scale}});
+        expect(
+            both
+                .verify({step: 'scale', args: [9], outcome: {kind: 'return', value: 19}})
+                .bands.find(b => b.band === 'ensures')!.verdict,
+        ).toBe('failed');
+    });
+
+    it('a snapshot that is not the module contract is refused at load', () => {
+        const json = JSON.parse(JSON.stringify(contractSnapshot(grow)));
+        expect(() => createVerifier({scale: {snapshot: json, contract: scale}})).toThrow(
+            /not the snapshot given/,
+        );
+    });
+
+    it('each clause gets its own fresh decode: a clause that changes its input changes only its copy', () => {
+        // FIX-45-ADORN clause-mutate: `settle` sets the result's total to -1 and holds; the returns band runs first.
+        const settleClause = (r: {total: number}) => {
+            r.total = -1;
+            return true;
+        };
+        const total = contract(
+            {
+                params: [Defined()],
+                returns: ObjectContracts.Fields({total: NumberContracts.GreaterThanEqual(0)}),
+                ensures: [settleClause, (r: {total: number}) => r.total >= 0],
+                effects: [],
+            },
+            function total(items: number[]) {
+                return {total: items.length};
+            },
+        );
+        const v = createVerifier({total}).verify({
+            step: 'total',
+            args: [[5]],
+            outcome: {kind: 'return', value: {total: 1}},
+            uses: [],
+        });
+        expect(v.bands.map(b => [b.band, b.verdict])).toEqual([
+            ['params', 'held'],
+            ['signature', 'held'],
+            ['effects', 'held'],
+            ['returns', 'held'],
+            ['ensures', 'held'],
+        ]);
+    });
+
+    it('a value the record cannot decode leaves its band unknown, never held', () => {
+        const box = contract(
+            {params: [Defined()], ensures: [(r: {count: number}) => r.count >= 0], effects: []},
+            function box(n: number) {
+                return {count: n};
+            },
+        );
+        const verifier = createVerifier({box});
+        const values: Json[] = [
+            {
+                $instance: 'Box',
+                fields: {},
+                accessors: ['count'],
+                opaque: 'private fields and inherited accessors are not read',
+            },
+            {$unreadable: 'a proxy: its members are answered by code, so it is not read'},
+            {$promise: true},
+            {count: {$accessor: 'get'}},
+        ];
+        for (const value of values) {
+            const ensures = verifier
+                .verify({step: 'box', args: [1], outcome: {kind: 'return', value}, uses: []})
+                .bands.find(b => b.band === 'ensures')!;
+            expect(ensures.verdict).toBe('unknown');
+            expect(ensures.partly).toMatch(/does not decode/);
+        }
+    });
+
+    it('a clause that reads a capability bag is unknown: the verifier holds no bag', () => {
+        const probe = contract(
+            {
+                params: [Defined()],
+                requires: [(io: Capabilities) => io.files!.exists('in/a.txt')],
+                effects: [{world: 'files', access: ['read'], scope: {unscoped: 'the probe reads any file'}}],
+            },
+            function probe(_io: Capabilities) {
+                return 1;
+            },
+        );
+        const v = createVerifier({probe}).verify({
+            step: 'probe',
+            args: [{$bag: 'io'}],
+            outcome: {kind: 'return', value: 1},
+            uses: [],
+        });
+        const by = Object.fromEntries(v.bands.map(b => [b.band, b]));
+        expect(by.params.verdict).toBe('held'); // `Defined()` reads nothing of the bag
+        expect(by.requires.verdict).toBe('unknown');
+        expect(by.requires.partly).toMatch(/capability bag/);
+    });
+
+    it('the effects band is judged from the host log with the frame rule', () => {
+        const verifier = createVerifier({readOne});
+        const call = (uses: RecordedCall['uses']): RecordedCall => ({
+            step: 'readOne',
+            args: [{$bag: 'io'}, 'x'],
+            outcome: {kind: 'return', value: 'alpha'},
+            uses,
+        });
+        const effects = (c: RecordedCall) => verifier.verify(c).bands.find(b => b.band === 'effects')!;
+        expect(
+            effects(call([{world: 'files', access: ['read'], place: 'in/a.txt', operation: 'files.read'}])),
+        ).toMatchObject({verdict: 'held', uses: 1});
+        expect(
+            effects(call([{world: 'files', access: ['read'], place: 'secret.txt', operation: 'files.read'}])),
+        ).toMatchObject({verdict: 'failed', uses: 1});
+        expect(
+            effects(call([{world: 'files', access: ['write'], place: null, operation: 'files.write'}]))
+                .verdict,
+        ).toBe('failed');
+        // Where a read was is not recorded, and a read is declared somewhere: not decided.
+        expect(
+            effects(call([{world: 'files', access: ['read'], place: null, operation: 'files.read'}])).verdict,
+        ).toBe('unknown');
+        expect(effects(call(undefined)).verdict).toBe('unknown');
+        // A bag inside an argument cannot be guarded (DEC-142).
+        const inside = verifier.verify({
+            step: 'readOne',
+            args: [{$bag: 'io'}, {nested: {$bag: 'io'}}],
+            outcome: {kind: 'return', value: 'x'},
+            uses: [],
+        });
+        expect(inside.bands.find(b => b.band === 'effects')!.verdict).toBe('failed');
+    });
+
+    it('an ensures clause is judged against the arguments as entered, and says so when the body could change them', () => {
+        const tally = contract(
+            {params: [Defined()], ensures: [(r: number, items: number[]) => r === items.length], effects: []},
+            function tally(items: number[]) {
+                return items.length;
+            },
+        );
+        const t = createVerifier({tally}).verify({
+            step: 'tally',
+            args: [[1, 2]],
+            outcome: {kind: 'return', value: 2},
+            uses: [],
+        });
+        const ensures = t.bands.find(b => b.band === 'ensures')!;
+        expect(ensures.verdict).toBe('held');
+        expect(ensures.partly).toMatch(/as the call entry recorded them/);
+        // A relation that reads no argument, or arguments that are values only, cannot be changed under it: no mark.
+        const g = createVerifier({grow}).verify({
+            step: 'grow',
+            args: [{count: 1}],
+            outcome: {kind: 'return', value: {count: 2}},
+            uses: [],
+        });
+        expect(g.bands.find(b => b.band === 'ensures')).toMatchObject({verdict: 'held'});
+        expect(g.bands.find(b => b.band === 'ensures')!.partly).toBeUndefined();
+        const s = createVerifier({scale}).verify({
+            step: 'scale',
+            args: [5],
+            outcome: {kind: 'return', value: 10},
+            uses: [],
+        });
+        expect(s.bands.find(b => b.band === 'ensures')!.partly).toBeUndefined();
+    });
+});
+describe("the child's claims compared", () => {
+    const verifier = () => createVerifier({scale});
+    const base: RecordedCall = {step: 'scale', args: [7], outcome: {kind: 'return', value: -1}, uses: []};
+
+    it('a band claimed held that fails is a fault', () => {
+        const v = verifier().verify({
+            ...base,
+            claimed: [
+                {band: 'params', held: true},
+                {band: 'signature', held: true},
+                {band: 'requires', held: true},
+                {band: 'effects', held: true, uses: 0},
+                {band: 'returns', held: true},
+                {band: 'ensures', held: false},
+            ],
+        });
+        expect(v.faults).toEqual(["the run's process said returns held; the verifier finds it failed"]);
+    });
+
+    it('every band held beside a throw is a fault, and so is a band missing from a call that returned', () => {
+        const thrown = verifier().verify({
+            ...base,
+            outcome: {kind: 'throw', error: {name: 'Error', message: 'x'}},
+            claimed: [
+                {band: 'params', held: true},
+                {band: 'returns', held: true},
+            ],
+        });
+        expect(thrown.faults.join('\n')).toMatch(/every band after the body held, but the call threw/);
+        const missing = verifier().verify({
+            ...base,
+            outcome: {kind: 'return', value: 10},
+            args: [5],
+            claimed: [{band: 'params', held: true}],
+        });
+        expect(missing.faults).toContain("the call returned, but the run's process claimed no returns band");
+    });
+
+    it('an effects band claiming fewer uses than the host performed is a fault', () => {
+        const v = createVerifier({readOne}).verify({
+            step: 'readOne',
+            args: [{$bag: 'io'}, 'in/a.txt'],
+            outcome: {kind: 'return', value: 'alpha'},
+            uses: [{world: 'files', access: ['read'], place: 'in/a.txt', operation: 'files.read'}],
+            claimed: [
+                {band: 'params', held: true},
+                {band: 'signature', held: true},
+                {band: 'effects', held: true, uses: 0},
+            ],
+        });
+        expect(v.faults).toEqual([
+            "the run's process said the effects band checked 0 uses; the host performed 1",
+        ]);
+    });
+});
+
+describe('load once, verify many', () => {
+    it('one verifier judges many calls, each independently, and the same input gives the same output', () => {
+        let runs = 0;
+        const count = contract(
+            {
+                params: [Defined()],
+                requires: [
+                    (items: number[]) => {
+                        runs += 1;
+                        items.splice(0); // changes only its own decode
+                        return true;
+                    },
+                ],
+                ensures: [(r: number, items: number[]) => r === items.length],
+                effects: [],
+            },
+            function count(items: number[]) {
+                return items.length;
+            },
+        );
+        const verifier = createVerifier({count});
+        const calls: RecordedCall[] = Array.from({length: 500}, (_, i) => ({
+            step: 'count',
+            args: [Array.from({length: i % 7}, (_, k) => k)],
+            outcome: {kind: 'return' as const, value: i % 7},
+            uses: [],
+        }));
+        const out = calls.map(c => verifier.verify(c));
+        expect(runs).toBe(500);
+        expect(out.every(v => v.bands.every(b => b.verdict === 'held'))).toBe(true);
+        expect(verifier.verify(calls[3])).toEqual(out[3]);
+    });
+
+    it('stepsOfModule names steps as a record does, and the record addon exports the verifier', () => {
+        expect(Object.keys(stepsOfModule({...STEPS, notAStep: () => 1, value: 3})).sort()).toEqual([
+            'grow',
+            'readOne',
+            'scale',
+        ]);
+        for (const name of [
+            'createVerifier',
+            'stepsOfModule',
+            'callsOfRecord',
+            'verifyRecord',
+            'snapshotDigest',
+        ])
+            expect(typeof (record as Record<string, unknown>)[name]).toBe('function');
+    });
+});

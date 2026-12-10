@@ -44,3 +44,17 @@ export {remoteRun, serveRemote} from './remote';
 export type {RemoteChannel, RemoteRun, RemoteHost, RemoteMessage, RemoteUse, RemoteAnswer} from './remote';
 export {encode, decode, canonical, holdsOpaque} from './encode';
 export type {Json} from './encode';
+// The verifier's evaluator (DEC-169; Adorn DEC-168, Hence DEC-469): every band of a recorded call judged again from the
+// record, by the band evaluator `contract()` runs, with the contracts loaded once and any number of calls judged.
+export {createVerifier, stepsOfModule, callsOfRecord, verifyRecord, snapshotDigest} from './verify';
+export type {
+    Verifier,
+    VerifierSource,
+    ContractFunction,
+    RecordedCall,
+    HostUse,
+    ClaimedBand,
+    CallVerdicts,
+    VerifiedBand,
+    BandVerdict,
+} from './verify';

@@ -1,0 +1,533 @@
+/**
+ * The verifier (DEC-169; Adorn DEC-168, Hence DEC-469): every band of a recorded `contract()` call judged again from
+ * the record, by the band evaluator `contract()` itself runs (`src/Functional/bands.ts`), in a process the recorded code
+ * never touched. The judging is the core's (`judgeBands` on `adorn/introspection`); this is its record half.
+ *
+ * ## What it is given
+ *
+ * - **The contract**: each step's contract snapshot (`adorn.contract/1` JSON), or the `contract()` function of a freshly
+ *   loaded frozen module, whose snapshot is then taken. Every descriptor a band checks is rebuilt from the snapshot JSON
+ *   with `constraintFromJSON` (a reified `requires`/`ensures` clause too), so the check is derived from what the contract
+ *   states and never from an object the recorded code made (Hence REVIEW-46 finding 1 cannot arise). A closure clause
+ *   is in the snapshot only as being one; it is taken from the module's function, when one is given, and is otherwise
+ *   not evaluated.
+ * - **A recorded call**: its serialized arguments, its `return` value or `throw`, the contract digest its call entry
+ *   carries, and the host's log of the world uses performed under it or a call inside it. Optionally the child's
+ *   claimed verdicts, to compare.
+ *
+ * ## What it does
+ *
+ * Each band is judged on a **fresh decode** of the recorded values, one per clause: a clause that changes its input
+ * changes only its own copy (FIX-45-ADORN `clause-mutate`, Hence REVIEW-46 finding 3), and an `old` capture runs on its
+ * own decode of the arguments. The effects band is judged from the host's log with `permits`, the frame's own rule,
+ * not from any frame (Hence REVIEW-45 finding 3, REVIEW-46 finding 4).
+ *
+ * A band whose values do not decode to what was judged (a value the record writes as `$instance`, `$unreadable`,
+ * `$function`, `$accessor`, `$promise`, `$error`, `$symbol`, `$cycle` or `$bytes`, an object with symbol members) is
+ * `unknown`, never held, and says why in `partly`. So is a band a clause of which could not be had (a closure with no
+ * module), or that read a capability bag (the verifier holds none: a bag argument decodes to a stand-in that marks
+ * any read of it).
+ *
+ * Nothing here does I/O: it is a function of its inputs. It does run the closure clauses the module holds, which are the
+ * recorded code's; its verdict for such a clause is sound only when the clause reads nothing but its parameters
+ * (`pure-clauses`, DEC-140). The process it runs in, and what that process may reach, are the caller's (Hence's).
+ */
+
+import {
+    judgeBands,
+    loadStep,
+    type BandVerdict,
+    type ContractFunction,
+    type HostUse,
+    type LoadedStep,
+    type RecordedCallValues,
+    type RecordedValue,
+    type RefusedUse,
+    type VerifiedBand,
+    type VerifierSource,
+} from '../../introspection';
+import type {EffectAccess} from '../../index';
+import {canonical, decode, type Json} from './encode';
+import {sha256, type RecordEntry} from './recorder';
+
+export {stepsOfModule} from '../../introspection';
+export type {BandVerdict, ContractFunction, HostUse, RefusedUse, VerifiedBand, VerifierSource};
+
+// ---------------------------------------------------------------------------
+// Inputs and outputs
+// ---------------------------------------------------------------------------
+
+/** A band's verdict as the child claimed it, from a `verdict` entry. */
+export interface ClaimedBand {
+    readonly band: string;
+    readonly clauses?: number;
+    readonly held: boolean;
+    readonly uses?: number;
+    readonly failed?: unknown;
+    readonly partly?: string;
+}
+
+/** One recorded call, as the verifier reads it. */
+export interface RecordedCall {
+    /** The call's id in the record, for a reader. */
+    readonly call?: number;
+    /** The step's name, as the call entry gives it. */
+    readonly step: string;
+    /** The contract digest the call entry carries (`sha256:...`), or `null`/absent when it carries none. */
+    readonly contract?: string | null;
+    /** The arguments as the call entry encodes them (an array). */
+    readonly args: Json;
+    /** How the call ended, as its `return` or `throw` entry says; absent when the record holds no outcome. */
+    readonly outcome?:
+        {readonly kind: 'return'; readonly value: Json} | {readonly kind: 'throw'; readonly error: Json};
+    /**
+     * The host's log of the world uses performed under the call or a call inside it, before the call settled. Absent
+     * when not given: the effects band is then `unknown`.
+     */
+    readonly uses?: ReadonlyArray<HostUse>;
+    /** The child's claimed verdicts for the call, to compare; absent when there is nothing to compare. */
+    readonly claimed?: ReadonlyArray<ClaimedBand>;
+    /**
+     * The uses the child says its frames refused in the call or a call inside it (`effect.refused` entries). A refused
+     * use never reaches the host, so its log cannot show it; the child's word against itself is taken (a forger gains
+     * nothing by claiming a refusal).
+     */
+    readonly refused?: ReadonlyArray<RefusedUse>;
+    /** How many uses the child says an enclosing call's frame refused: an inner frame counted them first. */
+    readonly refusedAbove?: number;
+    /** How many outcomes the record holds for the call (a call ends once, DEC-165). */
+    readonly outcomes?: number;
+}
+
+/** Every band of one call, judged again, and what disagrees with the child's claims. */
+export interface CallVerdicts {
+    readonly call?: number;
+    readonly step: string;
+    /** Whether the call ran under the contract the verifier holds: the digests match, differ, or cannot be compared. */
+    readonly contract: 'matches' | 'differs' | 'unknown';
+    readonly bands: ReadonlyArray<VerifiedBand>;
+    /**
+     * Each way the child's claims differ from what the verifier finds, in words; empty when they agree, or when nothing
+     * was claimed. A child verdict that differs from the verifier's is a fault (Hence's design, GAP-427).
+     */
+    readonly faults: ReadonlyArray<string>;
+}
+
+/** A verifier: the contracts loaded once, any number of recorded calls judged against them. */
+export interface Verifier {
+    /** The steps it holds a contract for. */
+    readonly steps: ReadonlyArray<string>;
+    /** Every band of one recorded call. Pure: it changes nothing, and two calls with the same input give the same output. */
+    verify(call: RecordedCall): CallVerdicts;
+}
+
+// ---------------------------------------------------------------------------
+// Decoding a recorded value, fresh, for one clause
+// ---------------------------------------------------------------------------
+
+/** The tags a record writes for a value that decodes to the value it stands for. */
+const LOSSLESS = new Set(['$undefined', '$number', '$bigint', '$date', '$map', '$set', '$object', '$bag']);
+
+/** Why a recorded value does not decode to what was judged, or `undefined` when it does. */
+function opaqueIn(json: Json, at = '$'): string | undefined {
+    if (json === null || typeof json !== 'object') return undefined;
+    if (Array.isArray(json)) {
+        for (let i = 0; i < json.length; i++) {
+            const why = opaqueIn(json[i], `${at}[${i}]`);
+            if (why) return why;
+        }
+        return undefined;
+    }
+    const keys = Object.keys(json);
+    if (keys.length >= 1 && keys[0].startsWith('$')) {
+        const tag = keys[0];
+        if (tag === '$hole') return undefined;
+        if (!LOSSLESS.has(tag))
+            return `${at} is written as ${tag}, which does not decode to the value judged`;
+        if (tag === '$object') {
+            if (keys.includes('symbols')) return `${at} has members keyed by a symbol, which do not decode`;
+            const body = json.$object;
+            return body && typeof body === 'object' && !Array.isArray(body)
+                ? Object.entries(body).reduce<string | undefined>(
+                      (why, [k, v]) => why ?? opaqueIn(v, `${at}.${k}`),
+                      undefined,
+                  )
+                : undefined;
+        }
+        if (tag === '$map' || tag === '$set') return opaqueIn(json[tag], at);
+        return undefined;
+    }
+    for (const [k, v] of Object.entries(json)) {
+        const why = opaqueIn(v, `${at}.${k}`);
+        if (why) return why;
+    }
+    return undefined;
+}
+
+/** The thrown value of a read of a bag stand-in. */
+const BAG_READ = Object.freeze(new Error('the verifier holds no capability bag'));
+
+/** A capability bag's stand-in: any read of it is reported and throws. Checking that it is defined reads nothing. */
+function bagStandIn(onRead: () => void): object {
+    const read = (): never => {
+        onRead();
+        throw BAG_READ;
+    };
+    return new Proxy(Object.freeze({}), {
+        get: read,
+        has: read,
+        ownKeys: read,
+        getOwnPropertyDescriptor: read,
+        getPrototypeOf: read,
+        set: read,
+        defineProperty: read,
+        deleteProperty: read,
+        isExtensible: read,
+        preventExtensions: read,
+        setPrototypeOf: read,
+    });
+}
+
+/** A recorded value as the core reads it: a fresh decode per call, every `$bag` a stand-in. */
+const recordedValue = (json: Json, at: string): RecordedValue => {
+    const opaque = opaqueIn(json, at);
+    return {
+        ...(opaque !== undefined ? {opaque} : {}),
+        fresh: onBagRead => decode(json, () => bagStandIn(onBagRead)),
+    };
+};
+
+/** The digest a record's call entry carries for a snapshot (Hence DEC-411): `sha256:` over its canonical JSON. */
+export function snapshotDigest(snapshot: unknown): string {
+    return `sha256:${sha256(canonical(JSON.parse(JSON.stringify(snapshot))))}`;
+}
+
+/** Whether a recorded value is a bag reference. */
+const isBagRef = (j: Json): boolean =>
+    j !== null && typeof j === 'object' && !Array.isArray(j) && Object.keys(j).length === 1 && '$bag' in j;
+
+/** The bags an argument holds anywhere but as the argument itself: the frame cannot guard them (DEC-142). */
+function bagsInside(args: ReadonlyArray<Json>): string[] {
+    const found: string[] = [];
+    const walk = (j: Json, at: string, top: boolean): void => {
+        if (j === null || typeof j !== 'object') return;
+        if (Array.isArray(j)) return j.forEach((x, i) => walk(x, `${at}[${i}]`, false));
+        if (isBagRef(j)) {
+            if (!top) found.push(at);
+            return;
+        }
+        for (const [k, v] of Object.entries(j)) walk(v, `${at}.${k}`, false);
+    };
+    args.forEach((a, i) => walk(a, `argument ${i}`, true));
+    return found;
+}
+
+/** A recorded call's values, as the core judges them. */
+function valuesOf(call: RecordedCall): RecordedCallValues {
+    const args = Array.isArray(call.args) ? call.args : undefined;
+    const noResult =
+        call.outcome === undefined
+            ? 'the record holds no outcome for the call'
+            : 'the call threw: the record holds no result, so whether its body returned is not known';
+    return {
+        ...(args
+            ? {
+                  args: args.map((a, i) => recordedValue(a, `argument ${i}`)),
+                  argsChangeable: args.some(a => a !== null && typeof a === 'object' && !isBagRef(a)),
+                  bagsInside: bagsInside(args),
+              }
+            : {}),
+        ...(call.outcome?.kind === 'return'
+            ? {result: recordedValue(call.outcome.value, 'the result')}
+            : {noResult}),
+        ...(call.uses ? {uses: call.uses} : {}),
+        ...(call.refused ? {refused: call.refused} : {}),
+    };
+}
+
+// ---------------------------------------------------------------------------
+// Comparing the child's claims
+// ---------------------------------------------------------------------------
+
+/** The order the bands are evaluated in. */
+const ORDER: ReadonlyArray<VerifiedBand['band']> = [
+    'params',
+    'signature',
+    'requires',
+    'effects',
+    'returns',
+    'ensures',
+];
+
+/** What the child's claims say that the verifier finds otherwise. */
+function compare(call: RecordedCall, bands: ReadonlyArray<VerifiedBand>): string[] {
+    const faults: string[] = [];
+    const claimed = call.claimed ?? [];
+    const said = (held: boolean) => (held ? 'held' : 'failed');
+    if ((call.outcomes ?? 0) > 1)
+        faults.push(`the record holds ${call.outcomes} outcomes for the call, which ends once`);
+    for (const c of claimed) {
+        const v = bands.find(b => b.band === c.band);
+        if (!v) {
+            faults.push(`the run's process claimed a ${c.band} band the contract does not have`);
+            continue;
+        }
+        if (v.verdict !== 'unknown' && said(c.held) !== v.verdict)
+            faults.push(
+                `the run's process said ${c.band} ${said(c.held)}; the verifier finds it ${v.verdict}` +
+                    (v.partly !== undefined ? ` (partly established: ${v.partly})` : ''),
+            );
+        if (v.band === 'effects' && v.uses !== undefined && c.uses !== undefined) {
+            if (c.uses < v.uses)
+                faults.push(
+                    `the run's process said the effects band checked ${c.uses} use${c.uses === 1 ? '' : 's'}; the host performed ${v.uses}`,
+                );
+            else if (c.uses > v.uses + (call.refusedAbove ?? 0))
+                faults.push(
+                    `the run's process said the effects band checked ${c.uses} uses; the host performed or was told were refused ${v.uses}`,
+                );
+        }
+    }
+    // A band after the body that held, beside a throw: a body's throw skips those bands, and a band throws only when it
+    // fails, so one of them (or the effects band) must have failed.
+    if (call.outcome?.kind === 'throw') {
+        const after = claimed.filter(c => c.band === 'returns' || c.band === 'ensures');
+        const failedAfter = claimed.some(
+            c => (c.band === 'effects' || c.band === 'returns' || c.band === 'ensures') && !c.held,
+        );
+        if (after.length && !failedAfter)
+            faults.push(
+                "the run's process said every band after the body held, but the call threw: the body returned (its result was judged), and a band throws only when it fails",
+            );
+    }
+    // A call that returned ran every band it has: one the child does not claim is missing.
+    if (call.outcome?.kind === 'return' && call.claimed) {
+        for (const band of ORDER) {
+            if (bands.some(b => b.band === band) && !claimed.some(c => c.band === band))
+                faults.push(`the call returned, but the run's process claimed no ${band} band`);
+        }
+    }
+    return faults;
+}
+
+/**
+ * A verifier over the given steps' contracts, loaded once (DEC-168: a fuzz campaign verifies many records against one
+ * frozen module). `steps` maps each step's name, as the record's call entries give it, to its contract.
+ */
+export function createVerifier(steps: Readonly<Record<string, VerifierSource>>): Verifier {
+    const loaded = new Map<string, {step: LoadedStep; digest: string}>();
+    for (const name of Object.keys(steps)) {
+        const step = loadStep(name, steps[name]);
+        loaded.set(name, {step, digest: snapshotDigest(step.snapshot)});
+    }
+    return Object.freeze({
+        steps: Object.freeze([...loaded.keys()]),
+        verify(call: RecordedCall): CallVerdicts {
+            const held = loaded.get(call.step);
+            const id = call.call !== undefined ? {call: call.call} : {};
+            if (!held) {
+                return {
+                    ...id,
+                    step: call.step,
+                    contract: 'unknown',
+                    bands: [],
+                    faults: [`the verifier holds no contract for the step ${call.step}`],
+                };
+            }
+            const contract =
+                call.contract === undefined || call.contract === null
+                    ? 'unknown'
+                    : call.contract === held.digest
+                      ? 'matches'
+                      : 'differs';
+            const bands = judgeBands(held.step, valuesOf(call));
+            const faults = compare(call, bands);
+            if (contract === 'differs')
+                faults.unshift(
+                    `the call ran under the contract ${call.contract}, which the frozen code does not declare (${held.digest})`,
+                );
+            return {...id, step: call.step, contract, bands, faults};
+        },
+    });
+}
+
+// ---------------------------------------------------------------------------
+// Reading a record's calls (format `hence.adorn-record/1`)
+// ---------------------------------------------------------------------------
+
+const USE_KINDS = new Set(['world.read', 'world.write', 'input', 'output']);
+
+/** The host's world uses, attributed to each call and every call it is inside, before that call settled. */
+function hostUses(entries: ReadonlyArray<RecordEntry>): Map<number, HostUse[]> {
+    const parents = new Map<number, number | null>();
+    const settledAt = new Map<number, number>();
+    const caseless = new Set<string>();
+    for (const e of entries) {
+        if (e.kind === 'header' && Array.isArray(e.bags))
+            for (const b of e.bags as Array<{id?: unknown; namesIgnoreCase?: unknown}>)
+                if (b && b.namesIgnoreCase === true && typeof b.id === 'string') caseless.add(b.id);
+        if (e.kind === 'call' && typeof e.call === 'number')
+            parents.set(e.call, typeof e.parent === 'number' ? e.parent : null);
+        if (
+            (e.kind === 'return' || e.kind === 'throw') &&
+            typeof e.call === 'number' &&
+            !settledAt.has(e.call)
+        )
+            settledAt.set(e.call, e.seq);
+    }
+    const out = new Map<number, HostUse[]>();
+    const guardProbes: RecordEntry[] = [];
+    for (const e of entries) {
+        if (e.kind === 'world.probe' && e.origin === 'guard') {
+            guardProbes.push(e);
+            continue;
+        }
+        const program = e.kind === 'world.probe' ? e.origin === 'program' : USE_KINDS.has(e.kind);
+        if (!program || typeof e.call !== 'number') continue;
+        const use = asHostUse(e, guardProbes, caseless);
+        if (!use) continue;
+        for (let at: number | null = e.call; at !== null && at !== undefined; at = parents.get(at) ?? null) {
+            const end = settledAt.get(at);
+            if (end !== undefined && e.seq > end) continue; // after that call settled: not its band's
+            const list = out.get(at) ?? [];
+            list.push(use);
+            out.set(at, list);
+        }
+    }
+    return out;
+}
+
+/** One host entry as a use the frame would have judged; `undefined` for an entry that is not a use. */
+function asHostUse(
+    e: RecordEntry,
+    probes: ReadonlyArray<RecordEntry>,
+    caseless: ReadonlySet<string>,
+): HostUse | undefined {
+    const world = String(e.world);
+    const op = String(e.op);
+    const seq = e.seq;
+    if (world === 'files') {
+        const path = e.path;
+        // The guard's own probe of this path, in this call, just before the use: where the frame placed it.
+        const probe = (ops: ReadonlyArray<string>): RecordEntry | undefined => {
+            for (let i = probes.length - 1; i >= 0; i--) {
+                const p = probes[i];
+                if (p.seq < seq && p.call === e.call && p.path === path && ops.includes(String(p.op)))
+                    return p;
+            }
+            return undefined;
+        };
+        const locate = probe(op === 'remove' ? ['locateEntry'] : ['locate']);
+        const answer = locate ? decode(locate.answer as Json) : null;
+        const place = !locate ? null : typeof answer === 'string' ? answer : undefined;
+        let access: EffectAccess[];
+        if (op === 'write') {
+            if (e.mode === 'create' || e.mode === 'write') access = [e.mode];
+            else {
+                const exists = probe(['exists']);
+                access = exists
+                    ? [decode(exists.answer as Json) === true ? 'write' : 'create']
+                    : ['create', 'write'];
+            }
+        } else if (op === 'remove') access = ['delete'];
+        else access = ['read'];
+        // The operation as the frame named it (`files.readSync` or `files.read`) is the guard probe's `for`.
+        const named = locate && typeof locate.for === 'string' ? locate.for : `files.${op}`;
+        return {world, access, place, operation: named, seq};
+    }
+    const access: EffectAccess = e.kind === 'world.write' || e.kind === 'output' ? 'write' : 'read';
+    const place = typeof e.place === 'string' ? e.place : null;
+    return {
+        world,
+        access: [access],
+        place,
+        operation: `${world}.${op}`,
+        ...(world === 'environment' && typeof e.bag === 'string' && caseless.has(e.bag)
+            ? {caseless: true as const}
+            : {}),
+        seq,
+    };
+}
+
+/**
+ * The calls a record holds (format `hence.adorn-record/1`, its framing not checked here: `readRecord` checks it), each
+ * with its arguments, its outcome, the host's uses under it, and the child's claimed verdicts.
+ */
+export function callsOfRecord(entries: ReadonlyArray<RecordEntry>): RecordedCall[] {
+    const uses = hostUses(entries);
+    const calls = new Map<
+        number,
+        {
+            entry: RecordEntry;
+            claimed: ClaimedBand[];
+            outcome?: RecordedCall['outcome'];
+            outcomes: number;
+            refused: RefusedUse[];
+            refusedAt: number;
+        }
+    >();
+    const parents = new Map<number, number | null>();
+    for (const e of entries) {
+        const id = e.call;
+        if (e.kind === 'call' && typeof id === 'number') {
+            calls.set(id, {entry: e, claimed: [], outcomes: 0, refused: [], refusedAt: 0});
+            parents.set(id, typeof e.parent === 'number' ? e.parent : null);
+            continue;
+        }
+        if (typeof id !== 'number') continue;
+        const c = calls.get(id);
+        if (!c) continue;
+        if (e.kind === 'verdict')
+            c.claimed.push({
+                band: String(e.band),
+                held: e.held === true,
+                ...(typeof e.clauses === 'number' ? {clauses: e.clauses} : {}),
+                ...(typeof e.uses === 'number' ? {uses: e.uses} : {}),
+                ...(e.failed !== undefined ? {failed: e.failed} : {}),
+                ...(typeof e.partly === 'string' ? {partly: e.partly} : {}),
+            });
+        else if (e.kind === 'return' || e.kind === 'throw') {
+            c.outcomes += 1;
+            if (c.outcomes === 1)
+                c.outcome =
+                    e.kind === 'return'
+                        ? {kind: 'return', value: (e.value ?? null) as Json}
+                        : {kind: 'throw', error: (e.error ?? null) as Json};
+        } else if (e.kind === 'effect.refused') {
+            const use: RefusedUse = {
+                world: String(e.world),
+                access: String(e.access),
+                place: typeof e.place === 'string' ? e.place : null,
+                operation: String(e.operation),
+                reason: String(e.reason),
+                seq: e.seq,
+            };
+            c.refusedAt += 1;
+            for (let at: number | null = id; at !== null && at !== undefined; at = parents.get(at) ?? null)
+                calls.get(at)?.refused.push(use);
+        }
+    }
+    const above = (id: number): number => {
+        let n = 0;
+        for (let at = parents.get(id) ?? null; at !== null && at !== undefined; at = parents.get(at) ?? null)
+            n += calls.get(at)?.refusedAt ?? 0;
+        return n;
+    };
+    return [...calls.entries()].map(([id, c]) => ({
+        call: id,
+        step: String(c.entry.step),
+        contract: typeof c.entry.contract === 'string' ? c.entry.contract : null,
+        args: (c.entry.args ?? null) as Json,
+        ...(c.outcome ? {outcome: c.outcome} : {}),
+        uses: uses.get(id) ?? [],
+        claimed: c.claimed,
+        refused: c.refused,
+        refusedAbove: above(id),
+        outcomes: c.outcomes,
+    }));
+}
+
+/** Every call of a record, judged by `verifier`: load once, verify many. */
+export function verifyRecord(verifier: Verifier, entries: ReadonlyArray<RecordEntry>): CallVerdicts[] {
+    return callsOfRecord(entries).map(c => verifier.verify(c));
+}

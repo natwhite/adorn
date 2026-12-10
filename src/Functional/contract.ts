@@ -40,16 +40,29 @@
  */
 
 import type {ConstraintDescriptor, ConstraintParams} from '../Core/Descriptor';
-import {Verify, violationFromCheck} from '../Validation/Verify';
-import type {CheckFailure} from '../Validation/Verify';
+import {Verify} from '../Validation/Verify';
 import {evaluatePreconditions} from '../Core/Preconditions';
 import {evaluatePostconditions} from '../Core/Postconditions';
 import {captureOldState} from '../Core/prestate';
 import {reportDiagnostic} from '../Core/diagnostics';
 import {assertParameterName} from '../Core/parameterNames';
 import {
+    checkSlots,
+    effectsFailure,
+    ensuresFailure,
+    judgeEffects,
+    judgeEnsures,
+    judgeParams,
+    judgeRequires,
+    judgeReturns,
+    judgeSignature,
+    paramFailure,
+    requiresFailure,
+    returnsFailure,
+    signatureFailure,
+} from './bands';
+import {
     argumentsReferenced,
-    clauseIdentity,
     isBuiltInRelation,
     isDescriptor,
     looksLikeDescriptor,
@@ -61,7 +74,7 @@ import {applyViolationPolicy, DEFAULT_TRUST, type ViolationSite} from '../Core/C
 import type {Precondition, Postcondition} from '../Core/ContractRegistry';
 import {settle, Settlement} from '../Core/settle';
 import {withDuration} from '../Core/clock';
-import {ExtraArgs, passedCount, resolveExtraArgs, signatureFacts, signatureMessage} from '../Core/signature';
+import {ExtraArgs, passedCount, resolveExtraArgs} from '../Core/signature';
 import {
     EffectFrame,
     effectFacts,
@@ -74,7 +87,6 @@ import {
 import {
     getObservationSink,
     nextCallId,
-    RETURN_INDEX,
     Observation,
     ObservationCall,
     ViolationFacts,
@@ -609,32 +621,6 @@ function makeObservation(observe: {kind?: SpanKind; name?: string}, fn: AnyFn): 
     };
 }
 
-/**
- * Synthesise value-free facts for a `requires`/`ensures` failure: the relation's identity for a reified clause
- * (DEC-098), the `_OTHER` sentinel for a closure, which has no descriptor. A clause is not about one argument,
- * so `parameterIndex` is `RETURN_INDEX` on both bands, as the decorator weave reports it (DEC-111; it was `0`
- * for a precondition, which named argument 0).
- */
-function clauseViolation(clause: Precondition | Postcondition, blame: 'caller' | 'callee'): ViolationFacts {
-    return {
-        ...clauseIdentity(clause),
-        parameterIndex: RETURN_INDEX,
-        trust: 'guard',
-        blame,
-    };
-}
-
-const closureMessage = (
-    band: 'Precondition' | 'Postcondition',
-    description: string | undefined,
-    error: unknown,
-): string => {
-    const tail = description ? ` (${description})` : '';
-    if (error !== undefined)
-        return `${band} threw${tail}: ${String((error as {message?: unknown})?.message ?? error)}`;
-    return `${band} not met${tail}`;
-};
-
 // ---------------------------------------------------------------------------
 // Per-call verdict (axiform §1): the shared failure builders + the pure evaluator `contract.checked` uses.
 //
@@ -644,22 +630,6 @@ const closureMessage = (
 // the failure DATA itself. Only the SURFACING differs: enforcement emits + routes through the violation policy
 // (may throw); `checked` records into the verdict and never touches global state.
 // ---------------------------------------------------------------------------
-
-const paramFailure = (index: number, r: CheckFailure, name: string | undefined): VerdictFailure => ({
-    band: 'params',
-    index,
-    // `parameterName` is the slot's declared name (DEC-123), absent when the slot states none.
-    facts: violationFromCheck(r, {index, blame: 'caller', ...(name !== undefined ? {parameter: name} : {})}),
-    message: r.message,
-});
-
-/** A call past the signature (DEC-115): the params band, at the first position past it, blaming the caller. */
-const signatureFailure = (max: number, received: number, name: string): VerdictFailure => ({
-    band: 'params',
-    index: max,
-    facts: {...signatureFacts(max), trust: 'guard', blame: 'caller'},
-    message: signatureMessage(name, max, received),
-});
 
 /** How to give a slot a type, shared by every slot refusal (DEC-118). */
 const SLOT_FIX =
@@ -867,66 +837,6 @@ function declare(
     }
     return declared;
 }
-
-/**
- * The params band against one call's arguments: each slot's stack, left to right, an optional slot skipped for an
- * absent (`undefined`) argument (the rule `@Optional()` applies). `onFailure` is called for each failing position
- * with its first failing descriptor; it returns `false` to stop.
- */
-function checkSlots(
-    slots: ReadonlyArray<Slot>,
-    args: ReadonlyArray<unknown>,
-    onFailure: (index: number, r: CheckFailure) => boolean,
-): void {
-    for (let i = 0; i < slots.length; i++) {
-        const {stack, optional, name} = slots[i];
-        if (optional && args[i] === undefined) continue;
-        for (const descriptor of stack) {
-            // The message labels the position by its declared name, else `arg{i}` (DEC-123).
-            const r = Verify.check(descriptor, name ?? `arg${i}`, args[i]);
-            if (!r.ok) {
-                if (!onFailure(i, r)) return;
-                break;
-            }
-        }
-    }
-}
-
-const requiresFailure = (index: number, failed: Precondition, error: unknown): VerdictFailure => ({
-    band: 'requires',
-    index,
-    ...(failed.id !== undefined ? {id: failed.id} : {}),
-    facts: clauseViolation(failed, 'caller'),
-    message: closureMessage('Precondition', failed.description, error),
-});
-
-/** An effects violation (DEC-139): the use's position in the call's violations, blamed on the callee. */
-const effectsFailure = (
-    index: number,
-    v: EffectViolation,
-    declared: ReadonlyArray<NormalEffect>,
-    site: string,
-): VerdictFailure => ({
-    band: 'effects',
-    index,
-    facts: effectFacts(v, declared),
-    message: effectMessage(v, declared, site),
-});
-
-const returnsFailure = (r: CheckFailure): VerdictFailure => ({
-    band: 'returns',
-    index: RETURN_INDEX,
-    facts: violationFromCheck(r, {parameter: 'return', index: RETURN_INDEX, blame: 'callee'}),
-    message: r.message,
-});
-
-const ensuresFailure = (index: number, failed: Postcondition, error: unknown): VerdictFailure => ({
-    band: 'ensures',
-    index,
-    ...(failed.id !== undefined ? {id: failed.id} : {}),
-    facts: clauseViolation(failed, 'callee'),
-    message: closureMessage('Postcondition', failed.description, error),
-});
 
 /**
  * Assemble a failure verdict from the collected failures. `failures[0]` is surfaced at the top level; the full
@@ -1267,15 +1177,8 @@ function contractImpl<F extends AnyFn>(spec: ContractSpec, fn: F): F {
                 if (frame) {
                     args = frame.guardArgs(args, self);
                     // A bag the frame cannot guard fails the call before anything runs (DEC-142).
-                    if (frame.violations.length) {
-                        banded({
-                            band: 'effects',
-                            clauses: effects!.length,
-                            held: false,
-                            uses: 0,
-                            failed: effectFacts(frame.violations[0], effects!),
-                        });
-                    }
+                    if (frame.violations.length)
+                        banded(judgeEffects(effects!, 0, frame.violations, siteName).outcome);
                     for (const v of frame.violations) reportEffect(v);
                 }
                 return callGuarded(self);
@@ -1287,48 +1190,35 @@ function contractImpl<F extends AnyFn>(spec: ContractSpec, fn: F): F {
 
             function callGuarded(self: unknown): unknown {
                 // 1. Per-parameter slots, left to right (declaration order; an absent optional one skipped, DEC-118).
-                let paramsFailed = false;
-                checkSlots(slots, args, (i, r) => {
-                    // The facts + message come from the SHARED builder `contract.checked` uses, so the two cannot drift.
-                    const f = paramFailure(i, r, slots[i].name);
+                // Every band's outcome comes from the band evaluator (`./bands`, DEC-169), the one the out-of-process
+                // verifier runs on a record's values, so the two cannot drift.
+                const params = judgeParams(slots, args);
+                if (params.failures.length === 0) banded(params.outcome);
+                params.failures.forEach((f, k) => {
                     emitViolation(f.facts);
-                    if (!paramsFailed)
-                        banded({band: 'params', clauses: slots.length, held: false, failed: f.facts});
-                    paramsFailed = true;
-                    // Route through the policy (DEC-080): throws by default, or `'warn'`/a handler proceeds — the loop
-                    // then continues into the body with the offending argument. The violation event above already fired,
-                    // regardless (seeing ≠ emitting, DEC-036).
+                    if (k === 0) banded(params.outcome);
+                    // Route through the policy (DEC-080): throws by default, or `'warn'`/a handler proceeds — into the
+                    // body with the offending argument. The violation event above already fired, regardless (seeing ≠
+                    // emitting, DEC-036).
                     applyViolationPolicy(new Error(f.message), callerSite);
-                    return true;
                 });
-                if (!paramsFailed) banded({band: 'params', clauses: slots.length, held: true});
 
-                // 1b. The signature (DEC-115), from the same builder `contract.checked` uses.
-                const passed = passedCount(args);
-                if (extraArgs === 'refuse') {
-                    if (passed > max) {
-                        const f = signatureFailure(max, passed, siteName);
-                        emitViolation(f.facts);
-                        banded({band: 'signature', clauses: 1, held: false, failed: f.facts});
-                        applyViolationPolicy(new Error(f.message), callerSite);
-                    } else banded({band: 'signature', clauses: 1, held: true});
+                // 1b. The signature (DEC-115).
+                const signature = judgeSignature({max, extraArgs}, args, siteName);
+                if (signature) {
+                    const f = signature.failures[0];
+                    if (f) emitViolation(f.facts);
+                    banded(signature.outcome);
+                    if (f) applyViolationPolicy(new Error(f.message), callerSite);
                 }
 
                 // 2. Cross-parameter preconditions — the same oracle @Requires runs.
                 if (pres.length) {
-                    const pre = evaluatePreconditions(pres, args);
-                    const preFailure = pre.ok
-                        ? undefined
-                        : requiresFailure(pres.indexOf(pre.failed), pre.failed, pre.error);
-                    banded({
-                        band: 'requires',
-                        clauses: pres.length,
-                        held: pre.ok,
-                        ...(preFailure ? {failed: preFailure.facts} : {}),
-                    });
+                    const pre = judgeRequires(pres, args);
+                    banded(pre.outcome);
                     raiseRefused();
-                    if (!pre.ok) {
-                        const f = preFailure!;
+                    if (pre.failures.length) {
+                        const f = pre.failures[0];
                         emitViolation(f.facts);
                         // Policy-routed (DEC-080): `'warn'`/a handler falls through into the call below.
                         applyViolationPolicy(new Error(f.message), callerSite);
@@ -1361,15 +1251,7 @@ function contractImpl<F extends AnyFn>(spec: ContractSpec, fn: F): F {
                         //     step: reported now. A refused use whose throw the body caught (or replaced) is raised again,
                         //     so catching the refusal never hides it; a softened one stays softened.
                         frame.close();
-                        banded({
-                            band: 'effects',
-                            clauses: effects.length,
-                            held: frame.violations.length === 0,
-                            uses: frame.uses.length,
-                            ...(frame.violations.length
-                                ? {failed: effectFacts(frame.violations[0], effects)}
-                                : {}),
-                        });
+                        banded(judgeEffects(effects, frame.uses.length, frame.violations, siteName).outcome);
                         for (const v of frame.violations) if (!v.reported) reportEffect(v);
                         const refused = frame.violations.find(v => v.refused);
                         if (refused && !(s.outcome === 'threw' && thrown.has(s.error))) {
@@ -1383,32 +1265,24 @@ function contractImpl<F extends AnyFn>(spec: ContractSpec, fn: F): F {
                     const result = s.value;
 
                     // 4. Return descriptor (reified band first, DEC-033).
-                    let returnsFailed = false;
-                    for (const descriptor of returns) {
-                        const rr = Verify.check(descriptor, 'return', result);
-                        if (!rr.ok) {
-                            // `strict` narrows `rr` to the failure arm here (DEC-079) — no cast; shared builder.
-                            const f = returnsFailure(rr);
-                            emitViolation(f.facts);
-                            returnsFailed = true;
-                            banded({band: 'returns', clauses: returns.length, held: false, failed: f.facts});
-                            // Policy-routed (DEC-080): under `'warn'`/a suppressing handler, `onSettle` does not
-                            // throw, so `settle` returns the (contract-violating) value — as the decorator does.
-                            applyViolationPolicy(new Error(f.message), calleeSite);
-                            break;
-                        }
+                    if (returns.length) {
+                        const ret = judgeReturns(returns, result);
+                        const f = ret.failures[0];
+                        if (f) emitViolation(f.facts);
+                        banded(ret.outcome);
+                        // Policy-routed (DEC-080): under `'warn'`/a suppressing handler, `onSettle` does not throw, so
+                        // `settle` returns the (contract-violating) value — as the decorator does.
+                        if (f) applyViolationPolicy(new Error(f.message), calleeSite);
                     }
-                    if (returns.length && !returnsFailed)
-                        banded({band: 'returns', clauses: returns.length, held: true});
 
                     // 5. Closure postconditions — the same oracle @Ensures runs.
                     if (posts.length) {
-                        const post = evaluatePostconditions(posts, result, args, olds);
-                        if (post.ok) banded({band: 'ensures', clauses: posts.length, held: true});
-                        if (!post.ok) {
-                            const f = ensuresFailure(posts.indexOf(post.failed), post.failed, post.error);
+                        const post = judgeEnsures(posts, result, args, olds);
+                        if (!post.failures.length) banded(post.outcome);
+                        else {
+                            const f = post.failures[0];
                             emitViolation(f.facts);
-                            banded({band: 'ensures', clauses: posts.length, held: false, failed: f.facts});
+                            banded(post.outcome);
                             // Policy-routed (DEC-080): `'warn'`/a suppressing handler returns the value.
                             applyViolationPolicy(new Error(f.message), calleeSite);
                         }

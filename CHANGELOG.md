@@ -8,6 +8,11 @@ All notable changes to this project are documented here. The format is based on
 
 ### Added
 
+- **The out-of-process verifier's evaluator** (DEC-169, for Hence DEC-469): `adorn/introspection` exports `loadStep`,
+  `judgeBands` and `stepsOfModule`, which judge every band of a recorded call again by the band evaluator `contract()`
+  runs (`src/Functional/bands.ts`); `adorn/record` exports `createVerifier`, `verifyRecord`, `callsOfRecord` and
+  `snapshotDigest`, which read a record and list each way the child's claimed verdicts differ. `decode` takes an
+  optional hook for `$bag`.
 - **`no-escape-hatch` reports a hatch where it is read** (DEC-152, for Hence REVIEW-41 finding 5): any `constructor`
   property read (called or not, destructured, or as the string `'constructor'`), `Symbol` as a value or with a computed
   member, and `Symbol.for` read without a call on a key the lint reads.
