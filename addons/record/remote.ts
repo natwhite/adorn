@@ -39,7 +39,7 @@ import type {
 import {capabilities} from '../../index';
 import type {BandOutcome, CallOutcome, CallRecorder, RecordedEffect} from '../../observe';
 import {guardProbing} from '../../observe';
-import {decode, encode, encodeError, fingerprint, freezeMembers, type Json} from './encode';
+import {decode, encode, encodeError, fingerprint, freezeMembers, freezePlain, type Json} from './encode';
 import {answeringRemote} from './probing';
 import {
     changedArgs,
@@ -169,11 +169,14 @@ export function remoteRun(channel: RemoteChannel): RemoteRun {
     const judged = new Map<number, string>();
     const judgedValues = new Map<number, Json>();
     const blinds = new Map<number, {args?: string; result?: string}>();
+    // Each open call's arguments as entered, frozen with its result before the bands after the body run (DEC-172).
+    const argsOf = new Map<number, unknown>();
     const recorder: CallRecorder = {
         enter(call) {
             const args = encode(call.args, name);
             const print = fingerprint(call.args, name);
             entered.set(call.callId, print.text);
+            argsOf.set(call.callId, call.args);
             if (print.blind !== undefined) blinds.set(call.callId, {args: print.blind});
             channel.send({
                 t: 'enter',
@@ -185,13 +188,26 @@ export function remoteRun(channel: RemoteChannel): RemoteRun {
             });
         },
         checking(callId, what, value) {
+            // The result and the arguments are frozen before the bands after the body judge them, and before the
+            // fingerprint is taken (DEC-172, Hence REVIEW-47 finding 1): what those bands held of is what the caller
+            // receives. A part no freeze holds (a map's entries, an instance's private fields) marks them partly.
+            let unfrozen: string | undefined;
+            if (what === 'result') {
+                const inResult = freezePlain(value);
+                const inArgs = freezePlain(argsOf.get(callId));
+                unfrozen = inResult ?? inArgs;
+            }
             const print = fingerprint(value, name);
             const now = print.text;
             if (what === 'result') {
                 judged.set(callId, now);
                 judgedValues.set(callId, encode(value, name));
-                if (print.blind !== undefined)
-                    blinds.set(callId, {...blinds.get(callId), result: print.blind});
+                const blind =
+                    print.blind ??
+                    (unfrozen !== undefined
+                        ? `${unfrozen} (record mode freezes the rest, DEC-172)`
+                        : undefined);
+                if (blind !== undefined) blinds.set(callId, {...blinds.get(callId), result: blind});
             } else if (entered.has(callId) && entered.get(callId) !== now)
                 channel.send({t: 'changed', call: callId, what: 'args'});
         },
@@ -225,6 +241,7 @@ export function remoteRun(channel: RemoteChannel): RemoteRun {
         },
         settle(callId, outcome: CallOutcome) {
             entered.delete(callId);
+            argsOf.delete(callId);
             blinds.delete(callId);
             const before = judged.get(callId);
             const judgedValue = judgedValues.get(callId);

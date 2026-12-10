@@ -37,6 +37,57 @@ export function freezeMembers<T extends Record<string, unknown>>(out: T): T {
     return out;
 }
 
+/**
+ * Freeze the plain data of a value, all the way down (DEC-172, Hence REVIEW-47 finding 1): every plain object (one
+ * whose prototype is `Object.prototype` or `null`) and every array (whose prototype is `Array.prototype`) reached
+ * through own data members, keyed by a string or a symbol, enumerable or not. An accessor is not run, a bag is left
+ * as it is (its members are frozen already, DEC-161). Returns why some part could not be frozen, or `undefined` when
+ * none: a map's or set's entries, a date's time, a typed array's or buffer's bytes, a class instance's private fields,
+ * a proxy's answers and a function's closure can change whatever `Object.freeze` does, so those parts are left as they
+ * are and named.
+ *
+ * Record mode freezes a call's result and arguments before its bands after the body judge them, so what the bands
+ * held of is what the caller receives: a step's code that keeps a reference to its own result and changes it after
+ * Adorn reported the call (a reaction queued to run after the report and before the caller resumes) throws, in strict
+ * code, instead of handing the caller a value the record never held.
+ */
+export function freezePlain(value: unknown): string | undefined {
+    const seen = new Set<object>();
+    let unfrozen: string | undefined;
+    const note = (why: string): void => {
+        if (unfrozen === undefined) unfrozen = why;
+    };
+    const walk = (v: unknown): void => {
+        if (v === null || (typeof v !== 'object' && typeof v !== 'function')) return;
+        const o = v as object;
+        if (seen.has(o)) return;
+        seen.add(o);
+        if (types.isProxy(o)) return note('a proxy, whose answers no freeze holds');
+        if (typeof o === 'function') return note('a function, whose closure no freeze holds');
+        if (isCapabilities(o)) return;
+        const proto = Object.getPrototypeOf(o) as object | null;
+        const plain = Array.isArray(o)
+            ? proto === Array.prototype
+            : proto === Object.prototype || proto === null;
+        if (!plain) {
+            if (types.isMap(o) || types.isSet(o)) return note('a map or set, whose entries no freeze holds');
+            if (types.isDate(o)) return note('a date, whose time no freeze holds');
+            if (types.isTypedArray(o) || types.isDataView(o) || types.isAnyArrayBuffer(o))
+                return note('bytes, which no freeze holds');
+            return note(
+                'an object whose prototype is not a plain object, whose private fields no freeze holds',
+            );
+        }
+        for (const key of Reflect.ownKeys(o)) {
+            const d = Object.getOwnPropertyDescriptor(o, key);
+            if (d && 'value' in d) walk(d.value);
+        }
+        Object.freeze(o);
+    };
+    walk(value);
+    return unfrozen;
+}
+
 /** A JSON value. */
 export type Json = null | boolean | number | string | Json[] | {[key: string]: Json};
 

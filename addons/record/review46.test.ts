@@ -167,8 +167,12 @@ describe('what a snapshot cannot see (DEC-166, REVIEW-46 finding 3)', () => {
 
     it('a non-enumerable member or an array’s named member changed by the clause: the record is incomplete', async () => {
         for (const s of [hidden, tagged]) {
+            // In another process the result is frozen before the clause runs (DEC-172): its write throws and its band
+            // fails, so no value changes; in one process the change is seen.
             const record = await recordRemotely(async () => void s([5]));
-            expect(summary(record)).toMatchObject({complete: false});
+            expect(record.find(e => e.kind === 'verdict' && e.band === 'ensures')).toMatchObject({
+                held: false,
+            });
             const {record: local} = await recordRun({bags: io(), build: BUILD, run: async () => void s([5])});
             expect(summary(local)).toMatchObject({complete: false});
         }

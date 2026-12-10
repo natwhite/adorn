@@ -221,10 +221,13 @@ describe('a clause that changes a value its bands checked makes the record incom
     const run = (step: (items: number[]) => unknown) => async () => void step([5, 6]);
 
     it('in another process: a result changed by an ensures clause, or arguments changed by a requires clause', async () => {
-        for (const step of [total, count]) {
-            const record = await recordRemotely(run(step));
-            expect(record[record.length - 1]).toMatchObject({complete: false});
-        }
+        // DEC-172: in another process the result is frozen before the bands after the body run, so the ensures
+        // clause's write throws: its band fails, and no value changes.
+        const frozen = await recordRemotely(run(total));
+        expect(frozen.find(e => e.kind === 'verdict' && e.band === 'ensures')).toMatchObject({held: false});
+        expect(frozen.find(e => e.kind === 'throw')).toBeDefined();
+        const record = await recordRemotely(run(count));
+        expect(record[record.length - 1]).toMatchObject({complete: false});
         const clean = await recordRemotely(run(honest));
         expect(clean[clean.length - 1]).toMatchObject({complete: true, exitCode: 0});
     });

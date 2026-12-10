@@ -192,6 +192,36 @@ function bagStandIn(onRead: () => void): object {
     });
 }
 
+/** The tags of the values a record decodes losslessly that no freeze holds (DEC-172). */
+const UNFREEZABLE = new Set(['$map', '$set', '$date']);
+
+/** Whether a recorded value holds a map, a set or a date anywhere. */
+function holdsUnfreezable(json: Json): boolean {
+    if (json === null || typeof json !== 'object') return false;
+    if (Array.isArray(json)) return json.some(holdsUnfreezable);
+    const keys = Object.keys(json);
+    if (keys.length >= 1 && UNFREEZABLE.has(keys[0])) return true;
+    return Object.values(json).some(holdsUnfreezable);
+}
+
+/**
+ * Why the bands after the body are only partly established for a call whose result or arguments hold a map, a set or a
+ * date (DEC-172): record mode freezes plain data before those bands run, so the caller receives what they judged, but
+ * a map's or set's entries and a date's time can change after the call reported, unseen. `undefined` when none.
+ */
+function unfrozenAfter(call: RecordedCall): string | undefined {
+    const result =
+        call.outcome?.kind === 'return'
+            ? call.outcome.value
+            : call.outcome?.kind === 'throw'
+              ? call.outcome.judged
+              : undefined;
+    const held = (result !== undefined && holdsUnfreezable(result)) || holdsUnfreezable(call.args);
+    return held
+        ? 'the result or the arguments hold a map, a set or a date, whose contents no freeze holds: they may have changed after the call reported, before its caller used them (DEC-172)'
+        : undefined;
+}
+
 /** A recorded value as the core reads it: a fresh decode per call, every `$bag` a stand-in. */
 const recordedValue = (json: Json, at: string): RecordedValue => {
     const opaque = opaqueIn(json, at);
@@ -347,7 +377,14 @@ export function createVerifier(steps: Readonly<Record<string, VerifierSource>>):
                     : call.contract === held.digest
                       ? 'matches'
                       : 'differs';
-            const bands = judgeBands(held.step, valuesOf(call));
+            const unfrozen = unfrozenAfter(call);
+            const bands = judgeBands(held.step, valuesOf(call)).map(b =>
+                unfrozen !== undefined &&
+                (b.band === 'returns' || b.band === 'ensures') &&
+                b.verdict !== 'unknown'
+                    ? {...b, partly: b.partly !== undefined ? `${b.partly}; ${unfrozen}` : unfrozen}
+                    : b,
+            );
             const faults = compare(call, bands);
             if (contract === 'differs')
                 faults.unshift(
