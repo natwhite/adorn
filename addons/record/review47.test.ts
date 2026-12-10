@@ -211,3 +211,36 @@ describe('a step changes its result after the call reported (DEC-172, REVIEW-47 
         expect(freezePlain([new K()])).toMatch(/prototype/);
     });
 });
+
+describe('a call to a contract() function the steps module does not export (DEC-173, REVIEW-47 finding 2)', () => {
+    const spec = {params: [Defined()], effects: []};
+    const shift = contract(spec, function shift(n: number): number {
+        return Math.max(n - 1, 0);
+    });
+    const twin = contract(spec, function shift(n: number): number {
+        return n - 1;
+    });
+
+    it('the twin, same name and contract, is a fault once the steps were given', async () => {
+        const record = await recordRemotely(
+            async () => void twin(5),
+            child => child.steps({shift}),
+        );
+        expect(summary(record)).toMatchObject({complete: false});
+        expect(JSON.stringify(summary(record).faults)).toContain('not an export of the steps');
+    });
+
+    it('the export itself: complete', async () => {
+        const record = await recordRemotely(
+            async () => void shift(5),
+            child => child.steps({shift}),
+        );
+        expect(summary(record)).toMatchObject({complete: true});
+    });
+
+    it('steps are given once', () => {
+        const child = remoteRun({send: () => undefined, ask: () => ({ok: true, value: null})});
+        child.steps({shift});
+        expect(() => child.steps({shift})).toThrow(/already/);
+    });
+});

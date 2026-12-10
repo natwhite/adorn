@@ -2822,3 +2822,15 @@ The operand helpers (`toOperand`, the own-property reader, `render`) moved from 
 **Not established.** The in-process recorder (`recordRun`) does not freeze. The cost to honest code was measured only on Hence's controls and smoke run (Hence DEC-550).
 
 **Verified.** `addons/record/review47.test.ts`: at every depth of REVIEW-47's forger the caller receives the value the record holds or the band fails, and at depth 2 the late write throws; a kept argument changed after the report throws; a result holding a map is marked partly by the child and the verifier. Four of its five tests fail with the freeze taken out. `readback.test.ts` and `review46.test.ts`: a clause's write to the result now fails its band.
+## DEC-173 — A recorded call says whether its `contract()` function is an export of the steps' module
+**Status:** ACCEPTED (Hence lane FIX-47, 2026-12-09; Hence DEC-551, REVIEW-47 finding 2) · **BUILT** · unreleased
+
+**Context.** A recorded call names its step and carries its contract's digest; the verifier (DEC-169) matches it to a step of the frozen module by that name and checks the digest, and Hence's grader fuzzes and documents that module's exports. A program can make a second `contract()` function with the same name under the same contract and call it instead: every record entry then matches the export, and the grade measures a function the program never ran. Nothing tied a call to the function object the grader exercised.
+
+**Decision.** `RemoteRun.steps(module)` (call once, after the steps' module is loaded and before the program is): from then on each `enter` message carries `exported`, whether the called wrapper is one of the module's exported functions, by identity. The host (`serveRemote`) faults a call with `exported: false`, so the record is not complete; a message whose `exported` is neither true nor false is refused as malformed. Before `steps` is given nothing is sent and nothing is checked.
+
+**Rejected.** Matching by the contract metadata (`contractMetaOf`) instead of the wrapper (the wrapper is what the module exports and what `enter` is given, one to one with its metadata, and an add-on reaching the core's private store would need a new root export); a host-side check (the host sees only names and digests); recording the mark in the call entry (the fault is the consequence; the format stays `/2`).
+
+**Not established.** The mark is the child's word, as every `contract()` report is (DEC-168): code that reached the recorder could send `exported: true`; Hence's lint gate keeps code from it. A call made while the steps' module itself loads, before `steps` is given, is not checked. A module that tells whether it was loaded by the run or by the grader (Hence REVIEW-47's import-order variant) exports a different function in each, and each is the export there: this check does not see it (Hence closes the import order instead, Hence DEC-551).
+
+**Verified.** `addons/record/review47.test.ts`: the twin is a fault once the steps were given; the export itself is complete; `steps` is given once.

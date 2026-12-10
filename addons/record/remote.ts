@@ -87,6 +87,11 @@ export type RemoteMessage =
           readonly step: string;
           readonly args: Json;
           readonly contract: string | null;
+          /**
+           * Whether the `contract()` function called is an export of the steps' module (DEC-173), once the child was
+           * told that module (`RemoteRun.steps`); absent before.
+           */
+          readonly exported?: boolean;
       }
     | {
           readonly t: 'band';
@@ -139,6 +144,13 @@ export interface RemoteRun {
      * be installed and locked before the code is loaded, and the code then names its places.
      */
     bags(manifests: ReadonlyArray<BagManifest>): Readonly<Record<string, Capabilities>>;
+    /**
+     * The steps' module (Hence's `contracts.ts`), loaded before the program (DEC-173, Hence REVIEW-47 finding 2): from
+     * then on every call says whether the `contract()` function called is one of the module's exports, and the host
+     * faults one that is not. The grader fuzzes and the verifier judges the exports; a call to another function with
+     * the same name and contract would be judged as if it were the export. Call once.
+     */
+    steps(module: Readonly<Record<string, unknown>>): void;
     /** Say how the run ended (call once, last). */
     end(end: {readonly exitCode: number; readonly error?: unknown}): void;
 }
@@ -171,6 +183,8 @@ export function remoteRun(channel: RemoteChannel): RemoteRun {
     const blinds = new Map<number, {args?: string; result?: string}>();
     // Each open call's arguments as entered, frozen with its result before the bands after the body run (DEC-172).
     const argsOf = new Map<number, unknown>();
+    // The steps' module's exports, once given (DEC-173).
+    let exported: Set<unknown> | undefined;
     const recorder: CallRecorder = {
         enter(call) {
             const args = encode(call.args, name);
@@ -185,6 +199,7 @@ export function remoteRun(channel: RemoteChannel): RemoteRun {
                 step: call.name,
                 args,
                 contract: contractDigest(call.contract),
+                ...(exported !== undefined ? {exported: exported.has(call.contract)} : {}),
             });
         },
         checking(callId, what, value) {
@@ -382,6 +397,10 @@ export function remoteRun(channel: RemoteChannel): RemoteRun {
     return {
         recorder,
         bags: bagsFor,
+        steps(module) {
+            if (exported !== undefined) throw new Error('remoteRun: the steps were already given');
+            exported = new Set(Object.values(module).filter(v => typeof v === 'function'));
+        },
         end(end) {
             if (ended) return;
             ended = true;
@@ -549,6 +568,15 @@ export function serveRemote(target: {
                         return drop('a call entered twice, or without its id, parent or step');
                     if (!(m.contract === null || isText(m.contract)))
                         return drop('a call whose contract is not a digest');
+                    if (m.exported !== undefined && typeof m.exported !== 'boolean')
+                        return drop('a call whose exported mark is not true or false');
+                    // A call to a contract() function the steps' module does not export (DEC-173, Hence REVIEW-47
+                    // finding 2): the steps the grader fuzzed and the verifier judges are the exports, so this call
+                    // would be judged as one of them by its name and digest alone.
+                    if (m.exported === false)
+                        recorder.fault(
+                            `the run's process called ${JSON.stringify(m.step)} (call ${m.call}) through a contract() function that is not an export of the steps' module: the exports are what the grader fuzzed and the verifier judges`,
+                        );
                     entered.add(m.call);
                     parents.set(m.call, m.parent as number | null);
                     recorder.append('call', {
