@@ -329,6 +329,27 @@ ruleTester.run('no-ambient-effect (ADN0511)', noAmbientEffect, {
             ...inScope('export const W = globalThis.WeakRef;\n'),
             errors: [ambient('WeakRef', 'collector')],
         },
+        // DEC-175 (Hence REVIEW-47 finding 4): a channel's message arrives on a later turn; compression runs on a thread.
+        {
+            ...inScope('export const c = () => new MessageChannel().port1;\n'),
+            errors: [ambient('MessageChannel', 'timer')],
+        },
+        {
+            ...inScope('export const p = (x: unknown) => x instanceof MessagePort;\n'),
+            errors: [ambient('MessagePort', 'timer')],
+        },
+        {
+            ...inScope("export const b = () => new BroadcastChannel('x');\n"),
+            errors: [ambient('BroadcastChannel', 'timer')],
+        },
+        {
+            ...inScope("export const z = () => new globalThis.CompressionStream('gzip');\n"),
+            errors: [ambient('CompressionStream', 'shared')],
+        },
+        {
+            ...inScope("export const u = () => new DecompressionStream('gzip');\n"),
+            errors: [ambient('DecompressionStream', 'shared')],
+        },
         // {scope: 'all'}: a module with no step of its own is judged too.
         {
             ...outOfScope("import * as fs from 'fs';\nvoid fs;\n"),
@@ -478,6 +499,10 @@ ruleTester.run('no-module-state (ADN0513)', noModuleState, {
             'const o = {a: 1};\no.a = 2;\nexport const f = () => { const p = {a: 1}; p.a = 2; let n = 0; n++; return [o, p, n]; };\n',
         ),
         outOfScope('let n = 0;\nexport const f = () => n++;\n'),
+        // A collection filled at module level, read inside a function, or local to a call (DEC-175).
+        inScope(
+            'const table = new Map([["a", 1]]);\ntable.set("b", 2);\nexport const f = (xs: number[]) => { const m = new Map<string, number>(); m.set("c", 3); xs.push(1); return [table.get("a"), m]; };\n',
+        ),
     ],
     invalid: [
         {
@@ -501,6 +526,22 @@ ruleTester.run('no-module-state (ADN0513)', noModuleState, {
                 'const cache: {last?: number} = {};\nexport const f = () => { delete cache.last; };\n',
             ),
             errors: [{messageId: 'moduleWrite', data: {name: 'cache'}}],
+        },
+        // DEC-175 (Hence REVIEW-47 finding 3): a method that changes a module-level collection in place.
+        {
+            ...inScope(
+                'const relay = new Map<string, () => void>();\nexport const f = (r: () => void) => { relay.set("ask", r); };\n',
+            ),
+            errors: [{messageId: 'moduleMutation', data: {method: 'set', name: 'relay'}}],
+        },
+        {
+            ...inScope(
+                "const seen: number[] = [];\nconst s = new Set<number>();\nexport function g(x: number) { seen.push(x); s['add'](x); }\n",
+            ),
+            errors: [
+                {messageId: 'moduleMutation', data: {method: 'push', name: 'seen'}},
+                {messageId: 'moduleMutation', data: {method: 'add', name: 's'}},
+            ],
         },
         {
             ...inScope('(Array.prototype as unknown as {f: number}).f = 1;\nglobalThis.name = "x";\n'),

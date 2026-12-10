@@ -18,7 +18,9 @@
  * id, `AbortSignal.timeout` is a timer, `Buffer.allocUnsafe` hands out memory as it was left, and `navigator` names
  * the host. An event or a `File` the runtime makes for the code (an `AbortController`'s abort event, a `FormData`
  * entry) is not seen: a runner that must hold code to its bag also pins those members. `WeakRef` and
- * `FinalizationRegistry` answer when the garbage collector ran, which differs from run to run (DEC-158).
+ * `FinalizationRegistry` answer when the garbage collector ran, which differs from run to run (DEC-158). A message
+ * channel (`MessageChannel`, `MessagePort`, `BroadcastChannel`) delivers on a later turn of the event loop, a turn
+ * counter as good as a timer, and the compression streams finish on another thread (DEC-175).
  * What it does not read: a capability-less channel a library reaches for you, a module imported under a name it does
  * not list, code in other files (scope `all` brings them in), and anything reached by an escape hatch (ADN0512).
  *
@@ -140,6 +142,14 @@ const GLOBALS: Readonly<Record<string, ChannelName>> = {
     // DEC-158: `WeakRef#deref` and a `FinalizationRegistry`'s callback answer when the collector ran.
     WeakRef: 'collector',
     FinalizationRegistry: 'collector',
+    // DEC-175 (Hence REVIEW-47 finding 4): a message posted on a channel arrives on a later turn of the event loop, as
+    // a timer's callback does, so counting round trips counts turns; and the compression streams do their work on
+    // another thread (Node's zlib on libuv's pool), whose finishing against those turns differs from run to run.
+    MessageChannel: 'timer',
+    MessagePort: 'timer',
+    BroadcastChannel: 'timer',
+    CompressionStream: 'shared',
+    DecompressionStream: 'shared',
 };
 
 /**
