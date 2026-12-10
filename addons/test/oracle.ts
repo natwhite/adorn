@@ -317,6 +317,24 @@ export interface FuzzFunctionOptions {
     /** Opt in to the determinism oracle (DEC-109): each clean case is run again on a deep clone of its
      *  arguments and the results compared structurally. See {@link FuzzOptions.determinism}. Default `false`. */
     readonly determinism?: boolean;
+    /**
+     * Told of every case the run makes (DEC-171; Hence DEC-531): a verifier in another process judges each case
+     * again from what it is told, so the run's own oracle is not the only one. Called with the arguments just before
+     * the raw function runs (encode them then: the function may change them); the reporter it returns is told how the
+     * call settled (a thenable's settled value or rejection) and the oracle's finding for the case (`null` when
+     * clean). Shrink attempts and the classifying re-run are cases too, and so is a determinism second run.
+     */
+    readonly onCase?: (args: ReadonlyArray<unknown>) => FuzzCaseReporter | undefined;
+}
+
+/** What {@link FuzzFunctionOptions.onCase} is told of one case after it is made (DEC-171). */
+export interface FuzzCaseReporter {
+    settled(
+        outcome:
+            | {readonly kind: 'return'; readonly value: unknown}
+            | {readonly kind: 'throw'; readonly error: unknown},
+    ): void;
+    judged?(finding: {readonly type: string; readonly message: string} | null): void;
 }
 
 /** The standing disclaimers every run carries — the warn-vs-trust line drawn in plain words (§7). */
@@ -738,9 +756,37 @@ function prepareFunctionRun(fn: Function, options: FuzzFunctionOptions): Prepare
 
     const target = meta.target;
     const premises = premiseTally(meta.pres, posts, mode === 'postcondition');
+    const onCase = options.onCase;
+    // DEC-171: each case reported, when asked; the reporter of the case being judged is kept for its finding.
+    const reported = (args: unknown[]): CallResult => {
+        const reporter = onCase!(args);
+        ctx.lastCase = reporter;
+        let result: unknown;
+        try {
+            result = target(...args);
+        } catch (error) {
+            reporter?.settled({kind: 'throw', error});
+            throw error;
+        }
+        if (isThenable(result))
+            result = Promise.resolve(result).then(
+                value => {
+                    reporter?.settled({kind: 'return', value});
+                    return value;
+                },
+                (error: unknown) => {
+                    reporter?.settled({kind: 'throw', error});
+                    throw error;
+                },
+            );
+        else reporter?.settled({kind: 'return', value: result});
+        return {receiver: null, result};
+    };
     const ctx: OracleContext = {
         // Run the RAW function — no receiver, no field invariants, no enforcement to suppress.
-        makeCall: (args: unknown[]): CallResult => ({receiver: null, result: target(...args)}),
+        makeCall: onCase
+            ? reported
+            : (args: unknown[]): CallResult => ({receiver: null, result: target(...args)}),
         fieldContracts: [],
         mode,
         posts,
@@ -786,7 +832,11 @@ function runSyncCheck(p: RunPlan, probe: boolean): FuzzResult {
         details = withPostconditionProbe(active, () =>
             fc.check(
                 fc.property(p.argsArbitrary, (args: unknown[]) =>
-                    settle(p, oracleOutcomeSync(args, p.ctx), failed),
+                    settle(
+                        p,
+                        judgedCase(p.ctx, () => oracleOutcomeSync(args, p.ctx)),
+                        failed,
+                    ),
                 ),
                 p.seed === undefined ? {numRuns: p.numRuns} : {numRuns: p.numRuns, seed: p.seed},
             ),
@@ -806,7 +856,9 @@ function runSyncCheck(p: RunPlan, probe: boolean): FuzzResult {
     // Re-run the oracle once on the shrunk counterexample to classify the finding deterministically,
     // under the same suppression so a postcondition break yields its value rather than a wrapper throw.
     const counterexampleArgs = (details.counterexample ? details.counterexample[0] : []) as unknown[];
-    const outcome = withPostconditionProbe(active, () => oracleOutcomeSync(counterexampleArgs, p.ctx));
+    const outcome = withPostconditionProbe(active, () =>
+        judgedCase(p.ctx, () => oracleOutcomeSync(counterexampleArgs, p.ctx)),
+    );
     return assembleFinding(p, details, classified(outcome, failed), counterexampleArgs);
 }
 
@@ -819,7 +871,7 @@ async function runAsyncCheck(p: RunPlan, probe: boolean): Promise<FuzzResult> {
         details = await withPostconditionProbeAsync(active, () =>
             fc.check(
                 fc.asyncProperty(p.argsArbitrary, async (args: unknown[]) =>
-                    settle(p, await oracleOutcomeAsync(args, p.ctx), failed),
+                    settle(p, await judgedCaseAsync(p.ctx, () => oracleOutcomeAsync(args, p.ctx)), failed),
                 ),
                 p.seed === undefined ? {numRuns: p.numRuns} : {numRuns: p.numRuns, seed: p.seed},
             ),
@@ -833,9 +885,36 @@ async function runAsyncCheck(p: RunPlan, probe: boolean): Promise<FuzzResult> {
 
     const counterexampleArgs = (details.counterexample ? details.counterexample[0] : []) as unknown[];
     const outcome = await withPostconditionProbeAsync(active, () =>
-        oracleOutcomeAsync(counterexampleArgs, p.ctx),
+        judgedCaseAsync(p.ctx, () => oracleOutcomeAsync(counterexampleArgs, p.ctx)),
     );
     return assembleFinding(p, details, classified(outcome, failed), counterexampleArgs);
+}
+
+/** One case's oracle outcome, told to its reporter when cases are reported (DEC-171). */
+function judgedCase(ctx: OracleContext, run: () => OracleOutcome | null): OracleOutcome | null {
+    ctx.lastCase = undefined;
+    const outcome = run();
+    // Set by makeCall while `run` ran: read again, not narrowed to the `undefined` written above.
+    (ctx.lastCase as FuzzCaseReporter | undefined)?.judged?.(
+        outcome ? {type: outcome.type, message: outcome.message} : null,
+    );
+    ctx.lastCase = undefined;
+    return outcome;
+}
+
+/** The async twin of {@link judgedCase}. */
+async function judgedCaseAsync(
+    ctx: OracleContext,
+    run: () => Promise<OracleOutcome | null>,
+): Promise<OracleOutcome | null> {
+    ctx.lastCase = undefined;
+    const outcome = await run();
+    // Set by makeCall while `run` ran: read again, not narrowed to the `undefined` written above.
+    (ctx.lastCase as FuzzCaseReporter | undefined)?.judged?.(
+        outcome ? {type: outcome.type, message: outcome.message} : null,
+    );
+    ctx.lastCase = undefined;
+    return outcome;
 }
 
 /** The outcome of the last failing property evaluation, which is the one fast-check reports as the counterexample. */
@@ -1021,6 +1100,8 @@ export interface OracleContext {
     readonly premises?: PremiseTally;
     /** Present when the opt-in determinism oracle is on (DEC-109): each clean case is run a second time. */
     readonly determinism?: DeterminismTally;
+    /** The reporter of the case being judged, when cases are reported (DEC-171). */
+    lastCase?: FuzzCaseReporter | undefined;
 }
 
 export interface OracleOutcome {

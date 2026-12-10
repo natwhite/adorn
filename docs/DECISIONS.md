@@ -2794,3 +2794,16 @@ The operand helpers (`toOperand`, the own-property reader, `render`) moved from 
 **Not established.** `done` and `judged` are the child's word, as values are (DEC-168): a forger can say a use finished that its frame found pending, or send a judged value that is not the one the bands were given. What they close is the verifier's need to take the child's verdict. The place is the host's (it performs the use).
 
 **Verified.** `addons/record/format2.test.ts` (7 tests, each failing on `2a81ef1`): a step that does not wait for its read is `unfinished` to the verifier as to its frame, a child saying it held is a fault, a record with no `world.done` is unfinished; a `returns` band that threw is judged on `judged`, and a child saying it held is a fault on the verdict; a write through a bag held in a closure is judged by its place and whether its file existed (held, failed, failed), and a use outside the root says so. `verify.test.ts`: under the throw policy every band the run reached is now compared (the 4 left unknown under `/1` are judged). `record.test.ts` (the golden job's `pending`, `world.done` and places), `hardening.test.ts` (`/1` refused).
+
+## DEC-171 — The function fuzzer tells each case it makes, so a verifier can judge the fuzz again
+**Status:** ACCEPTED (Hence lane ADORN-VERIFIER-2, 2026-12-09; Hence DEC-531) · **BUILT** · unreleased
+
+**Context.** DEC-168 asked that the verifier batch for the grader: a fuzz campaign's verdicts judged again, out of process, against one frozen module. `fuzzFunction(Async)` runs the raw function and its own oracle in the process of the code under test, and says only whether the run passed and its shrunk counterexample: the cases it judged clean were never seen by anyone else (Hence REVIEW-46 `fuzz-fake`: an oracle taken from a copied descriptor).
+
+**Decision.** `FuzzFunctionOptions.onCase(args)`: called with each case's arguments just before the raw function runs; the reporter it returns (`FuzzCaseReporter`) is told how the call settled (`settled`, a thenable's settled value or rejection) and the oracle's finding for the case (`judged`, `null` when clean). Shrink attempts, the classifying re-run and a determinism second run are cases too. Without `onCase` nothing changes. The method fuzzers are unchanged (the grader fuzzes functions).
+
+**Rejected.** A verifier that draws its own sample with the same seed (it judges other cases than the run's, so a forged oracle on the run's own cases is not compared); recording through the call recorder (the fuzzer runs the raw function, not the wrapper, by design, DEC-034).
+
+**Not established.** What the reporter is told is the child's word (the arguments and the value), as a record's values are (DEC-168).
+
+**Verified.** `addons/test/oncase.test.ts`: both entry points tell every case with its outcome and a finding that follows from the value (fails on `0695fa3`); the record verifier judges each told case's `returns` as the oracle did; without `onCase` the run's finding is unchanged.

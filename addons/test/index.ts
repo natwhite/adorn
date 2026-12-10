@@ -52,6 +52,7 @@ export {fuzzFunction, fuzzFunctionAsync} from './oracle';
 export type {
     FuzzOptions,
     FuzzFunctionOptions,
+    FuzzCaseReporter,
     FuzzResult,
     FuzzFinding,
     FindingType,
