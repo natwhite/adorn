@@ -138,6 +138,7 @@
  * in DEC-021: a field constraint is a class invariant, not a precondition.
  */
 
+import {askToWrite, askedOnApply} from '../../Core/callRecorder';
 import {ConstraintDescriptor} from '../../Core/Descriptor';
 import {DecoratorFactory} from '../../Core/common';
 import {
@@ -463,6 +464,7 @@ function rememberSeed(target: object, key: FieldKey, value: unknown): void {
  * idempotent, wiring it in later cannot double-install over what the decorators already did.
  */
 export function installFieldContracts(constructor: Function): void {
+    askToWrite('installFieldContracts');
     if (typeof constructor !== 'function') {
         throw new TypeError('installFieldContracts: expected a constructor function');
     }
@@ -753,6 +755,7 @@ function classBodyStart(source: string): number {
  * why the legacy adapter runs them together.
  */
 export function CreateFieldDecorator(constraint: ConstraintDescriptor): AdornFieldDecoratorFn {
+    askToWrite('a field decorator');
     if (!constraint || typeof constraint.predicate !== 'function') {
         throw new TypeError(
             'CreateFieldDecorator: expected a ConstraintDescriptor built by defineConstraint() — ' +
@@ -760,7 +763,7 @@ export function CreateFieldDecorator(constraint: ConstraintDescriptor): AdornFie
         );
     }
 
-    return function (target: object, propertyKey: FieldKey): void {
+    return askedOnApply('a field decorator', function (target: object, propertyKey: FieldKey): void {
         recordFieldConstraint(target, propertyKey, constraint);
         captureFieldType(target, propertyKey);
         installFieldContract(target, propertyKey);
@@ -768,7 +771,7 @@ export function CreateFieldDecorator(constraint: ConstraintDescriptor): AdornFie
         // but it *has* changed the constraint list, and a rescued static initializer must be
         // re-checked against the new one. No-op for instance fields, which never have a seed.
         applySeed(target, propertyKey);
-    };
+    });
 }
 
 /**

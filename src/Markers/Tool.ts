@@ -28,6 +28,7 @@
  * decorator named `@Tool` produced it. JSDoc stays rejected (DEC-007).
  */
 
+import {askToWrite, askedOnApply} from '../Core/callRecorder';
 import {MethodKey, recordMethodDescription} from '../Core/ContractRegistry';
 
 /**
@@ -37,14 +38,18 @@ import {MethodKey, recordMethodDescription} from '../Core/ContractRegistry';
  * `text` must be a non-empty string. Must be applied to a method — it throws if used anywhere else.
  */
 export function Tool(text: string): MethodDecorator {
+    askToWrite('@Tool');
     if (typeof text !== 'string' || text.length === 0) {
         throw new TypeError('@Tool(text): text must be a non-empty string.');
     }
 
-    return function (target: object, propertyKey: MethodKey, descriptor?: PropertyDescriptor): void {
-        if (!descriptor || typeof descriptor.value !== 'function') {
-            throw new TypeError(`@Tool must be applied to a method; ${String(propertyKey)} is not one.`);
-        }
-        recordMethodDescription(target, propertyKey, text);
-    } as MethodDecorator;
+    return askedOnApply(
+        '@Tool',
+        function (target: object, propertyKey: MethodKey, descriptor?: PropertyDescriptor): void {
+            if (!descriptor || typeof descriptor.value !== 'function') {
+                throw new TypeError(`@Tool must be applied to a method; ${String(propertyKey)} is not one.`);
+            }
+            recordMethodDescription(target, propertyKey, text);
+        },
+    ) as MethodDecorator;
 }

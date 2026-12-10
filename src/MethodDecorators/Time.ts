@@ -31,6 +31,7 @@
  * unchanged.
  */
 
+import {askToWrite} from '../Core/callRecorder';
 import {CreateMethodDecorator, InvocationContext} from '../Adapters/legacy/MethodDecoratorFactory';
 import {settle} from '../Core/settle';
 import {refuseIfSettingsLocked, settingsLocked} from '../Core/settingsGuard';
@@ -122,6 +123,7 @@ export function getTimingSink(): TimingSink {
  * runs innermost, so ordering decides whether contract-check time is inside the measurement.
  */
 export function Time(options?: TimeOptions): MethodDecorator {
+    askToWrite('@Time');
     const label = options && options.label;
     const local = options && options.sink;
     // DEC-159: a sink of the decorated code's own, given once the settings are locked, would hand it Adorn's clock.

@@ -56,6 +56,7 @@
  * field.
  */
 
+import {askToWrite, askedOnApply} from '../Core/callRecorder';
 import {ConstraintDescriptor} from '../Core/Descriptor';
 import {isDescriptor, looksLikeDescriptor, notMadeHere} from '../Core/relations';
 import {MethodKey, recordReturnConstraint} from '../Core/ContractRegistry';
@@ -69,6 +70,7 @@ import {notePendingContract} from '../Adapters/legacy/ContractDiagnostics';
  * @param description reserved; see the module note. Validated when supplied, not stored in v1.
  */
 export function Returns(descriptor: ConstraintDescriptor, description?: string): MethodDecorator {
+    askToWrite('@Returns');
     // Known by provenance (DEC-164): a copy of a descriptor with its predicate replaced is refused, as `contract()` does.
     if (looksLikeDescriptor(descriptor)) throw notMadeHere('@Returns: the descriptor');
     if (!isDescriptor(descriptor)) {
@@ -82,16 +84,21 @@ export function Returns(descriptor: ConstraintDescriptor, description?: string):
         throw new TypeError('@Returns: description, when supplied, must be a string');
     }
 
-    return function (target: object, propertyKey: MethodKey, propertyDescriptor: PropertyDescriptor) {
-        if (!propertyDescriptor || typeof propertyDescriptor.value !== 'function') {
-            throw new TypeError(`@Returns must be applied to a method; ${String(propertyKey)} is not one.`);
-        }
+    return askedOnApply(
+        '@Returns',
+        function (target: object, propertyKey: MethodKey, propertyDescriptor: PropertyDescriptor) {
+            if (!propertyDescriptor || typeof propertyDescriptor.value !== 'function') {
+                throw new TypeError(
+                    `@Returns must be applied to a method; ${String(propertyKey)} is not one.`,
+                );
+            }
 
-        // 'prepend' — method decorators stack bottom-up under __decorate, so prepending lands multiple
-        // @Returns on one method in declaration order (DEC-015/DEC-017), matching @Ensures.
-        recordReturnConstraint(target, propertyKey, descriptor, 'prepend');
-        notePendingContract(target, propertyKey);
+            // 'prepend' — method decorators stack bottom-up under __decorate, so prepending lands multiple
+            // @Returns on one method in declaration order (DEC-015/DEC-017), matching @Ensures.
+            recordReturnConstraint(target, propertyKey, descriptor, 'prepend');
+            notePendingContract(target, propertyKey);
 
-        return propertyDescriptor; // unchanged — recording only, no wrapper installed here
-    } as MethodDecorator;
+            return propertyDescriptor; // unchanged — recording only, no wrapper installed here
+        },
+    ) as MethodDecorator;
 }

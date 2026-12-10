@@ -32,6 +32,7 @@
  * Cross-parameter relationships (Tier 2) will extend this model under real demand.
  */
 
+import {askToWrite} from './callRecorder';
 import {REDACTED} from './redaction';
 
 // ---------------------------------------------------------------------------
@@ -341,6 +342,7 @@ const definitions = new Map<string, ConstraintDefinition<any>>();
 export function defineConstraint<P extends ConstraintParams = ConstraintParams, Out = unknown>(
     definition: ConstraintDefinition<P>,
 ): ConstraintFactory<P, Out> {
+    askToWrite('defineConstraint');
     if (!definition || typeof definition.constraint !== 'string' || definition.constraint.length === 0) {
         throw new TypeError('defineConstraint: a non-empty `constraint` identity is required');
     }

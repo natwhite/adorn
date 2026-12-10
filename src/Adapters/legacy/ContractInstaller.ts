@@ -56,6 +56,7 @@
  * was rejected.
  */
 
+import {askToWrite, askedOnApply} from '../../Core/callRecorder';
 import {
     CONSTRUCTOR_KEY,
     constructorHostOf,
@@ -193,9 +194,10 @@ import {ViolationError} from '../../Core/ViolationError';
  * nothing to check it returns the class unchanged. `{construction: 'none'}` opts out of the wrapper.
  */
 export function Contract(options?: ContractOptions): ClassDecorator {
-    return function (constructor: Function) {
+    askToWrite('@Contract');
+    return askedOnApply('@Contract', function (constructor: Function) {
         return installContracts(constructor, options) as any;
-    } as ClassDecorator;
+    }) as ClassDecorator;
 }
 
 /**
@@ -442,6 +444,7 @@ function warnEarlyInstances(constructor: Function): void {
  * decorator is the wrong lever for it.
  */
 export function Validate(options?: ContractOptions): MethodDecorator {
+    askToWrite('@Validate');
     const trust = resolveTrust(options);
     const extraArgs = resolveExtraArgs(options && options.extraArgs, '@Validate()');
     // The construction options are the class installer's (DEC-127, DEC-128): on one method they would mean nothing.
@@ -451,82 +454,86 @@ export function Validate(options?: ContractOptions): MethodDecorator {
         );
     }
 
-    return function (target: object, propertyKey: MethodKey, descriptor: PropertyDescriptor) {
-        const original = descriptor && descriptor.value;
-        if (typeof original !== 'function') {
-            throw new TypeError(
-                `@Validate() must be applied to a method; ${String(propertyKey)} is not one.`,
-            );
-        }
+    return askedOnApply(
+        '@Validate',
+        function (target: object, propertyKey: MethodKey, descriptor: PropertyDescriptor) {
+            const original = descriptor && descriptor.value;
+            if (typeof original !== 'function') {
+                throw new TypeError(
+                    `@Validate() must be applied to a method; ${String(propertyKey)} is not one.`,
+                );
+            }
 
-        // Q-12: registered whether or not anything is installed below, matching `@Contract()`,
-        // which enumerates a constraint-free class too. Enumeration marks intent to be visible; a
-        // method whose constraints have not been written yet should not make its class vanish.
-        registerOwningClass(target);
+            // Q-12: registered whether or not anything is installed below, matching `@Contract()`,
+            // which enumerates a constraint-free class too. Enumeration marks intent to be visible; a
+            // method whose constraints have not been written yet should not make its class vanish.
+            registerOwningClass(target);
 
-        if (isInstalled(target, propertyKey)) return descriptor;
+            if (isInstalled(target, propertyKey)) return descriptor;
 
-        // Both postcondition bands are read effectively (inheritance-aware): the `@Ensures` closure
-        // band AND the reified `@Returns` descriptor band (DEC-033). Because `@Validate()` runs at
-        // member-decoration time, it only sees clauses that recorded first — i.e. `@Ensures`/`@Returns`/
-        // `@Requires`/`@EnabledWhen` must sit *below* `@Validate()` in source. One written above it is
-        // refused when it records (DEC-120), never stated and left unenforced. Class-level `@Contract()`
-        // runs last and has no such ordering rule.
-        const pres = getEffectivePreconditions(target, propertyKey);
-        const guards = getEffectiveEnablednessGuards(target, propertyKey);
-        const posts = getEffectivePostconditions(target, propertyKey);
-        const returns = getEffectiveReturnConstraints(target, propertyKey);
-        if (
-            !hasParameterChecks(target, propertyKey) &&
-            pres.length === 0 &&
-            guards.length === 0 &&
-            posts.length === 0 &&
-            returns.length === 0
-        ) {
-            // Nothing recorded. Returning the descriptor untouched keeps `@Validate()` harmless on
-            // a method that has neither parameter constraints nor pre/postconditions/guards. It is sealed
-            // (DEC-120): a clause recorded afterwards comes from a decorator written above `@Validate()`,
-            // which this installer has already run past, so it is refused rather than left unenforced.
-            sealMethod(target, propertyKey);
-            return descriptor;
-        }
-        // The parameter checks and the signature (DEC-115), planned once, the wrapper built, and what is installed
-        // recorded (DEC-120). Every step that can refuse is inside the `try`, the decoration included.
-        let built: ReturnType<typeof buildParameterEnforcement>;
-        let result: PropertyDescriptor;
-        try {
-            built = buildParameterEnforcement(target, propertyKey, original, extraArgs);
-            refuseReadsPastSignature(target, propertyKey, built.plan, pres, posts);
+            // Both postcondition bands are read effectively (inheritance-aware): the `@Ensures` closure
+            // band AND the reified `@Returns` descriptor band (DEC-033). Because `@Validate()` runs at
+            // member-decoration time, it only sees clauses that recorded first — i.e. `@Ensures`/`@Returns`/
+            // `@Requires`/`@EnabledWhen` must sit *below* `@Validate()` in source. One written above it is
+            // refused when it records (DEC-120), never stated and left unenforced. Class-level `@Contract()`
+            // runs last and has no such ordering rule.
+            const pres = getEffectivePreconditions(target, propertyKey);
+            const guards = getEffectiveEnablednessGuards(target, propertyKey);
+            const posts = getEffectivePostconditions(target, propertyKey);
+            const returns = getEffectiveReturnConstraints(target, propertyKey);
+            if (
+                !hasParameterChecks(target, propertyKey) &&
+                pres.length === 0 &&
+                guards.length === 0 &&
+                posts.length === 0 &&
+                returns.length === 0
+            ) {
+                // Nothing recorded. Returning the descriptor untouched keeps `@Validate()` harmless on
+                // a method that has neither parameter constraints nor pre/postconditions/guards. It is sealed
+                // (DEC-120): a clause recorded afterwards comes from a decorator written above `@Validate()`,
+                // which this installer has already run past, so it is refused rather than left unenforced.
+                sealMethod(target, propertyKey);
+                return descriptor;
+            }
+            // The parameter checks and the signature (DEC-115), planned once, the wrapper built, and what is installed
+            // recorded (DEC-120). Every step that can refuse is inside the `try`, the decoration included.
+            let built: ReturnType<typeof buildParameterEnforcement>;
+            let result: PropertyDescriptor;
+            try {
+                built = buildParameterEnforcement(target, propertyKey, original, extraArgs);
+                refuseReadsPastSignature(target, propertyKey, built.plan, pres, posts);
 
-            // If an INNER `@Observe` already owns the `{kind:'completed'}` emit, enforcement must not emit a
-            // second one (plan §5). Detected here off the method being wrapped — zero per-call cost.
-            const observed = ownsCompletion(original);
-            const decorate = CreateMethodDecorator(
-                enforcementBehavior(
-                    built.enforce,
-                    pres,
-                    guards,
-                    posts,
-                    returns,
-                    target,
-                    propertyKey,
-                    trust,
-                    observed,
-                ),
-            );
-            result = (decorate(target, propertyKey, descriptor as any) || descriptor) as PropertyDescriptor;
-        } catch (error) {
-            // `@Validate()` was written: the install error, not the missing-annotation warning, says what is wrong.
-            dismissPendingContracts(target, propertyKey);
-            throw error;
-        }
-        const {plan} = built;
+                // If an INNER `@Observe` already owns the `{kind:'completed'}` emit, enforcement must not emit a
+                // second one (plan §5). Detected here off the method being wrapped — zero per-call cost.
+                const observed = ownsCompletion(original);
+                const decorate = CreateMethodDecorator(
+                    enforcementBehavior(
+                        built.enforce,
+                        pres,
+                        guards,
+                        posts,
+                        returns,
+                        target,
+                        propertyKey,
+                        trust,
+                        observed,
+                    ),
+                );
+                result = (decorate(target, propertyKey, descriptor as any) ||
+                    descriptor) as PropertyDescriptor;
+            } catch (error) {
+                // `@Validate()` was written: the install error, not the missing-annotation warning, says what is wrong.
+                dismissPendingContracts(target, propertyKey);
+                throw error;
+            }
+            const {plan} = built;
 
-        // What is installed, recorded once the wrapper is built (DEC-120, FINAL2-A F2).
-        recordInstalled(target, propertyKey, plan, pres, guards, posts, returns, trust);
-        noteInstalled(target, propertyKey);
-        return result as any;
-    } as MethodDecorator;
+            // What is installed, recorded once the wrapper is built (DEC-120, FINAL2-A F2).
+            recordInstalled(target, propertyKey, plan, pres, guards, posts, returns, trust);
+            noteInstalled(target, propertyKey);
+            return result as any;
+        },
+    ) as MethodDecorator;
 }
 
 /**

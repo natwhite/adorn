@@ -34,6 +34,7 @@
  * settlement, so the sink sees `completed` exactly once.
  */
 
+import {askToWrite, askedOnApply} from '../Core/callRecorder';
 import {CreateMethodDecorator} from '../Adapters/legacy/MethodDecoratorFactory';
 import {MethodKey} from '../Core/ContractRegistry';
 import {observeBehavior} from '../Adapters/legacy/ObservationBehavior';
@@ -64,6 +65,7 @@ export interface ObserveOptions {
  * innermost. When both are present the sink sees `completed` exactly once (see the module note).
  */
 export function Observe(options?: ObserveOptions): MethodDecorator {
+    askToWrite('@Observe');
     const kind = options && options.kind !== undefined ? options.kind : 'internal';
     const detail = options && options.detail !== undefined ? options.detail : 'always';
     if (SPAN_KINDS.indexOf(kind) === -1) {
@@ -77,12 +79,16 @@ export function Observe(options?: ObserveOptions): MethodDecorator {
 
     const decorate = CreateMethodDecorator(observeBehavior({kind, detail}));
 
-    return function (target: object, propertyKey: MethodKey, descriptor: PropertyDescriptor) {
-        const result = (decorate(target, propertyKey, descriptor as any) as PropertyDescriptor) || descriptor;
-        // Mark the installed wrapper as the completion owner so an OUTER enforcement wrapper suppresses its
-        // duplicate completed emit (plan §5). The marker is non-enumerable and does not change identity.
-        const wrapper = result.value;
-        if (typeof wrapper === 'function') markOwnsCompletion(wrapper);
-        return result as any;
-    } as MethodDecorator;
+    return askedOnApply(
+        '@Observe',
+        function (target: object, propertyKey: MethodKey, descriptor: PropertyDescriptor) {
+            const result =
+                (decorate(target, propertyKey, descriptor as any) as PropertyDescriptor) || descriptor;
+            // Mark the installed wrapper as the completion owner so an OUTER enforcement wrapper suppresses its
+            // duplicate completed emit (plan §5). The marker is non-enumerable and does not change identity.
+            const wrapper = result.value;
+            if (typeof wrapper === 'function') markOwnsCompletion(wrapper);
+            return result as any;
+        },
+    ) as MethodDecorator;
 }

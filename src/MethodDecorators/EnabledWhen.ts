@@ -32,6 +32,7 @@
  * state) — it propagates unchanged rather than being rewritten to caller-blame.
  */
 
+import {askToWrite, askedOnApply} from '../Core/callRecorder';
 import {MethodKey, EnablednessPredicate, recordEnablednessGuard} from '../Core/ContractRegistry';
 import {notePendingContract} from '../Adapters/legacy/ContractDiagnostics';
 
@@ -43,22 +44,31 @@ import {notePendingContract} from '../Adapters/legacy/ContractDiagnostics';
  * @param description optional human phrase used in the "not enabled" message, e.g. "balance covers the amount".
  */
 export function EnabledWhen(predicate: EnablednessPredicate, description?: string): MethodDecorator {
+    askToWrite('@EnabledWhen');
     if (typeof predicate !== 'function') {
         throw new TypeError('@EnabledWhen: expected a (self, ...args) => boolean predicate');
     }
 
-    return function (target: object, propertyKey: MethodKey, descriptor: PropertyDescriptor) {
-        if (!descriptor || typeof descriptor.value !== 'function') {
-            throw new TypeError(
-                `@EnabledWhen must be applied to a method; ${String(propertyKey)} is not one.`,
+    return askedOnApply(
+        '@EnabledWhen',
+        function (target: object, propertyKey: MethodKey, descriptor: PropertyDescriptor) {
+            if (!descriptor || typeof descriptor.value !== 'function') {
+                throw new TypeError(
+                    `@EnabledWhen must be applied to a method; ${String(propertyKey)} is not one.`,
+                );
+            }
+
+            // 'prepend' — method decorators stack bottom-up under __decorate, so prepending lands multiple
+            // @EnabledWhen on one method in declaration order (DEC-015/DEC-017), matching @Requires/@Ensures.
+            recordEnablednessGuard(
+                target,
+                propertyKey,
+                {predicate, description, band: 'enabledness'},
+                'prepend',
             );
-        }
+            notePendingContract(target, propertyKey);
 
-        // 'prepend' — method decorators stack bottom-up under __decorate, so prepending lands multiple
-        // @EnabledWhen on one method in declaration order (DEC-015/DEC-017), matching @Requires/@Ensures.
-        recordEnablednessGuard(target, propertyKey, {predicate, description, band: 'enabledness'}, 'prepend');
-        notePendingContract(target, propertyKey);
-
-        return descriptor; // unchanged — recording only, no wrapper installed here
-    } as MethodDecorator;
+            return descriptor; // unchanged — recording only, no wrapper installed here
+        },
+    ) as MethodDecorator;
 }

@@ -111,6 +111,14 @@ export interface CallRecorder {
      * the frame hands back before it settles (a stream) is given here as a returned value, the stream itself.
      */
     handOut?(callId: number, outcome: CallOutcome): CallOutcome;
+    /**
+     * Optional (DEC-183): asked before adorn writes its module state for the code (a decorator applied, a constraint
+     * defined, a `contract()` made, the pending diagnostics flushed), with which writer it is (`'defineConstraint'`,
+     * `'@Requires'`). The one member that may throw: a throw refuses the write, before anything is written, and reaches
+     * the code that called the writer. A recorder that isolates a call (DEC-181) refuses a write made inside it, so a
+     * step that reaches no world cannot leave in adorn's state what its caller reads back.
+     */
+    writing?(what: string): void;
 }
 
 const SLOT = globalSlot('callRecorder', () => ({
@@ -149,6 +157,27 @@ export function setCallRecorder(next: CallRecorder | null, options: {readonly lo
 /** The installed run recorder, or `null`. */
 export function getCallRecorder(): CallRecorder | null {
     return SLOT.recorder;
+}
+
+/**
+ * Ask the installed recorder whether adorn's module state may be written now (DEC-183): a writer of the root surface
+ * calls this first, before it reads or writes anything, so a refusal leaves no trace. With no recorder, or one without
+ * `writing`, it does nothing.
+ */
+export function askToWrite(what: string): void {
+    const recorder = SLOT.recorder;
+    if (recorder !== null && typeof recorder.writing === 'function') recorder.writing(what);
+}
+
+/**
+ * `decorate`, asking to write (DEC-183) each time it is applied, before it runs: a decorator made in one place may be
+ * applied in another, so the factory's own ask does not cover its application.
+ */
+export function askedOnApply<F extends (...args: never[]) => unknown>(what: string, decorate: F): F {
+    return function (this: unknown, ...args: unknown[]): unknown {
+        askToWrite(what);
+        return Reflect.apply(decorate as unknown as (...a: unknown[]) => unknown, this, args);
+    } as unknown as F;
 }
 
 /**

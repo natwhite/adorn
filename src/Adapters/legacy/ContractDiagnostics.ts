@@ -56,6 +56,7 @@
  * They are re-exported below so this module's public surface (what `index.ts` imports) is unchanged.
  */
 
+import {askToWrite} from '../../Core/callRecorder';
 import {MethodKey} from '../../Core/ContractRegistry';
 import {diagnosticsActive, emitDiagnostic, resetDiagnosticsState} from '../../Core/diagnostics';
 
@@ -136,6 +137,12 @@ export function dismissPendingContracts(target: object, propertyKey?: MethodKey)
  * so an application with an explicit bootstrap phase can fail fast instead of waiting a tick.
  */
 export function flushContractDiagnostics(): void {
+    askToWrite('flushContractDiagnostics');
+    sweep();
+}
+
+/** The sweep itself, which a scheduled sweep runs without asking (DEC-183): adorn's own, not the code's write. */
+function sweep(): void {
     sweepScheduled = false;
     if (pending.size === 0) return;
 
@@ -209,11 +216,11 @@ function scheduleSweep(): void {
     // unwinds, so the warning appears essentially at import time rather than a tick later — while
     // still being strictly after the class decorator has had its chance to run.
     if (typeof queueMicrotask === 'function') {
-        queueMicrotask(flushContractDiagnostics);
+        queueMicrotask(sweep);
     } else if (typeof Promise === 'function') {
-        Promise.resolve().then(flushContractDiagnostics);
+        Promise.resolve().then(sweep);
     } else {
-        setTimeout(flushContractDiagnostics, 0);
+        setTimeout(sweep, 0);
     }
 }
 

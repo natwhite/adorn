@@ -197,7 +197,7 @@ describe('a step declaring effects: [] shares no object with its caller (DEC-181
 });
 
 describe('what the record does not hold in full is refused, not handed over (fail-closed)', () => {
-    it('a returned function is refused with a TypeError naming it; the record still holds the return', async () => {
+    it('a returned function is refused with a TypeError; the record still holds the return, and says why', async () => {
         const make = contract({params: [Defined()], effects: []}, function make(n: number) {
             return () => n;
         });
@@ -210,10 +210,11 @@ describe('what the record does not hold in full is refused, not handed over (fai
             }
         });
         expect(caught[0]).toBeInstanceOf(TypeError);
-        expect(String((caught[0] as Error).message)).toMatch(
-            /what it returned is not held in full .*function/,
-        );
-        expect(record.find(e => e.kind === 'return')).toBeDefined();
+        // DEC-182: the caller's text is constant; why is in the record.
+        expect(String((caught[0] as Error).message)).toMatch(/its outcome is not held in full by the record/);
+        expect(record.find(e => e.kind === 'return')).toMatchObject({
+            refused: expect.stringMatching(/what it returned: .*function/),
+        });
     });
 
     it('a class instance, an object of null prototype and bytes are refused', async () => {

@@ -69,6 +69,7 @@
  * place, and `__decorate`'s ordering stays known only to this adapter, exactly as DEC-015 requires.
  */
 
+import {askToWrite, askedOnApply} from '../../Core/callRecorder';
 import {ConstraintDescriptor, localizeRejection, redactInputKeys} from '../../Core/Descriptor';
 import {
     assertDistinctParameterNames,
@@ -192,6 +193,7 @@ export class ParameterDecoratorFactory {
      * from the one declaration.
      */
     static CreateConstraintDecorator(constraint: ConstraintDescriptor): AdornParameterDecoratorFn {
+        askToWrite('a parameter decorator');
         if (!constraint || typeof constraint.predicate !== 'function') {
             throw new TypeError(
                 'CreateConstraintDecorator: expected a ConstraintDescriptor built by defineConstraint(). ' +
@@ -199,16 +201,19 @@ export class ParameterDecoratorFactory {
             );
         }
 
-        return function (target: any, propertyKey: string | symbol | undefined, parameterIndex: number) {
-            // `'prepend'`, not the default append: decorators stacked on one parameter arrive here
-            // bottom-up, so prepending each one lands them in declaration order in the registry.
-            // That is SMELL-13 — the registry used to document `@GTE @LTE` as LTE-first while
-            // enforcing GTE-first. Recording correctly is why `planChecks` no longer reverses.
-            // A constructor parameter records on the class's constructor host (DEC-128).
-            const site = parameterSite(target, propertyKey);
-            recordParameterConstraint(site.target, site.key, parameterIndex, constraint, 'prepend');
-            notePendingContract(site.target, site.key);
-        };
+        return askedOnApply(
+            'a parameter decorator',
+            function (target: any, propertyKey: string | symbol | undefined, parameterIndex: number) {
+                // `'prepend'`, not the default append: decorators stacked on one parameter arrive here
+                // bottom-up, so prepending each one lands them in declaration order in the registry.
+                // That is SMELL-13 — the registry used to document `@GTE @LTE` as LTE-first while
+                // enforcing GTE-first. Recording correctly is why `planChecks` no longer reverses.
+                // A constructor parameter records on the class's constructor host (DEC-128).
+                const site = parameterSite(target, propertyKey);
+                recordParameterConstraint(site.target, site.key, parameterIndex, constraint, 'prepend');
+                notePendingContract(site.target, site.key);
+            },
+        );
     }
 }
 

@@ -324,7 +324,13 @@ function payload(e: RecordEntry): {request: string; outcome: string} {
         case 'throw':
             return {
                 request: '',
-                outcome: canonical({kind: e.kind, value: e.value ?? null, error: e.error ?? null}),
+                // DEC-182: whether the caller was handed a refusal in place of the outcome is compared too.
+                outcome: canonical({
+                    kind: e.kind,
+                    value: e.value ?? null,
+                    error: e.error ?? null,
+                    ...(e.refused !== undefined ? {refused: e.refused} : {}),
+                }),
             };
         case 'verdict':
             return {

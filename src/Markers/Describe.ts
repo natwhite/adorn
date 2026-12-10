@@ -36,6 +36,7 @@
  * decorator named `@Describe` produced it.
  */
 
+import {askToWrite, askedOnApply} from '../Core/callRecorder';
 import {MethodKey, parameterSite, recordParameterDescription} from '../Core/ContractRegistry';
 
 /**
@@ -47,15 +48,19 @@ import {MethodKey, parameterSite, recordParameterDescription} from '../Core/Cont
 export function Describe(
     text: string,
 ): (target: object, propertyKey?: MethodKey, parameterIndex?: number) => void {
+    askToWrite('@Describe');
     if (typeof text !== 'string' || text.length === 0) {
         throw new TypeError('@Describe(text): text must be a non-empty string.');
     }
 
-    return function (target: object, propertyKey?: MethodKey, parameterIndex?: number): void {
-        if (typeof parameterIndex !== 'number') {
-            throw new TypeError('@Describe() must be applied to a parameter.');
-        }
-        const site = parameterSite(target, propertyKey);
-        recordParameterDescription(site.target, site.key, parameterIndex, text);
-    };
+    return askedOnApply(
+        '@Describe',
+        function (target: object, propertyKey?: MethodKey, parameterIndex?: number): void {
+            if (typeof parameterIndex !== 'number') {
+                throw new TypeError('@Describe() must be applied to a parameter.');
+            }
+            const site = parameterSite(target, propertyKey);
+            recordParameterDescription(site.target, site.key, parameterIndex, text);
+        },
+    );
 }

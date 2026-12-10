@@ -37,6 +37,7 @@
  * learns the position *is optional*, never that a decorator named `@Optional` produced the marking.
  */
 
+import {askToWrite, askedOnApply} from '../Core/callRecorder';
 import {
     MethodKey,
     parameterSite,
@@ -55,18 +56,22 @@ import {
  * Must be applied to a parameter or a field — it throws on a method or a class.
  */
 export function Optional(): (target: object, propertyKey?: MethodKey, parameterIndex?: number) => void {
-    return function (target: object, propertyKey?: MethodKey, parameterIndex?: number): void {
-        if (typeof parameterIndex === 'number') {
-            const site = parameterSite(target, propertyKey);
-            recordParameterOptional(site.target, site.key, parameterIndex);
-            return;
-        }
-        // A legacy property decorator receives (target, key) and no third argument; a method or accessor
-        // decorator receives its descriptor there, and a class decorator no key.
-        if (propertyKey !== undefined && parameterIndex === undefined) {
-            recordFieldOptional(target, propertyKey);
-            return;
-        }
-        throw new TypeError('@Optional() must be applied to a parameter or a field.');
-    };
+    askToWrite('@Optional');
+    return askedOnApply(
+        '@Optional',
+        function (target: object, propertyKey?: MethodKey, parameterIndex?: number): void {
+            if (typeof parameterIndex === 'number') {
+                const site = parameterSite(target, propertyKey);
+                recordParameterOptional(site.target, site.key, parameterIndex);
+                return;
+            }
+            // A legacy property decorator receives (target, key) and no third argument; a method or accessor
+            // decorator receives its descriptor there, and a class decorator no key.
+            if (propertyKey !== undefined && parameterIndex === undefined) {
+                recordFieldOptional(target, propertyKey);
+                return;
+            }
+            throw new TypeError('@Optional() must be applied to a parameter or a field.');
+        },
+    );
 }

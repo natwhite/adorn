@@ -115,7 +115,14 @@ export type RemoteMessage =
           readonly reason: string;
           readonly refused: boolean;
       }
-    | {readonly t: 'settle'; readonly call: number; readonly outcome: 'returned'; readonly value: Json}
+    | {
+          readonly t: 'settle';
+          readonly call: number;
+          readonly outcome: 'returned';
+          readonly value: Json;
+          /** Why the caller was handed a refusal in place of this outcome (DEC-182), when it was. */
+          readonly refused?: string;
+      }
     | {
           readonly t: 'settle';
           readonly call: number;
@@ -123,6 +130,8 @@ export type RemoteMessage =
           readonly error: {readonly [key: string]: Json};
           /** The result as the bands after the body were given it, when they were (DEC-170). */
           readonly judged?: Json;
+          /** Why the caller was handed a refusal in place of this outcome (DEC-182), when it was. */
+          readonly refused?: string;
       }
     | {readonly t: 'done'; readonly pending: number}
     | {readonly t: 'changed'; readonly call: number; readonly what: 'args' | 'result'}
@@ -215,7 +224,7 @@ export function remoteRun(channel: RemoteChannel, options: RemoteRunOptions = {}
             entered.set(call.callId, print.text);
             argsOf.set(call.callId, call.args);
             if (print.blind !== undefined) blinds.set(call.callId, {args: print.blind});
-            isolated?.enter(call.callId, call.name, call.contract, args);
+            isolated?.enter(call.callId, call.name, call.contract, args, current());
             channel.send({
                 t: 'enter',
                 call: call.callId,
@@ -290,17 +299,26 @@ export function remoteRun(channel: RemoteChannel, options: RemoteRunOptions = {}
                 const value = encode(outcome.value, name);
                 if (before !== undefined && before !== fingerprint(outcome.value, name).text)
                     channel.send({t: 'changed', call: callId, what: 'result'});
-                isolated?.settled(callId, {value});
-                channel.send({t: 'settle', call: callId, outcome: 'returned', value});
+                // DEC-182: the hand-over is decided now, from the live outcome as it was encoded, and a refusal's
+                // reason goes into the record beside the outcome.
+                const refused = isolated?.settled(callId, {value}, outcome);
+                channel.send({
+                    t: 'settle',
+                    call: callId,
+                    outcome: 'returned',
+                    value,
+                    ...(refused !== undefined ? {refused} : {}),
+                });
             } else {
                 const error = encodeError(outcome.error);
-                isolated?.settled(callId, {error});
+                const refused = isolated?.settled(callId, {error}, outcome);
                 channel.send({
                     t: 'settle',
                     call: callId,
                     outcome: 'threw',
                     error,
                     ...(judgedValue !== undefined ? {judged: judgedValue} : {}),
+                    ...(refused !== undefined ? {refused} : {}),
                 });
             }
         },
@@ -317,6 +335,8 @@ export function remoteRun(channel: RemoteChannel, options: RemoteRunOptions = {}
                       return fresh;
                   },
                   handOut: (callId: number, outcome: CallOutcome) => isolated.handOut(callId, outcome),
+                  // DEC-183: a write to adorn's module state inside an isolated call is refused.
+                  writing: (what: string) => isolated.writing(current(), what),
               }
             : {}),
     };
@@ -691,14 +711,22 @@ export function serveRemote(target: {
                     // outcome is not the one the caller received, so it is a fault and the entry is not taken.
                     if (settled.has(m.call))
                         return drop(`a second outcome for call ${m.call}, which had settled`);
+                    if (m.refused !== undefined && !isText(m.refused))
+                        return drop('an outcome whose refusal is not text');
                     settled.add(m.call);
+                    // DEC-182: the caller was handed a refusal in place of this outcome, and why, in the record.
                     if (m.outcome === 'returned')
-                        recorder.append('return', {call: m.call, value: (m.value ?? null) as Json});
+                        recorder.append('return', {
+                            call: m.call,
+                            value: (m.value ?? null) as Json,
+                            ...(m.refused !== undefined ? {refused: m.refused} : {}),
+                        });
                     else if (m.outcome === 'threw' && isFacts(m.error))
                         recorder.append('throw', {
                             call: m.call,
                             error: m.error,
                             ...(m.judged !== undefined ? {judged: m.judged as Json} : {}),
+                            ...(m.refused !== undefined ? {refused: m.refused} : {}),
                         });
                     else return drop('an outcome that is neither a return nor a throw');
                     return undefined;

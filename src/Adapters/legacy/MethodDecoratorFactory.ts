@@ -44,6 +44,7 @@
  * any of them.
  */
 
+import {askToWrite, askedOnApply} from '../../Core/callRecorder';
 import {MethodKey, recordParsedParameterNames} from '../../Core/ContractRegistry';
 import {DecoratorFactory} from '../../Core/common';
 
@@ -104,21 +105,25 @@ export type MethodBehavior = (context: InvocationContext, proceed: () => any) =>
  * recorded is fully populated by the time the returned decorator runs.
  */
 export function CreateMethodDecorator(behavior: MethodBehavior): MethodDecorator {
+    askToWrite('a method decorator');
     assertBehavior(behavior, 'CreateMethodDecorator');
 
-    return function (target: object, propertyKey: MethodKey, descriptor: PropertyDescriptor) {
-        if (!descriptor || typeof descriptor.value !== 'function') {
-            throw new TypeError(
-                `adorn: a method decorator was applied to ${describeMember(target, propertyKey)}, which is ` +
-                    'not a method. Arrow-function class properties are instance fields and carry no ' +
-                    'prototype descriptor at decoration time; they are not supported as decoration ' +
-                    'targets (plan P1.6 / Tier 2).',
-            );
-        }
+    return askedOnApply(
+        'a method decorator',
+        function (target: object, propertyKey: MethodKey, descriptor: PropertyDescriptor) {
+            if (!descriptor || typeof descriptor.value !== 'function') {
+                throw new TypeError(
+                    `adorn: a method decorator was applied to ${describeMember(target, propertyKey)}, which is ` +
+                        'not a method. Arrow-function class properties are instance fields and carry no ' +
+                        'prototype descriptor at decoration time; they are not supported as decoration ' +
+                        'targets (plan P1.6 / Tier 2).',
+                );
+            }
 
-        descriptor.value = wrapMethod(descriptor.value, target, propertyKey, behavior);
-        return descriptor;
-    } as MethodDecorator;
+            descriptor.value = wrapMethod(descriptor.value, target, propertyKey, behavior);
+            return descriptor;
+        },
+    ) as MethodDecorator;
 }
 
 /**

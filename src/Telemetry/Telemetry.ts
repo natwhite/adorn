@@ -43,6 +43,7 @@
  * never that a decorator named `@Telemetry` produced the marking.
  */
 
+import {askToWrite, askedOnApply} from '../Core/callRecorder';
 import {
     MethodKey,
     parameterSite,
@@ -63,16 +64,20 @@ const DEFERRED_STRATEGIES = ['hash', 'first', 'last', 'domain'];
 export type RedactStrategy = (typeof SHIPPED_STRATEGIES)[number];
 
 function recordParameter(marking: TelemetryMarking) {
-    return function (target: object, propertyKey: MethodKey | undefined, parameterIndex?: number): void {
-        if (typeof parameterIndex !== 'number') {
-            throw new TypeError(
-                '@Telemetry.value()/@Telemetry.redact() must be applied to a parameter. For a return, use ' +
-                    '@Telemetry.result().',
-            );
-        }
-        const site = parameterSite(target, propertyKey);
-        recordParameterTelemetry(site.target, site.key, parameterIndex, marking);
-    };
+    askToWrite('@Telemetry');
+    return askedOnApply(
+        '@Telemetry',
+        function (target: object, propertyKey: MethodKey | undefined, parameterIndex?: number): void {
+            if (typeof parameterIndex !== 'number') {
+                throw new TypeError(
+                    '@Telemetry.value()/@Telemetry.redact() must be applied to a parameter. For a return, use ' +
+                        '@Telemetry.result().',
+                );
+            }
+            const site = parameterSite(target, propertyKey);
+            recordParameterTelemetry(site.target, site.key, parameterIndex, marking);
+        },
+    );
 }
 
 /**
@@ -131,13 +136,17 @@ export const Telemetry = {
             extra,
             "The return is always emitted as 'return'; drop the argument.",
         );
+        askToWrite('@Telemetry');
         const marking: TelemetryMarking = {disclose: 'value'};
-        return function (target: object, propertyKey: MethodKey, descriptor?: PropertyDescriptor): void {
-            if (!descriptor || typeof descriptor.value !== 'function') {
-                throw new TypeError('@Telemetry.result() must be applied to a method.');
-            }
-            recordReturnTelemetry(target, propertyKey, marking);
-        } as MethodDecorator;
+        return askedOnApply(
+            '@Telemetry',
+            function (target: object, propertyKey: MethodKey, descriptor?: PropertyDescriptor): void {
+                if (!descriptor || typeof descriptor.value !== 'function') {
+                    throw new TypeError('@Telemetry.result() must be applied to a method.');
+                }
+                recordReturnTelemetry(target, propertyKey, marking);
+            },
+        ) as MethodDecorator;
     },
 };
 

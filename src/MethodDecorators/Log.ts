@@ -25,6 +25,7 @@
  * because parameter-name recovery parses `Function.prototype.toString` (SMELL-1).
  */
 
+import {askToWrite} from '../Core/callRecorder';
 import {CreateMethodDecorator, InvocationContext} from '../Adapters/legacy/MethodDecoratorFactory';
 import {parseParameters} from '../Core/common';
 import {parameterLabelOf} from '../Core/parameterNames';
@@ -213,6 +214,7 @@ function renderReturn(result: any, signature: LogSignature): string {
  * wants — left no trace). See the module note for the safe-by-default contract and the opt-in.
  */
 export function Log(): MethodDecorator {
+    askToWrite('@Log');
     // Per-decorated-method cache; see {@link LogSignature}.
     let signature: LogSignature | undefined;
 

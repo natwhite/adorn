@@ -32,6 +32,7 @@
  * symbol) throws with an author-facing origin rather than producing a lossy or invalid fragment later.
  */
 
+import {askToWrite, askedOnApply} from '../Core/callRecorder';
 import {JsonValue} from '../Core/Descriptor';
 import {
     MethodKey,
@@ -75,6 +76,7 @@ function isJsonSerializable(value: unknown): value is JsonValue {
 export function Default(
     value: JsonValue,
 ): (target: object, propertyKey?: MethodKey, parameterIndex?: number) => void {
+    askToWrite('@Default');
     if (!isJsonSerializable(value)) {
         throw new TypeError(
             '@Default(value): value must be JSON-serialisable (a string, finite number, boolean, null, ' +
@@ -83,14 +85,17 @@ export function Default(
         );
     }
 
-    return function (target: object, propertyKey?: MethodKey, parameterIndex?: number): void {
-        if (typeof parameterIndex !== 'number') {
-            throw new TypeError('@Default() must be applied to a parameter.');
-        }
-        const site = parameterSite(target, propertyKey);
-        recordParameterDefault(site.target, site.key, parameterIndex, value);
-        // A default implies the parameter may be absent — mark it optional from the one declaration, so
-        // both the installer (skip-when-absent) and the tool schema (drop from `required`) agree.
-        recordParameterOptional(site.target, site.key, parameterIndex);
-    };
+    return askedOnApply(
+        '@Default',
+        function (target: object, propertyKey?: MethodKey, parameterIndex?: number): void {
+            if (typeof parameterIndex !== 'number') {
+                throw new TypeError('@Default() must be applied to a parameter.');
+            }
+            const site = parameterSite(target, propertyKey);
+            recordParameterDefault(site.target, site.key, parameterIndex, value);
+            // A default implies the parameter may be absent — mark it optional from the one declaration, so
+            // both the installer (skip-when-absent) and the tool schema (drop from `required`) agree.
+            recordParameterOptional(site.target, site.key, parameterIndex);
+        },
+    );
 }

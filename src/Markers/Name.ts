@@ -30,6 +30,7 @@
  * On a subclass override the nearest declaration wins, so an override may rename a position.
  */
 
+import {askToWrite, askedOnApply} from '../Core/callRecorder';
 import {MethodKey, parameterSite, recordParameterName} from '../Core/ContractRegistry';
 import {assertParameterName} from '../Core/parameterNames';
 
@@ -40,13 +41,17 @@ import {assertParameterName} from '../Core/parameterNames';
 export function Name(
     name: string,
 ): (target: object, propertyKey?: MethodKey, parameterIndex?: number) => void {
+    askToWrite('@Name');
     assertParameterName(name, '@Name(name)');
 
-    return function (target: object, propertyKey?: MethodKey, parameterIndex?: number): void {
-        if (typeof parameterIndex !== 'number') {
-            throw new TypeError('@Name() must be applied to a parameter.');
-        }
-        const site = parameterSite(target, propertyKey);
-        recordParameterName(site.target, site.key, parameterIndex, name);
-    };
+    return askedOnApply(
+        '@Name',
+        function (target: object, propertyKey?: MethodKey, parameterIndex?: number): void {
+            if (typeof parameterIndex !== 'number') {
+                throw new TypeError('@Name() must be applied to a parameter.');
+            }
+            const site = parameterSite(target, propertyKey);
+            recordParameterName(site.target, site.key, parameterIndex, name);
+        },
+    );
 }

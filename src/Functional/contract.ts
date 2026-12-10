@@ -92,7 +92,7 @@ import {
     ViolationFacts,
     SpanKind,
 } from '../Core/Observation';
-import {getCallRecorder, type BandOutcome, type CallOutcome} from '../Core/callRecorder';
+import {askToWrite, getCallRecorder, type BandOutcome, type CallOutcome} from '../Core/callRecorder';
 
 /** Any descriptor. */
 type AnyDescriptor = ConstraintDescriptor<ConstraintParams, unknown>;
@@ -1081,6 +1081,7 @@ function evaluateToVerdict<R>(
  * below (this impl plus its `.checked` twin).
  */
 function contractImpl<F extends AnyFn>(spec: ContractSpec, fn: F): F {
+    askToWrite('contract');
     // The bands the wrapper enforces are the frozen lists its meta holds (DEC-160): one set of objects, out of reach.
     const own = freezeMeta(declareOwn(spec, fn));
     const {pres, posts, slots, returns, effects} = own;

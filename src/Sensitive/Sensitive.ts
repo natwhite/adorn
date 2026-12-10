@@ -47,6 +47,7 @@
  * `level`, defaulting to `'sensitive'`, so the later runtime widens the level set with no migration.
  */
 
+import {askToWrite, askedOnApply} from '../Core/callRecorder';
 import {
     parameterSite,
     recordClassSensitivity,
@@ -76,26 +77,30 @@ export interface SensitiveOptions {
 export function Sensitive(
     options?: SensitiveOptions,
 ): (target: object, propertyKey?: string | symbol, parameterIndex?: number) => void {
+    askToWrite('@Sensitive');
     const marking: SensitivityMarking = {level: options?.level ?? 'sensitive'};
 
-    return function (target: object, propertyKey?: string | symbol, parameterIndex?: number): void {
-        // Parameter decorator: (target, propertyKey, index). A constructor parameter arrives with
-        // propertyKey === undefined, so key off the numeric index rather than the presence of a key.
-        if (typeof parameterIndex === 'number') {
-            const site = parameterSite(target, propertyKey);
-            recordParameterSensitivity(site.target, site.key, parameterIndex, marking);
-            return;
-        }
+    return askedOnApply(
+        '@Sensitive',
+        function (target: object, propertyKey?: string | symbol, parameterIndex?: number): void {
+            // Parameter decorator: (target, propertyKey, index). A constructor parameter arrives with
+            // propertyKey === undefined, so key off the numeric index rather than the presence of a key.
+            if (typeof parameterIndex === 'number') {
+                const site = parameterSite(target, propertyKey);
+                recordParameterSensitivity(site.target, site.key, parameterIndex, marking);
+                return;
+            }
 
-        // Field / property decorator: (target, propertyKey).
-        if (propertyKey !== undefined) {
-            recordFieldSensitivity(target, propertyKey, marking);
-            return;
-        }
+            // Field / property decorator: (target, propertyKey).
+            if (propertyKey !== undefined) {
+                recordFieldSensitivity(target, propertyKey, marking);
+                return;
+            }
 
-        // Class decorator: (target) — the sole argument is the constructor.
-        if (typeof target === 'function') {
-            recordClassSensitivity(target, marking);
-        }
-    };
+            // Class decorator: (target) — the sole argument is the constructor.
+            if (typeof target === 'function') {
+                recordClassSensitivity(target, marking);
+            }
+        },
+    );
 }

@@ -17,6 +17,11 @@
  * object of `null` prototype, bytes, a member the encoding skips, an error of the step's own class or with a `cause`),
  * a copy would hand over less than was given, so the call is refused with a `TypeError` instead: an argument before
  * the body runs, an outcome in place of the one the caller would have received.
+ *
+ * What the caller receives is decided once, when the call settles, from the outcome as the record encodes it, and the
+ * live outcome is not read again (DEC-182): a step's change to its own objects after that reaches no one. An outcome's
+ * refusal has one text, and why it was refused is written into the record beside the outcome. And no call inside an
+ * isolated call may write adorn's module state (DEC-183), which its caller could read back.
  */
 
 import {types} from 'util';
@@ -203,14 +208,21 @@ export function freshError(facts: {readonly [key: string]: Json}): Error {
     return error;
 }
 
+/**
+ * What an isolated call's caller is handed, decided once, at settle (DEC-182): a fresh decode of the recorded value, a
+ * new error from the recorded facts, or the refusal.
+ */
+type Handed =
+    {readonly value: Json} | {readonly error: {readonly [key: string]: Json}} | {readonly refused: true};
+
 /** What one isolated call needs between its `enter`, `handIn`, `settle` and `handOut`. */
 interface Open {
     readonly step: string;
     readonly args: Json;
-    outcome?: {readonly value: Json} | {readonly error: {readonly [key: string]: Json}};
+    handed?: Handed;
 }
 
-/** The refusal an isolated call's caller, or its body, is given in place of what the record does not hold. */
+/** The refusal an isolated call's body is given in place of an argument the record does not hold. */
 function refusal(step: string, what: string, why: string): TypeError {
     return new TypeError(
         `record mode isolates ${step}, whose contract declares effects: [], so it and its caller share no object ` +
@@ -219,30 +231,88 @@ function refusal(step: string, what: string, why: string): TypeError {
 }
 
 /**
+ * The refusal an isolated call's caller is given in place of an outcome the record does not hold in full (DEC-182). Its
+ * text is the same for every such outcome: why the outcome is not held (a path into it, which the step chose) is
+ * written into the record, not handed to the caller.
+ */
+function outcomeRefusal(step: string): TypeError {
+    return new TypeError(
+        `record mode isolates ${step}, whose contract declares effects: [], so it and its caller share no object ` +
+            '(Adorn DEC-181): its outcome is not held in full by the record, which says why (Adorn DEC-182); return ' +
+            'plain data, and throw built-in errors',
+    );
+}
+
+/**
+ * The refusal of a write to adorn's module state inside an isolated call (DEC-183). Its text names the writer, which is
+ * the code's choice of call, not a value.
+ */
+function writeRefusal(step: string, what: string): TypeError {
+    return new TypeError(
+        `record mode isolates ${step}, whose contract declares effects: [] (Adorn DEC-181): it, and every call inside ` +
+            `it, may not write adorn's module state (${what}), which its caller could read back (Adorn DEC-183)`,
+    );
+}
+
+/**
  * The isolation of a recorder (DEC-181): told what the recorder records of each call, it gives the core's `handIn` and
  * `handOut` (DEC-180) for the calls of steps declaring `effects: []`, and leaves every other call as it is.
+ *
+ * - **The hand-over is decided once, at settle** (DEC-182, Hence REVIEW-52 finding 1): `settled` is given the live
+ *   outcome beside its encoding, judges it there, and keeps what the caller will be handed. `handOut` hands that over
+ *   and never reads the live outcome again, so what the step does to its own objects after the record was written
+ *   reaches no one. `settled` returns why, when the outcome is refused, for the recorder to write into the record.
+ * - **A write to adorn's module state** inside an isolated call, or a call inside one, or a continuation one left
+ *   (DEC-183, Hence REVIEW-52 finding 2), is refused by `writing`. Which call is current is the recorder's to say.
  */
 export function isolation(bagOf: (id: string) => unknown): {
-    enter(callId: number, step: string, contract: unknown, args: Json): void;
+    enter(callId: number, step: string, contract: unknown, args: Json, parent: number | null): void;
     settled(
         callId: number,
-        outcome: {readonly value: Json} | {readonly error: {readonly [key: string]: Json}},
-    ): void;
+        encoded: {readonly value: Json} | {readonly error: {readonly [key: string]: Json}},
+        live: CallOutcome,
+    ): string | undefined;
     handIn(
         callId: number,
         args: ReadonlyArray<unknown>,
         thisArg: unknown,
     ): ReadonlyArray<unknown> | undefined;
     handOut(callId: number, outcome: CallOutcome): CallOutcome;
+    writing(current: number | null, what: string): void;
 } {
     const open = new Map<number, Open>();
+    // For each call that is an isolated step's or runs inside one, that step's name (DEC-183). Kept after the call
+    // settles: a continuation the step left runs as that call.
+    const inside = new Map<number, string>();
     return {
-        enter(callId, step, contract, args) {
-            if (declaresNoEffects(contract)) open.set(callId, {step, args});
+        enter(callId, step, contract, args, parent) {
+            if (declaresNoEffects(contract)) {
+                open.set(callId, {step, args});
+                inside.set(callId, step);
+            } else if (parent !== null && inside.has(parent)) inside.set(callId, inside.get(parent)!);
         },
-        settled(callId, outcome) {
+        settled(callId, encoded, live) {
             const call = open.get(callId);
-            if (call) call.outcome = outcome;
+            if (!call) return undefined;
+            // Judged on the live outcome now, as the encoding was made: plain data the record holds in full, or an
+            // error it holds in full, is handed over as recorded; anything else is refused. Never read again.
+            let why: string | undefined;
+            try {
+                why =
+                    live.outcome === 'returned'
+                        ? 'value' in encoded
+                            ? notPlain(live.value)
+                            : 'the record holds no return for it'
+                        : 'error' in encoded
+                          ? notWholeError(live.error)
+                          : 'the record holds no throw for it';
+            } catch (e) {
+                why = `its outcome could not be read (${e instanceof Error ? e.name : typeof e})`;
+            }
+            call.handed = why === undefined ? encoded : {refused: true};
+            return why === undefined
+                ? undefined
+                : `${live.outcome === 'returned' ? 'what it returned' : 'what it threw'}: ${why}`;
         },
         handIn(callId, args, thisArg) {
             const call = open.get(callId);
@@ -259,31 +329,22 @@ export function isolation(bagOf: (id: string) => unknown): {
         },
         handOut(callId, outcome) {
             const call = open.get(callId);
+            // Not an isolated call: the caller receives the call's own outcome. An isolated call's own outcome is
+            // never read here (DEC-182): what the caller receives was decided at settle.
             if (!call) return outcome;
             open.delete(callId);
-            const recorded = call.outcome;
-            if (outcome.outcome === 'returned') {
-                const why = notPlain(outcome.value);
-                if (why !== undefined || recorded === undefined || !('value' in recorded))
-                    return {
-                        outcome: 'threw',
-                        error: refusal(
-                            call.step,
-                            'what it returned',
-                            why ?? 'the record holds no return for it',
-                        ),
-                    };
-                const fresh = decode(recorded.value, bagOf);
-                freezePlain(fresh);
-                return {outcome: 'returned', value: fresh};
-            }
-            const why = notWholeError(outcome.error);
-            if (why !== undefined || recorded === undefined || !('error' in recorded))
-                return {
-                    outcome: 'threw',
-                    error: refusal(call.step, 'what it threw', why ?? 'the record holds no throw for it'),
-                };
-            return {outcome: 'threw', error: freshError(recorded.error)};
+            const handed = call.handed;
+            if (handed === undefined || 'refused' in handed)
+                return {outcome: 'threw', error: outcomeRefusal(call.step)};
+            if ('error' in handed) return {outcome: 'threw', error: freshError(handed.error)};
+            const fresh = decode(handed.value, bagOf);
+            freezePlain(fresh);
+            return {outcome: 'returned', value: fresh};
+        },
+        writing(current, what) {
+            if (current === null) return;
+            const step = inside.get(current);
+            if (step !== undefined) throw writeRefusal(step, what);
         },
     };
 }

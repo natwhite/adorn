@@ -12,6 +12,7 @@
  * production (DEC-139 item 1). The declaration is recorded for `contractSnapshot`.
  */
 
+import {askToWrite, askedOnApply} from '../Core/callRecorder';
 import {CreateMethodDecorator} from '../Adapters/legacy/MethodDecoratorFactory';
 import {applyViolationPolicy, DEFAULT_TRUST, type ViolationSite} from '../Core/Configuration';
 import {
@@ -37,6 +38,7 @@ function ownerName(target: object): string {
  * `{world, access, scope}`, as in `contract({effects})`; the list is checked when the decorator is applied.
  */
 export function Effects(effects: ReadonlyArray<EffectCapability>): MethodDecorator {
+    askToWrite('@Effects');
     const declared = normaliseEffects(effects, '@Effects');
     const behaviour = CreateMethodDecorator((context, proceed) => {
         const owner = ownerName(context.target);
@@ -78,8 +80,11 @@ export function Effects(effects: ReadonlyArray<EffectCapability>): MethodDecorat
             }
         });
     });
-    return function (target: object, propertyKey: string | symbol, descriptor: PropertyDescriptor) {
-        recordMethodEffects(target, propertyKey, declared);
-        return behaviour(target, propertyKey, descriptor);
-    } as MethodDecorator;
+    return askedOnApply(
+        '@Effects',
+        function (target: object, propertyKey: string | symbol, descriptor: PropertyDescriptor) {
+            recordMethodEffects(target, propertyKey, declared);
+            return behaviour(target, propertyKey, descriptor);
+        },
+    ) as MethodDecorator;
 }
