@@ -2885,3 +2885,16 @@ The operand helpers (`toOperand`, the own-property reader, `render`) moved from 
 **Consequences.** `callAgain` runs the recorded code; it is sound only if the caller hands it a step with nothing an earlier call did to it, and only for a step whose result is a function of its arguments, which is what `effects: []` with no module state promises. A step whose arguments do not decode is not called, and the caller must say so.
 
 **Verified.** `addons/record/review49.test.ts`: REVIEW-49's `cell` gives `differs` with a fresh copy of the step; a step that depends only on its arguments gives `same`; an asynchronous step is awaited and its throw compared; a swapped outcome differs; a function or a bag argument and a missing outcome give `not called`.
+
+## DEC-178 — `freezePlain` is exported, so a process that runs a step without the recorder freezes as record mode does
+**Status:** ACCEPTED (Hence lane FIX-49, 2026-12-09; Hence DEC-602, REVIEW-49 finding 2) · **BUILT** · unreleased
+
+**Context.** Hence's grader fuzzes a step with `fuzzFunctionAsync`, which runs the step's raw target, not its `contract()` wrapper (so the oracle stays independent of the wrapper's enforcement). With record mode's recorder installed in the grader's process, a nested call's arguments and result are frozen as in the run (DEC-172, DEC-176), but the fuzzed call itself never passes the recorder: its arguments and result were not frozen, and a step could still tell the fuzz from the run by its own argument.
+
+**Decision.** `adorn/record` exports `freezePlain`, the freeze record mode applies, unchanged. The grader freezes each case's arguments when `onCase` is told of them (just before the raw target runs) and its result when the reporter is told it settled (before the oracle checks it): the same order as record mode's `enter` and `checking`.
+
+**Rejected.** An option of `fuzzFunctionAsync` that freezes (a fuzzer setting only Hence's grader needs; the reporter already sits at the two points); running the wrapper in the fuzz (it would throw on the first violation and defeat the oracle, DEC-034).
+
+**Consequences.** None for callers that do not use it.
+
+**Verified.** `addons/record/review49.test.ts`: the export freezes plain data deeply and names a map it cannot hold. Hence's `grade.test.mjs` checks the grader with it.

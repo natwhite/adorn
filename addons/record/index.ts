@@ -42,7 +42,9 @@ export {recordRun, openRecordFile, startRecording, RecordRefused} from './bootst
 export type {RecordRunOptions, BootstrapBag, RecordFile, Recording} from './bootstrap';
 export {remoteRun, serveRemote} from './remote';
 export type {RemoteChannel, RemoteRun, RemoteHost, RemoteMessage, RemoteUse, RemoteAnswer} from './remote';
-export {encode, encodeError, decode, canonical, holdsOpaque} from './encode';
+// DEC-178: the freeze record mode applies (DEC-172, DEC-176), for a process that runs a step without the recorder (a
+// fuzzer's raw target) and must freeze as the run does.
+export {encode, encodeError, decode, canonical, holdsOpaque, freezePlain} from './encode';
 export type {Json} from './encode';
 // The verifier's evaluator (DEC-169; Adorn DEC-168, Hence DEC-469): every band of a recorded call judged again from the
 // record, by the band evaluator `contract()` runs, with the contracts loaded once and any number of calls judged.

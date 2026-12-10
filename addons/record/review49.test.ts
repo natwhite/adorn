@@ -16,6 +16,7 @@ import {resetConfiguration} from '../../src/Core/Configuration';
 import {Defined} from '../../src/Contracts/value';
 import {
     callAgain,
+    freezePlain,
     callsOfRecord,
     remoteRun,
     serveRemote,
@@ -193,5 +194,14 @@ describe('a step that reaches no world, called again (DEC-177, REVIEW-49 finding
         expect((await callAgain({...base, args: [{$bag: 'io'}]}, fn)).kind).toBe('not called');
         expect((await callAgain({step: 's', args: [1]}, fn)).kind).toBe('not called');
         expect(await callAgain(base, fn)).toEqual({kind: 'same'});
+    });
+});
+
+describe('the freeze is exported (DEC-178)', () => {
+    it('freezes plain data deeply, as record mode does, and names what it cannot hold', () => {
+        const plain = {a: [{b: 1}]};
+        expect(freezePlain(plain)).toBeUndefined();
+        expect(Object.isFrozen(plain) && Object.isFrozen(plain.a) && Object.isFrozen(plain.a[0])).toBe(true);
+        expect(freezePlain({m: new Map()})).toMatch(/a map or set/);
     });
 });
