@@ -1118,25 +1118,53 @@ function contractImpl<F extends AnyFn>(spec: ContractSpec, fn: F): F {
         const callId = observe || recorder ? nextCallId() : 0;
         const self = this;
         // The arguments as `enter` is given them; `checking` is handed the same array before the body (DEC-163).
-        const given = recorder ? [...args] : undefined;
+        let given = recorder ? [...args] : undefined;
         // The call's outcome is reported once (DEC-165), from the one classification `settle` made of the result, after
         // the post bands: the value the bands judged and the caller receives, or the error the caller is thrown. It
         // used to be reported by reading the result's `then` again after the bands, which a getter could answer
         // differently, and through callbacks the result's own code was handed and could call twice.
-        let reported = false;
+        let reported: CallOutcome | undefined;
         const report = (outcome: CallOutcome): void => {
             if (reported || !recorder) return;
-            reported = true;
+            reported = outcome;
             recorder.settle(callId, outcome);
         };
         if (recorder) {
             recorder.enter({callId, name: siteName, args: given!, contract: wrapped});
+            // DEC-180: a recorder with `handOut` says what the caller receives, once the call has settled: the outcome
+            // reported, or, for a result handed back before it settled (a stream), that result as a returned value.
+            const handOut = recorder.handOut ? recorder.handOut.bind(recorder) : undefined;
+            const handTo = (outcome: CallOutcome): unknown => {
+                const handed = handOut!(callId, outcome);
+                if (handed.outcome === 'threw') throw handed.error;
+                return handed.value;
+            };
+            let out: unknown;
             try {
-                return recorder.within(callId, evaluate);
+                // DEC-180: a recorder with `handIn` may give the call other arguments to run on (fresh copies of what it
+                // recorded); the bands, the body and `checking` are then given those.
+                if (recorder.handIn) {
+                    const fresh = recorder.handIn(callId, given!, self);
+                    if (fresh !== undefined) {
+                        args = [...fresh];
+                        given = fresh as unknown[];
+                    }
+                }
+                out = recorder.within(callId, evaluate);
             } catch (error) {
                 report({outcome: 'threw', error});
-                throw error;
+                if (!handOut) throw error;
+                return handTo(reported!);
             }
+            if (!handOut) return out;
+            if (reported) return handTo(reported);
+            // An asynchronous call: the promise `settle` made resolves or rejects after the outcome was reported.
+            if (out instanceof Promise)
+                return out.then(
+                    () => handTo(reported ?? {outcome: 'returned', value: out}),
+                    () => handTo(reported ?? {outcome: 'returned', value: out}),
+                );
+            return handTo({outcome: 'returned', value: out});
         }
         return evaluate();
 

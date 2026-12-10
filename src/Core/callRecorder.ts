@@ -24,7 +24,8 @@
  *    settlement for an async call).
  *
  * And, to a recorder that has it, `checking` (DEC-163): the arguments just before the body, and the result before the
- * post bands.
+ * post bands; `handIn` (DEC-180), between `enter` and the first band, which may give the call other arguments to run
+ * on; and `handOut` (DEC-180), after `settle`, which may give the caller another outcome than the call's own.
  *
  * The decorator weave (`@Contract`, `@Validate`) does not report to it.
  *
@@ -90,6 +91,26 @@ export interface CallRecorder {
      * after it was recorded or checked, so the record would describe a value the call did not run on or return.
      */
     checking?(callId: number, what: 'args' | 'result', value: unknown): void;
+    /**
+     * Optional (DEC-180): the arguments the call runs on. Called once, after `enter` and before the first band, with the
+     * array `enter` was given and the call's `this`. Return `undefined` to run on them as given, or an array to run the
+     * bands and the body on it in their place (a recorder that isolates a call hands it fresh copies of what it
+     * recorded, so the body holds no object its caller holds). A throw here is the call's outcome: it is reported to
+     * `settle` and thrown to the caller, and the body does not run.
+     */
+    handIn?(
+        callId: number,
+        args: ReadonlyArray<unknown>,
+        thisArg: unknown,
+    ): ReadonlyArray<unknown> | undefined;
+    /**
+     * Optional (DEC-180): what the caller receives. Called once, after `settle`, with the outcome `settle` was given;
+     * the caller then receives the outcome returned, not the call's own: its value is returned (for an asynchronous
+     * call, the promise the caller holds resolves to it), its error thrown (or rejected with). A recorder that isolates
+     * a call hands back a fresh copy of what it recorded, so the caller holds no object the body made or kept. A result
+     * the frame hands back before it settles (a stream) is given here as a returned value, the stream itself.
+     */
+    handOut?(callId: number, outcome: CallOutcome): CallOutcome;
 }
 
 const SLOT = globalSlot('callRecorder', () => ({

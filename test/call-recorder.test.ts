@@ -264,3 +264,79 @@ describe('the call recorder seam (Hence DEC-404)', () => {
         expect(guardProbing()).toBeUndefined();
     });
 });
+
+describe('handIn and handOut (DEC-180)', () => {
+    it('the body runs on the arguments handIn gives, and the caller receives the outcome handOut gives', () => {
+        const {recorder, seen} = spy();
+        const bodyGot: unknown[] = [];
+        const kept = {k: 1};
+        setCallRecorder({
+            ...recorder,
+            handIn: (_id, args) => args.map(a => ({...(a as object)})),
+            handOut: (_id, outcome) =>
+                outcome.outcome === 'returned'
+                    ? {outcome: 'returned', value: {...(outcome.value as object)}}
+                    : outcome,
+        });
+        const step = contract({params: [Defined()]}, function step(o: object) {
+            bodyGot.push(o);
+            return kept;
+        });
+        const mine = {n: 1};
+        const out = step(mine);
+        expect(bodyGot[0]).toEqual({n: 1});
+        expect(bodyGot[0]).not.toBe(mine);
+        expect(out).toEqual({k: 1});
+        expect(out).not.toBe(kept);
+        // `settle` is told the call's own outcome; only the caller's is replaced.
+        const id = (seen.find(s => s.at === 'enter') as {callId: number}).callId;
+        expect(terminals(seen, id)).toHaveLength(1);
+        expect((seen.find(s => s.at === 'settle') as {outcome: CallOutcome}).outcome).toEqual({
+            outcome: 'returned',
+            value: kept,
+        });
+    });
+
+    it('a handIn throw is the call\u2019s outcome: settled, handed out, and the body does not run', () => {
+        const {recorder, seen} = spy();
+        let ran = false;
+        setCallRecorder({
+            ...recorder,
+            handIn: () => {
+                throw new TypeError('refused');
+            },
+            handOut: (_id, outcome) => outcome,
+        });
+        const step = contract({params: [Defined()]}, function step(n: number) {
+            ran = true;
+            return n;
+        });
+        expect(() => step(1)).toThrow('refused');
+        expect(ran).toBe(false);
+        expect(seen.filter(s => s.at === 'settle')).toHaveLength(1);
+    });
+
+    it('handOut may turn a return into a throw, and a throw into another; an async call\u2019s promise follows it', async () => {
+        const {recorder} = spy();
+        setCallRecorder({
+            ...recorder,
+            handOut: (_id, outcome) =>
+                outcome.outcome === 'returned'
+                    ? {outcome: 'threw', error: new RangeError('not handed')}
+                    : {outcome: 'returned', value: 'recovered'},
+        });
+        const sync = contract({params: [Defined()]}, function sync(n: number) {
+            return n;
+        });
+        const fails = contract({params: [Defined()]}, function fails(_n: number): number {
+            throw new Error('own');
+        });
+        const later = contract({params: [Defined()]}, async function later(n: number) {
+            await Promise.resolve();
+            return n;
+        });
+        expect(() => sync(1)).toThrow('not handed');
+        expect(fails(1)).toBe('recovered');
+        await expect(later(1)).rejects.toThrow('not handed');
+    });
+});
