@@ -144,7 +144,22 @@ describe('the golden file job (Hence DEC-405)', () => {
     it('records the trace written by hand', async () => {
         const {exitCode, record} = await recordJob();
         expect(exitCode).toBe(0);
-        expect(record.map(shape)).toEqual([
+        // DEC-170: each asynchronous use carries `pending`, and a `world.done` with that id comes after it and before its
+        // call settles (the step awaited it); its bag is the world itself, so it says where the use was.
+        const io = record.filter(e => e.kind === 'input' || e.kind === 'output');
+        const dones = record.filter(e => e.kind === 'world.done');
+        expect(io.map(e => [e.kind, e.pending, e.place])).toEqual([
+            ['input', 1, 'in/inputs.json'],
+            ['output', 2, 'out/outputs.json'],
+        ]);
+        expect(dones.map(e => e.pending)).toEqual([1, 2]);
+        for (const [k, use] of io.entries()) {
+            const settled = record.find(e => e.kind === 'return' && e.call === use.call)!;
+            expect(dones[k].call).toBe(use.call);
+            expect(dones[k].seq).toBeGreaterThan(use.seq);
+            expect(dones[k].seq).toBeLessThan(settled.seq);
+        }
+        expect(record.filter(e => e.kind !== 'world.done').map(shape)).toEqual([
             ['header'],
             ['absent'],
             ['call', 'loadInput'],
@@ -178,7 +193,7 @@ describe('the golden file job (Hence DEC-405)', () => {
         const byKind = (k: string) => record.filter(e => e.kind === k);
         expect(record.map(e => e.seq)).toEqual(record.map((_, i) => i));
         expect(record[0]).toMatchObject({
-            schema: 'hence.adorn-record/1',
+            schema: 'hence.adorn-record/2',
             build: BUILD,
             enforcementMode: 'development',
             violationPolicy: 'throw',
@@ -217,7 +232,8 @@ describe('the golden file job (Hence DEC-405)', () => {
         expect(result.served).toBe(
             record.filter(e => ['input', 'output', 'world.probe'].includes(e.kind)).length,
         );
-        expect(result.matched).toBe(record.length - 3);
+        // Every entry but the framing and when each asynchronous use finished (DEC-170: not compared).
+        expect(result.matched).toBe(record.filter(e => e.kind !== 'world.done').length - 3);
         expect(fs.existsSync(root)).toBe(false);
         // The replay's own record is the same trace.
         expect(result.record.map(shape)).toEqual(record.map(shape));

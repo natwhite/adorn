@@ -9,17 +9,29 @@
 
 import {guardProbing} from '../../observe';
 
-let remote: {readonly for: string | undefined} | undefined;
+let remote: {readonly for: string | undefined; readonly pending?: number} | undefined;
 
 /** The operation the guard is judging with the use being answered, or `undefined` when the program asked for it. */
 export function probingNow(): string | undefined {
     return remote ? remote.for : guardProbing();
 }
 
-/** Answer a use asked for by a run in another process: `forOperation` is what its guard was judging, if anything. */
-export function answeringRemote<T>(forOperation: string | undefined, run: () => T): T {
+/**
+ * The id the other process gave the use being answered when it asked for it through an asynchronous member (DEC-170):
+ * it later says, with that id, when the use finished there. `undefined` for a use asked for synchronously, or in this
+ * process.
+ */
+export function remotePendingNow(): number | undefined {
+    return remote?.pending;
+}
+
+/**
+ * Answer a use asked for by a run in another process: `forOperation` is what its guard was judging, if anything;
+ * `pending` is the id it gave a use asked for through an asynchronous member (DEC-170).
+ */
+export function answeringRemote<T>(forOperation: string | undefined, run: () => T, pending?: number): T {
     const before = remote;
-    remote = {for: forOperation};
+    remote = {for: forOperation, ...(pending !== undefined ? {pending} : {})};
     try {
         return run();
     } finally {

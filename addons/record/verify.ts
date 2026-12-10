@@ -77,9 +77,13 @@ export interface RecordedCall {
     readonly contract?: string | null;
     /** The arguments as the call entry encodes them (an array). */
     readonly args: Json;
-    /** How the call ended, as its `return` or `throw` entry says; absent when the record holds no outcome. */
+    /**
+     * How the call ended, as its `return` or `throw` entry says; absent when the record holds no outcome. A `throw` after
+     * the bands past the body were given the result carries it as `judged` (format `/2`, DEC-170).
+     */
     readonly outcome?:
-        {readonly kind: 'return'; readonly value: Json} | {readonly kind: 'throw'; readonly error: Json};
+        | {readonly kind: 'return'; readonly value: Json}
+        | {readonly kind: 'throw'; readonly error: Json; readonly judged?: Json};
     /**
      * The host's log of the world uses performed under the call or a call inside it, before the call settled. Absent
      * when not given: the effects band is then `unknown`.
@@ -239,7 +243,10 @@ function valuesOf(call: RecordedCall): RecordedCallValues {
             : {}),
         ...(call.outcome?.kind === 'return'
             ? {result: recordedValue(call.outcome.value, 'the result')}
-            : {noResult}),
+            : call.outcome?.kind === 'throw' && call.outcome.judged !== undefined
+              ? // The body returned and a band after it threw: the result those bands were given (DEC-170).
+                {result: recordedValue(call.outcome.judged, 'the result')}
+              : {noResult}),
         ...(call.uses ? {uses: call.uses} : {}),
         ...(call.refused ? {refused: call.refused} : {}),
     };
@@ -352,17 +359,24 @@ export function createVerifier(steps: Readonly<Record<string, VerifierSource>>):
 }
 
 // ---------------------------------------------------------------------------
-// Reading a record's calls (format `hence.adorn-record/1`)
+// Reading a record's calls (format `hence.adorn-record/2`; a `/1` record reads as before, without what `/2` adds)
 // ---------------------------------------------------------------------------
 
 const USE_KINDS = new Set(['world.read', 'world.write', 'input', 'output']);
 
-/** The host's world uses, attributed to each call and every call it is inside, before that call settled. */
+/**
+ * The host's world uses, attributed to each call and every call it is inside, before that call settled. A use asked
+ * for asynchronously (`pending`) that had not finished (`world.done`) when a call settled is `unfinished` in that
+ * call's frame (DEC-170).
+ */
 function hostUses(entries: ReadonlyArray<RecordEntry>): Map<number, HostUse[]> {
     const parents = new Map<number, number | null>();
     const settledAt = new Map<number, number>();
     const caseless = new Set<string>();
+    const doneAt = new Map<number, number>();
     for (const e of entries) {
+        if (e.kind === 'world.done' && typeof e.pending === 'number' && !doneAt.has(e.pending))
+            doneAt.set(e.pending, e.seq);
         if (e.kind === 'header' && Array.isArray(e.bags))
             for (const b of e.bags as Array<{id?: unknown; namesIgnoreCase?: unknown}>)
                 if (b && b.namesIgnoreCase === true && typeof b.id === 'string') caseless.add(b.id);
@@ -386,11 +400,12 @@ function hostUses(entries: ReadonlyArray<RecordEntry>): Map<number, HostUse[]> {
         if (!program || typeof e.call !== 'number') continue;
         const use = asHostUse(e, guardProbes, caseless);
         if (!use) continue;
+        const done = typeof e.pending === 'number' ? (doneAt.get(e.pending) ?? Infinity) : e.seq;
         for (let at: number | null = e.call; at !== null && at !== undefined; at = parents.get(at) ?? null) {
             const end = settledAt.get(at);
             if (end !== undefined && e.seq > end) continue; // after that call settled: not its band's
             const list = out.get(at) ?? [];
-            list.push(use);
+            list.push(end !== undefined && done > end ? {...use, unfinished: true} : use);
             out.set(at, list);
         }
     }
@@ -408,6 +423,9 @@ function asHostUse(
     const seq = e.seq;
     if (world === 'files') {
         const path = e.path;
+        // Where the host says the use was, when its bag was the world itself (format `/2`, DEC-170).
+        const hostPlace: string | undefined | null =
+            typeof e.place === 'string' ? e.place : e.outside === true ? undefined : null;
         // The guard's own probe of this path, in this call, just before the use: where the frame placed it.
         const probe = (ops: ReadonlyArray<string>): RecordEntry | undefined => {
             for (let i = probes.length - 1; i >= 0; i--) {
@@ -419,10 +437,12 @@ function asHostUse(
         };
         const locate = probe(op === 'remove' ? ['locateEntry'] : ['locate']);
         const answer = locate ? decode(locate.answer as Json) : null;
-        const place = !locate ? null : typeof answer === 'string' ? answer : undefined;
+        const place =
+            hostPlace !== null ? hostPlace : !locate ? null : typeof answer === 'string' ? answer : undefined;
         let access: EffectAccess[];
         if (op === 'write') {
             if (e.mode === 'create' || e.mode === 'write') access = [e.mode];
+            else if (typeof e.existed === 'boolean') access = [e.existed ? 'write' : 'create'];
             else {
                 const exists = probe(['exists']);
                 access = exists
@@ -431,8 +451,16 @@ function asHostUse(
             }
         } else if (op === 'remove') access = ['delete'];
         else access = ['read'];
-        // The operation as the frame named it (`files.readSync` or `files.read`) is the guard probe's `for`.
-        const named = locate && typeof locate.for === 'string' ? locate.for : `files.${op}`;
+        // The operation as the frame named it (`files.readSync` or `files.read`) is the guard probe's `for`; else an
+        // asynchronous use (`pending`) is the member `op`, a synchronous one `opSync`.
+        const named =
+            locate && typeof locate.for === 'string'
+                ? locate.for
+                : typeof e.pending === 'number'
+                  ? `files.${op}`
+                  : hostPlace !== null
+                    ? `files.${op}Sync`
+                    : `files.${op}`;
         return {world, access, place, operation: named, seq};
     }
     const access: EffectAccess = e.kind === 'world.write' || e.kind === 'output' ? 'write' : 'read';
@@ -492,8 +520,15 @@ export function callsOfRecord(entries: ReadonlyArray<RecordEntry>): RecordedCall
                 c.outcome =
                     e.kind === 'return'
                         ? {kind: 'return', value: (e.value ?? null) as Json}
-                        : {kind: 'throw', error: (e.error ?? null) as Json};
-        } else if (e.kind === 'effect.refused') {
+                        : {
+                              kind: 'throw',
+                              error: (e.error ?? null) as Json,
+                              ...(e.judged !== undefined ? {judged: e.judged as Json} : {}),
+                          };
+        } else if (e.kind === 'effect.refused' && e.reason !== 'unfinished') {
+            // A use left unfinished was made: it reached the host, whose log has it, and whether it finished is the
+            // record's (`pending`, `world.done`; DEC-170). The frame reports it when it closes, through the reaction that
+            // throws, so it is written as refused; it is not a use the host never saw.
             const use: RefusedUse = {
                 world: String(e.world),
                 access: String(e.access),

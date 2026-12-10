@@ -192,6 +192,8 @@ export function startRecording(options: Omit<RecordRunOptions, 'run' | 'out'>): 
             bag: id,
             root: spec.root,
             ...(spec.roles ? {roles: spec.roles} : {}),
+            // The wrapped bag is the world itself: each files use says where it was (DEC-170).
+            placed: true,
         });
     }
     return {bags, recorder, finish: end => recorder.finish(end)};

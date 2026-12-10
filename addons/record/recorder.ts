@@ -25,6 +25,21 @@
  * - `absent` names its list `notOffered`: it says which sources no bag offers, which is all a recorder can know.
  *   Whether the code reached one some other way (a global clock, `Math.random`, `process.env`) is not in it: that is
  *   the static check's, which a trusted runner states in the header.
+ *
+ * Format `/2` (DEC-170; Hence DEC-530) adds what an out-of-process verifier needs to judge a call again from the record
+ * alone (Hence GAP-480):
+ * - a `throw` after the result was handed to the bands carries `judged`: the result as they were given it, so `returns`
+ *   and `ensures` of a call a band made throw are judged again, not left unknown;
+ * - a use asked for through an asynchronous member (`read`, `write`, `remove`) carries `pending` (an id unique in the
+ *   record), and a `world.done` entry with that id says when it finished, so a use left unfinished when its call
+ *   settled is seen;
+ * - a `files` use made by a bag that is the world itself says where it was (`place`, as the frame names a place; or
+ *   `outside: true` beyond the bag's root) and, for a write with no mode, whether the file was there (`existed`), so the
+ *   effects band is judged without a guard probe;
+ * - `verified`: one entry per call, written by a verifier in another process after the run (its verdicts, and the faults
+ *   it found in the child's claims). The recorder never makes one; the runner adds them. A reader takes verdicts from
+ *   them, never from `verdict` entries, which are the child's claims.
+ * A `/1` record is refused, as `/0` is: record the run again.
  */
 
 import {AsyncLocalStorage} from 'async_hooks';
@@ -33,8 +48,9 @@ import {contractSnapshot} from '../../introspection';
 import type {BandOutcome, CallOutcome, CallRecorder, RecordedEffect} from '../../observe';
 import {canonical, encode, encodeError, fingerprint, type Json} from './encode';
 
-/** The earlier format, whose calls carry no contract: read as not a record of this version (Hence DEC-411). */
+/** The earlier formats, read as not a record of this version (Hence DEC-411; DEC-170). */
 const RECORD_SCHEMA_0 = 'hence.adorn-record/0';
+const RECORD_SCHEMA_1 = 'hence.adorn-record/1';
 
 const digests = new WeakMap<object, string>();
 
@@ -86,7 +102,7 @@ export function partlyJudged(
 }
 
 /** The record format's name. */
-export const RECORD_SCHEMA = 'hence.adorn-record/1';
+export const RECORD_SCHEMA = 'hence.adorn-record/2';
 
 /** The nondeterminism sources whose absence a record states. */
 export const NONDETERMINISM_SOURCES = ['clock', 'randomness', 'environment', 'network', 'programs'] as const;
@@ -106,6 +122,8 @@ export const ENTRY_KINDS = [
     'world.read',
     'world.write',
     'world.probe',
+    'world.done',
+    'verified',
     'summary',
 ] as const;
 export type EntryKind = (typeof ENTRY_KINDS)[number];
@@ -194,6 +212,8 @@ export function createRecorder(options: RecorderOptions = {}): Recorder {
     const fingerprintOf = (value: unknown) => fingerprint(value, b => bagIds.get(b));
     const entered = new Map<number, string>();
     const judged = new Map<number, string>();
+    // The result as the post bands were given it, encoded then (DEC-170): a `throw` after them carries it.
+    const judgedValues = new Map<number, Json>();
     const blinds = new Map<number, {args?: string; result?: string}>();
     const settled = new Set<number>();
     return {
@@ -240,6 +260,7 @@ export function createRecorder(options: RecorderOptions = {}): Recorder {
             const now = print.text;
             if (what === 'result') {
                 judged.set(callId, now);
+                judgedValues.set(callId, snapshot(value));
                 if (print.blind !== undefined)
                     blinds.set(callId, {...blinds.get(callId), result: print.blind});
                 return;
@@ -256,20 +277,33 @@ export function createRecorder(options: RecorderOptions = {}): Recorder {
             entered.delete(callId);
             blinds.delete(callId);
             const before = judged.get(callId);
+            const judgedValue = judgedValues.get(callId);
             judged.delete(callId);
+            judgedValues.delete(callId);
             if (outcome.outcome === 'returned') {
                 const value = snapshot(outcome.value);
                 if (before !== undefined && before !== fingerprintOf(outcome.value).text)
                     faults.push(changedResult(callId));
                 add('return', {call: callId, value});
-            } else add('throw', {call: callId, error: encodeError(outcome.error)});
+            } else
+                add('throw', {
+                    call: callId,
+                    error: encodeError(outcome.error),
+                    ...(judgedValue !== undefined ? {judged: judgedValue} : {}),
+                });
         },
         current,
         world(kind, fields) {
             return add(kind, {call: current(), ...fields});
         },
         append(kind, fields) {
-            if (kind === 'header' || kind === 'absent' || kind === 'summary' || !ENTRY_KINDS.includes(kind))
+            if (
+                kind === 'header' ||
+                kind === 'absent' ||
+                kind === 'summary' ||
+                kind === 'verified' ||
+                !ENTRY_KINDS.includes(kind)
+            )
                 throw new TypeError(`record: an entry of kind ${String(kind)} cannot be appended`);
             return add(kind, {...fields});
         },
@@ -358,6 +392,10 @@ export function readRecord(text: string): RecordEntry[] {
     if (header.kind === 'header' && header.schema === RECORD_SCHEMA_0)
         throw new RecordInvalid(
             `the record is ${RECORD_SCHEMA_0}, made before a call carried its step's contract; record the run again for ${RECORD_SCHEMA}`,
+        );
+    if (header.kind === 'header' && header.schema === RECORD_SCHEMA_1)
+        throw new RecordInvalid(
+            `the record is ${RECORD_SCHEMA_1}, made before a record said what a verifier needs to judge a call again; record the run again for ${RECORD_SCHEMA}`,
         );
     if (header.kind !== 'header' || header.schema !== RECORD_SCHEMA)
         throw new RecordInvalid(`the first entry is not a ${RECORD_SCHEMA} header`);

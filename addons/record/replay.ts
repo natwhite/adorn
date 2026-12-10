@@ -123,7 +123,9 @@ export class ReplayStopped extends Error {
     }
 }
 
-const COMPARED_OUT = new Set(['header', 'absent', 'summary']);
+// A `world.done` (when an asynchronous use finished) and a `verified` (a verifier's verdicts, added after the run) are
+// not compared (DEC-170): the first is the order of the code's own promise bookkeeping, the second is not the run's.
+const COMPARED_OUT = new Set(['header', 'absent', 'summary', 'world.done', 'verified']);
 const WORLD_KINDS = new Set(['input', 'output', 'world.read', 'world.write', 'world.probe']);
 
 /** Matches a new run's calls with a record's, under matched parents, by step name, siblings in order. */

@@ -22,7 +22,7 @@ import type {
     ObservabilityCapability,
     RandomnessCapability,
 } from '../../index';
-import {probingNow} from './probing';
+import {probingNow, remotePendingNow} from './probing';
 import {encode, encodeError, freezeMembers} from './encode';
 import type {EntryKind, Recorder, RecordEntry} from './recorder';
 import {sha256} from './recorder';
@@ -38,7 +38,16 @@ export interface RecordingBagOptions {
     readonly root?: string;
     /** Paths (as the step names them) whose uses are the run's `input` or `output`. */
     readonly roles?: Readonly<Record<string, 'input' | 'output'>>;
+    /**
+     * The bag it wraps is the world itself (DEC-170), not one that answers from a record: each `files` use then says
+     * where it was, as the frame names a place (`place`, or `outside: true` beyond the root), and a write with no mode
+     * whether the file was there (`existed`). Asked of the wrapped bag directly, so they are not uses and make no entry.
+     */
+    readonly placed?: boolean;
 }
+
+/** The next `pending` id of each recorder's asynchronous uses made in this process (DEC-170). */
+const pendingIds = new WeakMap<Recorder, {next: number}>();
 
 /** A path as roles key it: `/` separators, no leading `./`. */
 export function rolePath(p: string): string {
@@ -79,7 +88,8 @@ export function recordingCapabilities(
         run: () => T,
         done: (e: RecordEntry, v: T) => void,
     ): T => {
-        const entry = recorder.world(kind, {bag, ...fields});
+        const pending = remotePendingNow();
+        const entry = recorder.world(kind, {bag, ...fields, ...(pending !== undefined ? {pending} : {})});
         let value: T;
         try {
             value = run();
@@ -96,21 +106,30 @@ export function recordingCapabilities(
         run: () => Promise<T>,
         done: (e: RecordEntry, v: T) => void,
     ): Promise<T> => {
-        const entry = recorder.world(kind, {bag, ...fields});
+        // An asynchronous use is pending until it settles (DEC-170): its entry carries an id, and a `world.done`
+        // entry with that id says when it finished, so a reader sees a use its call left unfinished.
+        const ids = pendingIds.get(recorder) ?? {next: 1};
+        pendingIds.set(recorder, ids);
+        const pending = ids.next++;
+        const entry = recorder.world(kind, {bag, ...fields, pending});
+        const finished = (): void => void recorder.append('world.done', {call: entry.call ?? null, pending});
         let started: Promise<T>;
         try {
             started = Promise.resolve(run());
         } catch (error) {
             entry.error = encodeError(error);
+            finished();
             return Promise.reject(error);
         }
         return started.then(
             value => {
                 done(entry, value);
+                finished();
                 return value;
             },
             error => {
                 entry.error = encodeError(error);
+                finished();
                 throw error;
             },
         );
@@ -142,11 +161,31 @@ export function recordingCapabilities(
                 (e, v) => (e.answer = encode(v)),
             );
         };
+        // Where a use was, asked of the wrapped bag when it is the world itself (DEC-170): not a use, so no entry.
+        const at = (p: string, entryOnly: boolean): Record<string, unknown> => {
+            if (!options.placed) return {};
+            try {
+                const place = entryOnly ? f.locateEntry(p) : f.locate(p);
+                return typeof place === 'string' ? {place} : {outside: true};
+            } catch {
+                return {};
+            }
+        };
+        const existed = (p: string, mode: FileWriteMode | undefined): Record<string, unknown> => {
+            if (!options.placed || mode !== undefined) return {};
+            try {
+                return {existed: f.exists(p) === true};
+            } catch {
+                return {};
+            }
+        };
         const writing = (p: string, data: string, mode: FileWriteMode | undefined) => ({
             world: 'files',
             op: 'write',
             path: p,
             mode: mode ?? null,
+            ...at(p, false),
+            ...existed(p, mode),
             text: data,
             sha256: sha256(String(data)),
         });
@@ -155,17 +194,37 @@ export function recordingCapabilities(
             locateEntry: (p: string) => probe('locateEntry', p, () => f.locateEntry(p)),
             exists: (p: string) => probe('exists', p, () => f.exists(p)),
             read: (p: string) =>
-                later(readKind(p), {world: 'files', op: 'read', path: p}, () => f.read(p), text),
+                later(
+                    readKind(p),
+                    {world: 'files', op: 'read', path: p, ...at(p, false)},
+                    () => f.read(p),
+                    text,
+                ),
             readSync: (p: string) =>
-                sync(readKind(p), {world: 'files', op: 'read', path: p}, () => f.readSync(p), text),
+                sync(
+                    readKind(p),
+                    {world: 'files', op: 'read', path: p, ...at(p, false)},
+                    () => f.readSync(p),
+                    text,
+                ),
             write: (p: string, d: string, mode?: FileWriteMode) =>
                 later(writeKind(p), writing(p, d, mode), () => f.write(p, d, mode), nothing),
             writeSync: (p: string, d: string, mode?: FileWriteMode) =>
                 sync(writeKind(p), writing(p, d, mode), () => f.writeSync(p, d, mode), nothing),
             remove: (p: string) =>
-                later('world.write', {world: 'files', op: 'remove', path: p}, () => f.remove(p), nothing),
+                later(
+                    'world.write',
+                    {world: 'files', op: 'remove', path: p, ...at(p, true)},
+                    () => f.remove(p),
+                    nothing,
+                ),
             removeSync: (p: string) =>
-                sync('world.write', {world: 'files', op: 'remove', path: p}, () => f.removeSync(p), nothing),
+                sync(
+                    'world.write',
+                    {world: 'files', op: 'remove', path: p, ...at(p, true)},
+                    () => f.removeSync(p),
+                    nothing,
+                ),
         } satisfies FilesCapability;
     }
     const valued = (e: RecordEntry, v: unknown): void => {

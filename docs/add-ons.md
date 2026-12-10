@@ -321,11 +321,16 @@ const result = await replay({record, run: bags => main(bags), build: {code: 'sha
 // result.divergences: [] when the run did again exactly what it recorded.
 ```
 
-The format, `hence.adorn-record/1` (DEC-149), is JSON Lines: a `header` (schema, the build identity, the bag manifest),
+The format, `hence.adorn-record/2` (DEC-149, DEC-170), is JSON Lines: a `header` (schema, the build identity, the bag manifest),
 `absent` (`notOffered`: the nondeterminism sources no bag offers; whether the code reached one otherwise is not in it),
 then `call` (with `contract`, a digest of the step's `contractSnapshot`), `verdict`, `effect.refused`/`effect.softened`, `return`/`throw`,
 `input`/`output` and `world.read`/`world.write`/`world.probe` entries, and a `summary` (exit code, counts by kind,
-complete or not). There is no wall time or duration in it. `readRecord` refuses a record whose framing is broken (a gap in
-`seq`, no summary, counts that disagree, an incomplete trace) or that is `/0`: that is never reported as a divergence.
+complete or not). There is no wall time or duration in it. Format `/2` (DEC-170) adds what a verifier in another
+process needs: a `throw` after the bands past the body carries `judged` (the result they were given); an asynchronous use
+carries `pending` and a `world.done` entry says when it finished; a files use made by a bag that is the world itself says
+where it was (`place`, or `outside: true`) and a write with no mode whether its file `existed`; and a runner may add
+`verified` entries, a verifier's verdicts, before the summary. `readRecord` refuses a record whose framing is broken (a gap
+in `seq`, no summary, counts that disagree, an incomplete trace) or that is `/0` or `/1`: that is never reported as a
+divergence.
 A snapshot reads an object's own enumerable members by descriptor: symbol keys are kept, an accessor is named and never
 run, and a class instance is marked `opaque` (its private fields cannot be read).

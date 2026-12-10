@@ -158,7 +158,7 @@ async function recordRemotely(
 const strip = (r: ReadonlyArray<RecordEntry>) => {
     const ordinal = new Map<unknown, number>();
     for (const e of r) if (e.kind === 'call') ordinal.set(e.call, ordinal.size);
-    const of = (c: unknown) => (c === null || c === undefined ? c : ordinal.get(c) ?? 'unknown');
+    const of = (c: unknown) => (c === null || c === undefined ? c : (ordinal.get(c) ?? 'unknown'));
     return r.map(e => JSON.parse(JSON.stringify({...e, call: of(e.call), parent: of(e.parent)})) as unknown);
 };
 
@@ -214,7 +214,8 @@ describe('F1/F2: the code in another process, its uses recorded by the host (Hen
         child.end({exitCode});
         const result = started.finish(host.ended()!);
         expect(result.divergences).toEqual([]);
-        expect(result.matched).toBe(recorded.length - 3);
+        // Every entry but the framing and when each asynchronous use finished (DEC-170: not compared).
+        expect(result.matched).toBe(recorded.filter(e => e.kind !== 'world.done').length - 3);
     });
 });
 
@@ -245,8 +246,16 @@ describe('F4: a call carries its contract, and a widened one diverges (Hence DEC
 
     it('a record of the earlier format, whose calls carry no contract, is refused, not replayed', async () => {
         const {record} = await recordRun({bags: io(), run: job(), build: BUILD});
-        const old = serialiseRecord(record).replace('hence.adorn-record/1', 'hence.adorn-record/0');
+        const old = serialiseRecord(record).replace('hence.adorn-record/2', 'hence.adorn-record/0');
         expect(() => readRecord(old)).toThrow(/made before a call carried its step's contract/);
+    });
+
+    it('a record of format /1, which does not say what a verifier needs, is refused, not replayed (DEC-170)', async () => {
+        const {record} = await recordRun({bags: io(), run: job(), build: BUILD});
+        const text = serialiseRecord(record);
+        expect(readRecord(text)).toHaveLength(record.length);
+        const one = text.replace('hence.adorn-record/2', 'hence.adorn-record/1');
+        expect(() => readRecord(one)).toThrow(/made before a record said what a verifier needs/);
     });
 });
 

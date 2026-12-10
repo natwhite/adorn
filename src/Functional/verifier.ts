@@ -70,6 +70,11 @@ export interface HostUse {
     readonly operation: string;
     /** The environment's names ignore case (the bag's manifest says so). */
     readonly caseless?: true;
+    /**
+     * The use was asynchronous and had not finished when the call settled (DEC-170): the frame finds it `unfinished`
+     * when it closes.
+     */
+    readonly unfinished?: true;
     /** The record's `seq` of the use, for a reader. */
     readonly seq?: number;
 }
@@ -571,6 +576,21 @@ function effectsBand(
                 : `the record does not say which access the use ${u.operation} was (${u.access.join(' or ')})`;
     }
     violations.push(...found.sort((a, b) => a.seq - b.seq).map(f => f.v));
+    // A use still pending when the call settled: the frame finds these when it closes, after every other (DEC-170).
+    for (const u of call.uses) {
+        if (!u.unfinished) continue;
+        violations.push({
+            use: {
+                world: u.world as NormalEffect['world'],
+                access: u.access[0],
+                place: u.place ?? undefined,
+                operation: u.operation,
+            },
+            reason: 'unfinished',
+            refused: false,
+            reported: true,
+        });
+    }
     // The uses the frame checked: those the host performed, and those it refused, which never reached the host.
     const checked = call.uses.length + (call.refused?.length ?? 0);
     const j = judgeEffects(declared, checked, violations, step.name);

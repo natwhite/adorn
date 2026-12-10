@@ -150,8 +150,6 @@ function expectAgreement(
         for (const c of call.claimed ?? []) {
             const band = v.bands.find(b => b.band === c.band)!;
             if (band.verdict === 'unknown') {
-                expect(call.outcome?.kind).toBe('throw');
-                expect(band.partly).toMatch(/the call threw: the record holds no result/);
                 noResult += 1;
                 continue;
             }
@@ -176,10 +174,16 @@ describe('one evaluator: in process and out of process judge the same calls alik
             const entries = recordInProcess(CALLS, policy);
             const verifier = createVerifier(stepsOfModule(STEPS));
             const {compared, noResult} = expectAgreement(entries, verifyRecord(verifier, entries));
-            // Under a policy that lets every band run, every call returns, so every band is compared.
-            if (policy === 'suppress') expect(noResult).toBe(0);
-            // scale(7)'s returns; scale(9)'s returns (held) and ensures; grow({count: 3})'s ensures.
-            else expect(noResult).toBe(4);
+            // Every band the run reached is compared. Under the throw policy, a call whose band after the body threw
+            // carries the result those bands were given (format /2, DEC-170): scale(7)'s returns, scale(9)'s returns
+            // and ensures, grow({count: 3})'s ensures are judged again, not left unknown (they were 4 under /1).
+            expect(noResult).toBe(0);
+            if (policy === 'throw')
+                expect(
+                    callsOfRecord(entries).filter(
+                        c => c.outcome?.kind === 'throw' && c.outcome.judged !== undefined,
+                    ).length,
+                ).toBe(3);
             // Each band failed somewhere, and held somewhere.
             const claimed = callsOfRecord(entries).flatMap(c => c.claimed ?? []);
             for (const band of ['params', 'signature', 'requires', 'effects', 'returns', 'ensures'])

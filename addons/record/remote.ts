@@ -66,6 +66,11 @@ export interface RemoteUse {
     readonly data?: string;
     /** A file write's mode. */
     readonly mode?: string;
+    /**
+     * An id unique in the run, when the use was asked for through an asynchronous member (DEC-170): a `done` message
+     * with it says when the use finished in the child (when a frame's own reaction to it would run).
+     */
+    readonly pending?: number;
 }
 
 /** The answer to a use. */
@@ -110,7 +115,10 @@ export type RemoteMessage =
           readonly call: number;
           readonly outcome: 'threw';
           readonly error: {readonly [key: string]: Json};
+          /** The result as the bands after the body were given it, when they were (DEC-170). */
+          readonly judged?: Json;
       }
+    | {readonly t: 'done'; readonly pending: number}
     | {readonly t: 'changed'; readonly call: number; readonly what: 'args' | 'result'}
     | RemoteUse
     | {readonly t: 'end'; readonly exitCode: number; readonly error?: {readonly [key: string]: Json}};
@@ -159,6 +167,7 @@ export function remoteRun(channel: RemoteChannel): RemoteRun {
     // as fingerprints, wider than a snapshot (DEC-166); and what of each the fingerprint could not read.
     const entered = new Map<number, string>();
     const judged = new Map<number, string>();
+    const judgedValues = new Map<number, Json>();
     const blinds = new Map<number, {args?: string; result?: string}>();
     const recorder: CallRecorder = {
         enter(call) {
@@ -180,6 +189,7 @@ export function remoteRun(channel: RemoteChannel): RemoteRun {
             const now = print.text;
             if (what === 'result') {
                 judged.set(callId, now);
+                judgedValues.set(callId, encode(value, name));
                 if (print.blind !== undefined)
                     blinds.set(callId, {...blinds.get(callId), result: print.blind});
             } else if (entered.has(callId) && entered.get(callId) !== now)
@@ -217,7 +227,9 @@ export function remoteRun(channel: RemoteChannel): RemoteRun {
             entered.delete(callId);
             blinds.delete(callId);
             const before = judged.get(callId);
+            const judgedValue = judgedValues.get(callId);
             judged.delete(callId);
+            judgedValues.delete(callId);
             if (outcome.outcome === 'returned') {
                 const value = encode(outcome.value, name);
                 if (before !== undefined && before !== fingerprint(outcome.value, name).text)
@@ -229,11 +241,14 @@ export function remoteRun(channel: RemoteChannel): RemoteRun {
                     call: callId,
                     outcome: 'threw',
                     error: encodeError(outcome.error),
+                    ...(judgedValue !== undefined ? {judged: judgedValue} : {}),
                 });
         },
     };
 
     let made = false;
+    // Each use asked for through an asynchronous member gets an id (DEC-170).
+    let nextPending = 1;
     const bagsFor = (manifests: ReadonlyArray<BagManifest>): Record<string, Capabilities> => {
         if (made) throw new Error('remoteRun: the bags were already made');
         made = true;
@@ -244,7 +259,7 @@ export function remoteRun(channel: RemoteChannel): RemoteRun {
                 world: string,
                 op: string,
                 at: string,
-                extra: {data?: string; mode?: string} = {},
+                extra: {data?: string; mode?: string; pending?: number} = {},
             ): unknown => {
                 const probing = guardProbing();
                 const answer = channel.ask({
@@ -260,10 +275,20 @@ export function remoteRun(channel: RemoteChannel): RemoteRun {
                 if (!answer.ok) throw rebuilt(answer.error);
                 return decode(answer.value);
             };
-            const later = <T>(run: () => T): Promise<T> => {
+            // An asynchronous member asks at once and answers with a settled promise. Its id goes with the use, and
+            // `done` with that id is sent from a microtask queued now (DEC-170): before a frame's own reaction to the
+            // promise, which is queued when the frame takes it, so the host learns that the use finished in the order a
+            // frame does. A call that settles before then (a step that returned without waiting) left it unfinished.
+            // Queued as a microtask, not as a reaction to the promise, so no handler is added to what the code holds.
+            const later = <T>(run: (pending: number) => T): Promise<T> => {
+                const pending = nextPending++;
+                const finished = (): void => queueMicrotask(() => channel.send({t: 'done', pending}));
                 try {
-                    return Promise.resolve(run());
+                    const value = run(pending);
+                    finished();
+                    return Promise.resolve(value);
                 } catch (error) {
+                    finished();
                     return Promise.reject(error);
                 }
             };
@@ -275,19 +300,20 @@ export function remoteRun(channel: RemoteChannel): RemoteRun {
                             locate: p => ask('files', 'locate', p) as string | undefined,
                             locateEntry: p => ask('files', 'locateEntry', p) as string | undefined,
                             exists: p => ask('files', 'exists', p) as boolean,
-                            read: p => later(() => ask('files', 'read', p) as string),
+                            read: p => later(pending => ask('files', 'read', p, {pending}) as string),
                             readSync: p => ask('files', 'read', p) as string,
                             write: (p, d, m) =>
                                 later(
-                                    () =>
+                                    pending =>
                                         void ask('files', 'write', p, {
                                             data: String(d),
                                             ...(m ? {mode: m} : {}),
+                                            pending,
                                         }),
                                 ),
                             writeSync: (p, d, m) =>
                                 void ask('files', 'write', p, {data: String(d), ...(m ? {mode: m} : {})}),
-                            remove: p => later(() => void ask('files', 'remove', p)),
+                            remove: p => later(pending => void ask('files', 'remove', p, {pending})),
                             removeSync: p => void ask('files', 'remove', p),
                         } satisfies FilesCapability;
                         break;
@@ -386,6 +412,8 @@ export function serveRemote(target: {
         return undefined;
     };
     const known = (call: unknown): call is number => isInt(call) && entered.has(call);
+    // The asynchronous uses the child gave an id (DEC-170): the call each was asked for under, and whether it is done.
+    const pendingUses = new Map<number, {call: number | null; done: boolean}>();
     // What the host saw of each call's world uses (DEC-161), to check an effects band's `uses` against: the program's
     // uses (a guard's own probe is not one) performed in the call or a call inside it, and the uses refused in it or
     // a call inside it. A use made in an inner call through an outer call's guarded bag is counted by both frames, and
@@ -467,15 +495,18 @@ export function serveRemote(target: {
         if (m.for !== undefined && !isText(m.for)) return refuse('a use whose guard operation is not text');
         if (m.data !== undefined && !isText(m.data)) return refuse('a use whose data is not text');
         if (m.mode !== undefined && !isText(m.mode)) return refuse('a use whose mode is not text');
+        if (m.pending !== undefined && (!isInt(m.pending) || pendingUses.has(m.pending)))
+            return refuse('an asynchronous use whose id is not a count, or was given before');
         const bag = Object.prototype.hasOwnProperty.call(bags, m.bag) ? bags[m.bag] : undefined;
         if (!bag) return refuse(`a use of the bag ${m.bag}, which the host does not hold`);
         const member = (bag as unknown as Record<string, unknown>)[m.world];
         if (!member) return refuse(`a use of ${m.world}, which the bag ${m.bag} does not offer`);
         const u = m as unknown as RemoteUse;
         if (u.for === undefined && u.call !== null) upward(u.call, c => add(performed, c));
+        if (u.pending !== undefined) pendingUses.set(u.pending, {call: u.call, done: false});
         try {
             const value = recorder.within(u.call as number, () =>
-                answeringRemote(u.for, () => perform(u, bag)),
+                answeringRemote(u.for, () => perform(u, bag), u.pending),
             );
             return {ok: true, value: encode(value)};
         } catch (error) {
@@ -575,9 +606,22 @@ export function serveRemote(target: {
                     if (m.outcome === 'returned')
                         recorder.append('return', {call: m.call, value: (m.value ?? null) as Json});
                     else if (m.outcome === 'threw' && isFacts(m.error))
-                        recorder.append('throw', {call: m.call, error: m.error});
+                        recorder.append('throw', {
+                            call: m.call,
+                            error: m.error,
+                            ...(m.judged !== undefined ? {judged: m.judged as Json} : {}),
+                        });
                     else return drop('an outcome that is neither a return nor a throw');
                     return undefined;
+                case 'done': {
+                    // An asynchronous use finished in the child (DEC-170): in the order the child says it, which is the
+                    // order a frame there learns it.
+                    const p = isInt(m.pending) ? pendingUses.get(m.pending) : undefined;
+                    if (!p || p.done) return drop('a use finished that was not asked for, or finished twice');
+                    p.done = true;
+                    recorder.append('world.done', {call: p.call, pending: m.pending});
+                    return undefined;
+                }
                 case 'end':
                     if (!isInt(m.exitCode)) return drop('an end without an exit code');
                     for (const call of claimed.keys()) checkClaim(call, ', counting the uses after its band');
