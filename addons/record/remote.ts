@@ -187,6 +187,11 @@ export function remoteRun(channel: RemoteChannel): RemoteRun {
     let exported: Set<unknown> | undefined;
     const recorder: CallRecorder = {
         enter(call) {
+            // The plain arguments are frozen on entry, before the body runs (DEC-176, Hence REVIEW-49 finding 2): every
+            // plain value a step is handed is frozen, wherever it came from (an earlier call's frozen result, a value
+            // the program built, a fuzzer's case), so whether an argument is frozen tells the step nothing about who
+            // called it. They are frozen again with the result (DEC-172), which names what no freeze holds.
+            freezePlain(call.args);
             const args = encode(call.args, name);
             const print = fingerprint(call.args, name);
             entered.set(call.callId, print.text);

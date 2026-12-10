@@ -2860,3 +2860,16 @@ The operand helpers (`toOperand`, the own-property reader, `render`) moved from 
 **Consequences.** A class whose own method is named like one of these and is held in a module-level binding is reported too (a false positive the rule's message names as hidden state, which a module-level instance changed per call is). A method of another name that changes its receiver, and a collection reached as a value, are still not seen.
 
 **Verified.** `addons/eslint/effects.test.ts`: the launder's `relay.set`, an array's `push` and a set's string-keyed `add` from inside a function are reported; module-level filling and call-local collections are not; each of the five globals is reported with its channel, bare, through `globalThis` and in `instanceof`.
+## DEC-176 — Record mode freezes a call's plain arguments on entry
+**Status:** ACCEPTED (Hence lane FIX-49, 2026-12-09; Hence DEC-602, REVIEW-49 finding 2) · **BUILT** · unreleased
+
+**Context.** DEC-172 froze a call's plain result and arguments once its body had returned, before the bands after it. Hence REVIEW-49 finding 2 used the freeze as a signal: a step asked `Object.isFrozen` of a value and behaved well only where it read `false`, which was the grader's fuzz, a process with no recorder. Making the grader's process record-mode too (Hence DEC-602) equalizes a nested call's result, but an argument is still frozen or not by where it came from: an earlier call's result is frozen, a value the program built is not, a fuzzer's case is not. A step could still tell the run's program from the fuzzer by its own argument.
+
+**Decision.** `remoteRun`'s recorder freezes the call's plain arguments (`freezePlain`) in `enter`, before the first band and before the body. Every plain value a step is handed is then frozen, wherever it came from. The freeze with the result (DEC-172) stays, and still names what no freeze holds.
+
+**Rejected.** Freezing a fuzzer's cases in the grader only (the run's program still hands unfrozen values, so the signal reverses rather than goes); leaving it and listing it (the grade would describe the step on inputs the run never gives it).
+
+**Consequences.** A step that changes its own plain argument throws `TypeError` in its body, as a clause that changes it does (`readback.test.ts`'s requires clause now fails its band and throws, instead of making the record incomplete). A step changing its argument was already a fault (`changed` args, DEC-163); it now fails where it happens. Values no freeze holds (a map, a set, a date, bytes, an instance, a function) are as before. In-process recording does not freeze (Hence GAP-550 (1)).
+
+**Verified.** `addons/record/review49.test.ts`: a step sees a plain argument the program built unfrozen as frozen; a nested call's argument made inside a step is frozen in the nested step; a step that changes its argument throws and the call is recorded as thrown. All three fail without the change.
+

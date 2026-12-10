@@ -226,8 +226,11 @@ describe('a clause that changes a value its bands checked makes the record incom
         const frozen = await recordRemotely(run(total));
         expect(frozen.find(e => e.kind === 'verdict' && e.band === 'ensures')).toMatchObject({held: false});
         expect(frozen.find(e => e.kind === 'throw')).toBeDefined();
+        // DEC-176: the arguments are frozen on entry, so the requires clause's change throws in turn: its band fails, and
+        // no value changes.
         const record = await recordRemotely(run(count));
-        expect(record[record.length - 1]).toMatchObject({complete: false});
+        expect(record.find(e => e.kind === 'verdict' && e.band === 'requires')).toMatchObject({held: false});
+        expect(record.find(e => e.kind === 'throw')).toBeDefined();
         const clean = await recordRemotely(run(honest));
         expect(clean[clean.length - 1]).toMatchObject({complete: true, exitCode: 0});
     });
