@@ -2873,3 +2873,15 @@ The operand helpers (`toOperand`, the own-property reader, `render`) moved from 
 
 **Verified.** `addons/record/review49.test.ts`: a step sees a plain argument the program built unfrozen as frozen; a nested call's argument made inside a step is frozen in the nested step; a step that changes its argument throws and the call is recorded as thrown. All three fail without the change.
 
+## DEC-177 — `callAgain`: a step that reaches no world, called again on a recorded call's arguments
+**Status:** ACCEPTED (Hence lane FIX-49, 2026-12-09; Hence DEC-601, REVIEW-49 finding 1) · **BUILT** · unreleased
+
+**Context.** Hence REVIEW-49 finding 1 carried a world read from one call to the next in state no rule sees (a closure's `let` behind a module object, an instance's field written through `this`). A step declaring `effects: []` returned what the input file held, with its effects band held, no `partly`, no fault and a clean replay. The verifier judged bands from the record and never ran the step, so nothing compared the result with what the arguments give.
+
+**Decision.** `adorn/record` exports `callAgain(call, fn)`: it decodes the recorded arguments fresh, calls `fn` (the step, from a load of the frozen code the caller made fresh), awaits a promise, encodes the outcome with the record's own encoding and compares it with the recorded outcome. A return compares as text, member order included; a throw by name, message and the recorded code. The answer is `same`, `differs` (with both values) or `not called` (no outcome recorded, arguments the record cannot decode, or a capability bag among them). `encodeError` is exported beside `encode`.
+
+**Rejected.** Running the step inside `createVerifier` (the verifier is pure and loads the module once; a step called again must come from a fresh load, which is the caller's process to make, DEC-168); comparing with `canonical` (member order is observable, and a deterministic step gives the same order).
+
+**Consequences.** `callAgain` runs the recorded code; it is sound only if the caller hands it a step with nothing an earlier call did to it, and only for a step whose result is a function of its arguments, which is what `effects: []` with no module state promises. A step whose arguments do not decode is not called, and the caller must say so.
+
+**Verified.** `addons/record/review49.test.ts`: REVIEW-49's `cell` gives `differs` with a fresh copy of the step; a step that depends only on its arguments gives `same`; an asynchronous step is awaited and its throw compared; a swapped outcome differs; a function or a bag argument and a missing outcome give `not called`.

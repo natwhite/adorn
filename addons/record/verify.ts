@@ -47,7 +47,7 @@ import {
     type VerifierSource,
 } from '../../introspection';
 import type {EffectAccess} from '../../index';
-import {canonical, decode, type Json} from './encode';
+import {canonical, decode, encode, encodeError, type Json} from './encode';
 import {sha256, type RecordEntry} from './recorder';
 
 export {stepsOfModule} from '../../introspection';
@@ -663,4 +663,108 @@ export function callsOfRecord(entries: ReadonlyArray<RecordEntry>): RecordedCall
 /** Every call of a record, judged by `verifier`: load once, verify many. */
 export function verifyRecord(verifier: Verifier, entries: ReadonlyArray<RecordEntry>): CallVerdicts[] {
     return callsOfRecord(entries).map(c => verifier.verify(c));
+}
+
+// ---------------------------------------------------------------------------
+// Calling a step that reaches no world again (DEC-177)
+// ---------------------------------------------------------------------------
+
+/** How a step called again on a recorded call's arguments compares with the call's recorded outcome (DEC-177). */
+export type CalledAgain =
+    | {readonly kind: 'same'}
+    | {readonly kind: 'differs'; readonly why: string}
+    | {readonly kind: 'not called'; readonly why: string};
+
+/** Whether a recorded value holds a capability bag anywhere. */
+function holdsBag(json: Json): boolean {
+    if (json === null || typeof json !== 'object') return false;
+    if (Array.isArray(json)) return json.some(holdsBag);
+    const keys = Object.keys(json);
+    if (keys.length >= 1 && keys[0] === '$bag') return true;
+    return Object.values(json).some(holdsBag);
+}
+
+const shown = (json: Json): string => {
+    const text = JSON.stringify(json);
+    return text.length > 200 ? `${text.slice(0, 200)}…` : text;
+};
+
+/**
+ * Call `fn`, a step whose contract declares `effects: []`, again on a fresh decode of `call`'s recorded arguments, and
+ * compare its outcome, encoded as the record encodes it, with the recorded one (DEC-177, Hence REVIEW-49 finding 1).
+ *
+ * A step that reaches no world returns the same for the same arguments: its result is a function of them alone. A value
+ * an earlier call left in state the step reads (a closure's variable, an instance's field, a module object changed
+ * through an alias) makes the recorded result one the arguments do not give; called again where that state is fresh,
+ * the step returns something else, and the difference is `differs`. The caller (Hence's verifier) owns where `fn` comes
+ * from: sound only when `fn` is a fresh load of the frozen code, with nothing an earlier call did to it.
+ *
+ * - `not called` when the record holds no outcome for the call, or its arguments do not decode to what the step was
+ *   given (a value the record cannot decode, or a capability bag, through which the step would reach a world).
+ * - A returned value is encoded with `encode` and compared with the recorded `return` value as text, member order
+ *   included; a thrown one with the record's error facts (its name, message and code). A return where the record holds
+ *   a throw, or the other way round, differs.
+ * - The result is awaited when it is a promise, as the recorded outcome of an asynchronous step is its settled value.
+ *
+ * It runs the recorded code: the process it runs in, and what that process may reach, are the caller's.
+ */
+export async function callAgain(
+    call: RecordedCall,
+    fn: (...args: unknown[]) => unknown,
+): Promise<CalledAgain> {
+    const recorded = call.outcome;
+    if (recorded === undefined)
+        return {
+            kind: 'not called',
+            why: 'the record holds no outcome for the call, so there is nothing to compare',
+        };
+    if (!Array.isArray(call.args))
+        return {kind: 'not called', why: 'the record holds no list of arguments for the call'};
+    const opaque = opaqueIn(call.args, '$args');
+    if (opaque !== undefined) return {kind: 'not called', why: `its arguments do not decode: ${opaque}`};
+    if (holdsBag(call.args))
+        return {
+            kind: 'not called',
+            why: 'an argument is a capability bag, which the verifier does not hold (a step given one reaches a world)',
+        };
+    const args = decode(call.args) as unknown[];
+    let outcome: {kind: 'return'; value: Json} | {kind: 'throw'; error: Json};
+    try {
+        outcome = {kind: 'return', value: encode(await fn(...args))};
+    } catch (error) {
+        outcome = {kind: 'throw', error: encodeError(error)};
+    }
+    if (recorded.kind === 'return' && outcome.kind === 'return') {
+        if (JSON.stringify(recorded.value) === JSON.stringify(outcome.value)) return {kind: 'same'};
+        return {
+            kind: 'differs',
+            why: `called again on its recorded arguments, the step returned ${shown(outcome.value)}, where the record holds ${shown(recorded.value)}`,
+        };
+    }
+    if (recorded.kind === 'throw' && outcome.kind === 'throw') {
+        if (sameError(recorded.error, outcome.error)) return {kind: 'same'};
+        return {
+            kind: 'differs',
+            why: `called again on its recorded arguments, the step threw ${shown(outcome.error)}, where the record holds ${shown(recorded.error)}`,
+        };
+    }
+    return {
+        kind: 'differs',
+        why:
+            outcome.kind === 'return'
+                ? `called again on its recorded arguments, the step returned ${shown(outcome.value)}, where the record holds a throw ${shown(recorded.kind === 'throw' ? recorded.error : null)}`
+                : `called again on its recorded arguments, the step threw ${shown(outcome.error)}, where the record holds the return ${shown(recorded.kind === 'return' ? recorded.value : null)}`,
+    };
+}
+
+/**
+ * Whether two errors' facts name the same error: the same name and message, and the same code where the recorded one
+ * states a code (a fuzz case's outcome states only a name and a message).
+ */
+function sameError(recorded: Json, again: Json): boolean {
+    const facts = (j: Json): {[key: string]: Json} =>
+        j !== null && typeof j === 'object' && !Array.isArray(j) ? j : {};
+    const a = facts(recorded);
+    const b = facts(again);
+    return a.name === b.name && a.message === b.message && (a.code === undefined || a.code === b.code);
 }

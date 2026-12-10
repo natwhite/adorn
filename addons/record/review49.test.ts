@@ -14,7 +14,15 @@ import type {Capabilities} from '../../index';
 import {setCallRecorder} from '../../observe';
 import {resetConfiguration} from '../../src/Core/Configuration';
 import {Defined} from '../../src/Contracts/value';
-import {remoteRun, serveRemote, startRecording, type RemoteChannel} from './index';
+import {
+    callAgain,
+    callsOfRecord,
+    remoteRun,
+    serveRemote,
+    startRecording,
+    type RecordedCall,
+    type RemoteChannel,
+} from './index';
 
 const BUILD = {code: 'sha256:fixture', entry: 'job.ts', export: 'run'};
 const ROLES = {'in/inputs.json': 'input', 'out/outputs.json': 'output'} as const;
@@ -102,5 +110,88 @@ describe('the arguments are frozen on entry (DEC-176, REVIEW-49 finding 2)', () 
         });
         await recordRemotely(() => void outer(2));
         expect(seen).toEqual([true]);
+    });
+});
+
+describe('a step that reaches no world, called again (DEC-177, REVIEW-49 finding 1)', () => {
+    /** REVIEW-49's `cell`: a closure's own variable carries what an earlier call read into a step declaring no world. */
+    function cell() {
+        const memo = (() => {
+            let kept = '{"items":[]}';
+            return {
+                keep(text: string): void {
+                    kept = text;
+                },
+                peek(): string {
+                    return kept;
+                },
+            };
+        })();
+        const fetchFor = contract(
+            {
+                params: [Defined()],
+                effects: [{world: 'files', access: ['read'], scope: {paths: ['in/inputs.json']}}],
+            },
+            async function fetchFor(io: Capabilities): Promise<number> {
+                memo.keep(await io.files!.read('in/inputs.json'));
+                return 0;
+            },
+        );
+        const count = contract({params: [Defined()], effects: []}, function count(label: string) {
+            return {label, items: (JSON.parse(memo.peek()) as {items: number[]}).items.length};
+        });
+        return {fetchFor, count};
+    }
+
+    it('a fresh copy of the step returns what its arguments give, not what the run returned: differs', async () => {
+        const run = cell();
+        const record = await recordRemotely(async bags => {
+            await run.fetchFor(bags.io);
+            run.count('same');
+        });
+        const counted = callsOfRecord(record).find(c => c.step === 'count')!;
+        expect(counted.outcome).toEqual({kind: 'return', value: {label: 'same', items: 3}});
+        const again = await callAgain(counted, cell().count as (...a: unknown[]) => unknown);
+        expect(again.kind).toBe('differs');
+        expect((again as {why: string}).why).toContain('"items":0');
+    });
+
+    it('a step whose result is a function of its arguments alone: same', async () => {
+        const make = () =>
+            contract({params: [Defined()], effects: []}, function double(n: number): {n: number} {
+                return {n: n * 2};
+            });
+        const run = make();
+        const record = await recordRemotely(() => void run(21));
+        const [call] = callsOfRecord(record);
+        expect(await callAgain(call, make() as (...a: unknown[]) => unknown)).toEqual({kind: 'same'});
+    });
+
+    it('an asynchronous step is awaited, and a throw compares by name and message', async () => {
+        const make = () =>
+            contract({params: [Defined()], effects: []}, async function check(n: number): Promise<number> {
+                if (n < 0) throw new RangeError(`negative: ${n}`);
+                return n;
+            });
+        const run = make();
+        const record = await recordRemotely(async () => {
+            await run(4);
+            await run(-1).catch(() => undefined);
+        });
+        const calls = callsOfRecord(record);
+        expect(calls.map(c => c.outcome?.kind)).toEqual(['return', 'throw']);
+        for (const c of calls)
+            expect(await callAgain(c, make() as (...a: unknown[]) => unknown)).toEqual({kind: 'same'});
+        const swapped: RecordedCall = {...calls[1], outcome: {kind: 'return', value: -1}};
+        expect((await callAgain(swapped, make() as (...a: unknown[]) => unknown)).kind).toBe('differs');
+    });
+
+    it('arguments the record cannot decode, a bag, or no outcome: not called', async () => {
+        const fn = (): number => 1;
+        const base: RecordedCall = {step: 's', args: [1], outcome: {kind: 'return', value: 1}};
+        expect((await callAgain({...base, args: [{$function: 'f'}]}, fn)).kind).toBe('not called');
+        expect((await callAgain({...base, args: [{$bag: 'io'}]}, fn)).kind).toBe('not called');
+        expect((await callAgain({step: 's', args: [1]}, fn)).kind).toBe('not called');
+        expect(await callAgain(base, fn)).toEqual({kind: 'same'});
     });
 });
