@@ -17,6 +17,7 @@ import {Defined} from '../../src/Contracts/value';
 import {
     callAgain,
     freezePlain,
+    rawTargetOf,
     callsOfRecord,
     remoteRun,
     serveRemote,
@@ -203,5 +204,30 @@ describe('the freeze is exported (DEC-178)', () => {
         expect(freezePlain(plain)).toBeUndefined();
         expect(Object.isFrozen(plain) && Object.isFrozen(plain.a) && Object.isFrozen(plain.a[0])).toBe(true);
         expect(freezePlain({m: new Map()})).toMatch(/a map or set/);
+    });
+});
+
+describe('rawTargetOf (DEC-179)', () => {
+    it('gives the function a contract() wrapper wraps, unenforced, and undefined for anything else', async () => {
+        const half = contract(
+            {params: [Defined()], returns: Defined(), effects: []},
+            function half(n: number): number {
+                return n / 2;
+            },
+        );
+        const raw = rawTargetOf(half)!;
+        expect(raw(4)).toBe(2);
+        expect(rawTargetOf(() => 1)).toBeUndefined();
+        expect(rawTargetOf(42)).toBeUndefined();
+        // A fuzz case the raw target returned is called again on the raw target and agrees; the wrapper would refuse it.
+        const nonNegative = contract(
+            {params: [Defined()], ensures: [(r: number) => r >= 0], effects: []},
+            function neg(n: number): number {
+                return -n;
+            },
+        );
+        const recorded = {call: 1, step: 'neg', args: [3], outcome: {kind: 'return', value: -3}} as never;
+        expect(await callAgain(recorded, rawTargetOf(nonNegative)!)).toEqual({kind: 'same'});
+        expect((await callAgain(recorded, nonNegative as (...a: unknown[]) => unknown)).kind).toBe('differs');
     });
 });

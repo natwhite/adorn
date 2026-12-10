@@ -479,6 +479,14 @@ export function contractMetaOf(fn: unknown): ContractMeta | undefined {
 }
 
 /**
+ * The function a {@link contract} wrapper wraps, with no band enforced, or `undefined` for any other value (DEC-179). What
+ * a fuzzer runs (DEC-034); a verifier that calls a fuzz case again calls the same. On `adorn/introspection`.
+ */
+export function contractTargetOf(fn: unknown): ((...args: unknown[]) => unknown) | undefined {
+    return contractMetaOf(fn)?.target as ((...args: unknown[]) => unknown) | undefined;
+}
+
+/**
  * Recover the {@link ContractSpec} a {@link contract} wrapper enforces — what the function *promises* —
  * or `undefined` if `fn` was not produced by `contract()`. The public half of {@link contractMetaOf}: it
  * closes voice-agent L19's "the spec is closure-captured and unreadable by anyone, adorn's own fuzzer

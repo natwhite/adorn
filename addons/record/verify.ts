@@ -45,6 +45,7 @@ import {
     type RefusedUse,
     type VerifiedBand,
     type VerifierSource,
+    contractTargetOf,
 } from '../../introspection';
 import type {EffectAccess} from '../../index';
 import {canonical, decode, encode, encodeError, type Json} from './encode';
@@ -689,6 +690,16 @@ const shown = (json: Json): string => {
     return text.length > 200 ? `${text.slice(0, 200)}…` : text;
 };
 
+/**
+ * The function a `contract()` wrapper wraps, with no band enforced, or `undefined` for anything else (DEC-179, Hence
+ * DEC-601). A fuzzer runs this raw target (so its oracle stays independent of the wrapper's enforcement, DEC-034), and
+ * records each case's outcome from it; calling such a case again with {@link callAgain} must call the same raw target,
+ * or a case the oracle found broken (a return the wrapper would refuse) differs only because the wrapper threw.
+ */
+export function rawTargetOf(fn: unknown): ((...args: unknown[]) => unknown) | undefined {
+    const target = contractTargetOf(fn) as unknown;
+    return typeof target === 'function' ? (target as (...args: unknown[]) => unknown) : undefined;
+}
 /**
  * Call `fn`, a step whose contract declares `effects: []`, again on a fresh decode of `call`'s recorded arguments, and
  * compare its outcome, encoded as the record encodes it, with the recorded one (DEC-177, Hence REVIEW-49 finding 1).

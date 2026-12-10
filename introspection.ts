@@ -53,6 +53,8 @@ export type {
 // The bands of a recorded call judged again (DEC-169, Hence DEC-469): the core of the out-of-process verifier, which
 // `adorn/record` builds on. Tooling that re-checks a recorded call against its frozen contract, so not the root.
 export {judgeBands, loadStep, stepsOfModule} from './src/Functional/verifier';
+// The raw target a `contract()` wrapper wraps (DEC-179): a fuzz case, made on it, is called again on it by a verifier.
+export {contractTargetOf} from './src/Functional/contract';
 export type {
     BandVerdict,
     ContractFunction,

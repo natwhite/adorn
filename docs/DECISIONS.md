@@ -2898,3 +2898,13 @@ The operand helpers (`toOperand`, the own-property reader, `render`) moved from 
 **Consequences.** None for callers that do not use it.
 
 **Verified.** `addons/record/review49.test.ts`: the export freezes plain data deeply and names a map it cannot hold. Hence's `grade.test.mjs` checks the grader with it.
+## DEC-179 — `rawTargetOf` gives the function a `contract()` wrapper wraps, so a fuzz case is called again as the fuzzer called it
+**Status:** ACCEPTED (Hence lane FIX-49, 2026-12-09; Hence DEC-601) · **BUILT** · unreleased
+
+**Context.** Hence's verifier calls every recorded call of an `effects: []` step again (`callAgain`, DEC-177). A run's call was made through the `contract()` wrapper, so the wrapper is what is called again. A fuzz case was made by `fuzzFunctionAsync` on the raw target (DEC-034: the oracle stays independent of the wrapper's enforcement), so a case the oracle found broken holds a `return` the wrapper would turn into a throw. Called again through the wrapper, every such case differed, and the grade of an honest step that breaks its own `returns` (Hence REVIEW-46 `fuzz-control`) was faulted for the difference alone.
+
+**Decision.** `adorn/introspection` exports `contractTargetOf(fn)` (`src/Functional/contract.ts`): `contractMetaOf(fn).target`, or `undefined` for a value `contract()` did not make; `adorn/record` re-exports it as `rawTargetOf`, reaching it through `adorn/introspection` as the add-on's boundary requires (DEC-044). The meta stays package-internal; only the target is given, and only to a caller that already holds the wrapper.
+
+**Rejected.** Comparing a fuzz case's re-call through the wrapper while accepting "the wrapper threw where the record returned" (that accepts any enforcement throw, a carried state that breaks a clause included); exporting `contractMetaOf` whole (more surface than the need).
+
+**Verified.** `addons/record/review49.test.ts`: the raw target of a wrapper runs unenforced; a non-wrapper gives `undefined`; a case the raw target returned is `same` when called again on the raw target and `differs` through the wrapper.

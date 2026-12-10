@@ -55,6 +55,7 @@ export {
     verifyRecord,
     snapshotDigest,
     callAgain,
+    rawTargetOf,
 } from './verify';
 export type {
     Verifier,
