@@ -288,6 +288,24 @@ export interface FuzzOptions {
      * contract findings. Doubles the calls, side effects included. Default `false`.
      */
     readonly determinism?: boolean;
+    /**
+     * Told of every case the run makes, as {@link FuzzFunctionOptions.onCase} is (DEC-171, DEC-184): called with the
+     * method's arguments once its receiver is built and just before the method runs, and with the case's
+     * {@link FuzzMethodCase} (the receiver, and the generated constructor arguments when adorn built it); the reporter
+     * it returns is told how the call settled and the oracle's finding. A receiver whose construction throws makes no
+     * case: the method never ran.
+     */
+    readonly onCase?: (args: ReadonlyArray<unknown>, context: FuzzMethodCase) => FuzzCaseReporter | undefined;
+}
+
+/** What a method case's {@link FuzzOptions.onCase} is told beside its arguments (DEC-184). */
+export interface FuzzMethodCase {
+    /** The receiver the method runs on: the class itself for a static method. */
+    readonly receiver: object;
+    /** Whether the method is static. */
+    readonly isStatic: boolean;
+    /** The constructor arguments adorn generated for the receiver (DEC-130), when it built one. */
+    readonly constructorArgs?: ReadonlyArray<unknown>;
 }
 
 /**
@@ -614,12 +632,21 @@ function prepareRun(options: FuzzOptions): PreparedRun {
         // installed weave is what runs — precondition guards stay live, post-checks are suppressed for
         // the run (see the module header) so the driver reads the settled value and checks both bands.
         makeCall: (args: unknown[]): CallResult => {
+            const constructorArgs = isStatic || subject ? undefined : (constructorArgsOf(args) ?? []);
             const receiver: object = isStatic
                 ? target
                 : subject
                   ? subject()
-                  : construction!.construct(constructorArgsOf(args) ?? []);
-            return {receiver, result: invoke(receiver, method, args)};
+                  : construction!.construct(constructorArgs!);
+            if (!options.onCase) return {receiver, result: invoke(receiver, method, args)};
+            // DEC-184: the case told once its receiver is built, as a function's is (DEC-171).
+            const reporter = options.onCase(args, {
+                receiver,
+                isStatic,
+                ...(constructorArgs !== undefined ? {constructorArgs} : {}),
+            });
+            ctx.lastCase = reporter;
+            return {receiver, result: reportedOutcome(reporter, () => invoke(receiver, method, args))};
         },
         fieldContracts,
         mode,
@@ -761,26 +788,7 @@ function prepareFunctionRun(fn: Function, options: FuzzFunctionOptions): Prepare
     const reported = (args: unknown[]): CallResult => {
         const reporter = onCase!(args);
         ctx.lastCase = reporter;
-        let result: unknown;
-        try {
-            result = target(...args);
-        } catch (error) {
-            reporter?.settled({kind: 'throw', error});
-            throw error;
-        }
-        if (isThenable(result))
-            result = Promise.resolve(result).then(
-                value => {
-                    reporter?.settled({kind: 'return', value});
-                    return value;
-                },
-                (error: unknown) => {
-                    reporter?.settled({kind: 'throw', error});
-                    throw error;
-                },
-            );
-        else reporter?.settled({kind: 'return', value: result});
-        return {receiver: null, result};
+        return {receiver: null, result: reportedOutcome(reporter, () => target(...args))};
     };
     const ctx: OracleContext = {
         // Run the RAW function — no receiver, no field invariants, no enforcement to suppress.
@@ -888,6 +896,34 @@ async function runAsyncCheck(p: RunPlan, probe: boolean): Promise<FuzzResult> {
         judgedCaseAsync(p.ctx, () => oracleOutcomeAsync(counterexampleArgs, p.ctx)),
     );
     return assembleFinding(p, details, classified(outcome, failed), counterexampleArgs);
+}
+
+/**
+ * Run one reported case's call and tell its reporter how it settled (DEC-171): a throw, a thenable's settled value or
+ * rejection, or a plain return. Returns what the call returned (a thenable is chained), throwing what it threw.
+ */
+function reportedOutcome(reporter: FuzzCaseReporter | undefined, call: () => unknown): unknown {
+    let result: unknown;
+    try {
+        result = call();
+    } catch (error) {
+        reporter?.settled({kind: 'throw', error});
+        throw error;
+    }
+    if (!isThenable(result)) {
+        reporter?.settled({kind: 'return', value: result});
+        return result;
+    }
+    return Promise.resolve(result).then(
+        value => {
+            reporter?.settled({kind: 'return', value});
+            return value;
+        },
+        (error: unknown) => {
+            reporter?.settled({kind: 'throw', error});
+            throw error;
+        },
+    );
 }
 
 /** One case's oracle outcome, told to its reporter when cases are reported (DEC-171). */

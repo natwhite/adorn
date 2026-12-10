@@ -2971,3 +2971,34 @@ The record is unchanged: it still holds the call's own outcome. Every other call
 **Consequences.** A pure step under isolation cannot make a decorator, define a constraint, make a `contract()` or flush the diagnostics: each throws a `TypeError` naming the writer. Top-level writes at load and writes in steps with effects are as before. Reading (`constraintFromJSON`, `contractSpecOf`) is not refused: a pure step whose result reads another call's state is the re-call's to catch (Hence DEC-645). `contract.checked()` keeps no state and does not ask.
 
 **Verified.** `addons/record/isolate-settle.test.ts` ("adorn's module state may not be written inside an isolated call"): `defineConstraint` in a pure step is refused and defines nothing; so is one in a continuation the step left after it settled, and one in a step with effects called inside a pure step; at the top level and in a step with effects it goes through; each of the 48 writers is refused inside a pure step; a decorator made outside and applied inside is refused. Adorn's full suite: 148 suites, 3388 tests pass.
+## DEC-184 — The method fuzzers tell every case too (`onCase` on `fuzzMethod` and its kin)
+**Status:** ACCEPTED (Hence lane ADORN-RESIDUE, 2026-12-10; Hence DEC-621, GAP-530 (6)) · **BUILT** · unreleased
+
+**Context.** DEC-171 gave `fuzzFunction` and `fuzzFunctionAsync` an `onCase`, so a verifier in another process judges every fuzz case again from its arguments and outcome (Hence DEC-531). The method fuzzers (`fuzzMethod`, `fuzzMethodAsync`, `fuzzClass`, `fuzzClassAsync`) had none: a class-shaped code's fuzz could only be taken on the fuzzer's own word.
+
+**Decision.**
+- `FuzzOptions.onCase(args, context)` is called once per case the run makes, with the method's arguments, once the receiver is built and just before the method runs. `context` is a `FuzzMethodCase`: the receiver (the class itself for a static method), `isStatic`, and the constructor arguments when adorn built the receiver from its constructor contract (DEC-130). The reporter it returns is told how the call settled and the oracle's finding, as for a function.
+- A receiver whose construction throws makes no case: the method never ran. `fuzzClass` and `fuzzClassAsync` pass the option to each method.
+- The function path and the method path share one helper (`reportedOutcome`) for telling how a call settled.
+
+**Rejected.** Telling the receiver's fields in place of the receiver (which fields a verifier needs is its own to say, and the receiver is the object the method ran on); telling a case before its receiver is built (the arguments would describe a call that may never be made).
+
+**Consequences.** A verifier can judge a method's cases again as it judges a function's. Hence's grader still fuzzes `contract()` functions only (Hence DEC-621 says why).
+
+**Verified.** `addons/test/oncase-method.test.ts`: `fuzzMethod` and `fuzzMethodAsync` tell every case with its receiver and constructor arguments, how it settled and its finding; a static method's receiver is the class; a `subject` factory's cases carry no constructor arguments; `fuzzClassAsync` passes the option to each method; without `onCase` the run is the same. On `5f3b31c` the suite does not compile (`FuzzOptions` has no `onCase`). Adorn's full suite: 150 suites, 3412 tests pass.
+
+## DEC-185 — `no-module-state` reads the receiver: a binding's own method is not a collection's, and a module collection handed on is reported
+**Status:** ACCEPTED (Hence lane ADORN-RESIDUE, 2026-12-10; Hence DEC-623, GAP-550 (4)) · **BUILT** · unreleased
+
+**Context.** DEC-175's method rule reported a call of `set`, `push` and their kin through a module-level binding from inside a function, by name alone. A binding whose own method is named `set` and changes nothing was reported (a false positive). A module collection changed through a name the rule does not follow (`const m = cache; m.set(...)`, or `f(cache)` where `f` changes its argument) was not reported (a false negative).
+
+**Decision.**
+- **The receiver is read where it can be.** A call of `method` through a module binding is not reported when the binding's own `method` is a function that reads no `this` (or `super`): its body is judged where it is written. With a typed config, the checker reads the binding's type: an array, a tuple or a built-in collection (`Map`, `Set`, their weak kin, typed arrays) is a collection; a type whose `method` is declared, with a body that reads no `this`, in a source file (not a declaration file) is the binding's own. Without types (or where the type is `any` or `unknown`), the binding's `const` initializer is read: an object literal whose own `method` is a function reading no `this`. Anything else is reported as before.
+- **A module value handed on is reported** (`moduleAlias`): from inside a function, a reference to a module-level binding that holds a mutable value, given to a call, bound to a name, assigned, returned, put into an array or object, thrown, yielded or awaited (through a conditional, a logical operator or a TypeScript wrapper). A mutable value is an array or object literal or a `new` built-in collection not given to `Object.freeze`; typed, also a mutable array, tuple or collection type. Reading a member, iterating, spreading into a copy, comparing, and the reading built-ins (`JSON.stringify`, `Object.keys`/`values`/`entries`/`fromEntries`, `Array.isArray`/`from`/`of`, `structuredClone`, `String`, `Number`, `Boolean`, `new Map`, `new Set`) hand nothing on.
+- `effects.test.ts`'s valid case that returned a module object (`return [o, p, n]`) now returns its member (`o.a`): returning `o` hands it to a caller that can change it, which this rule now reports.
+
+**Rejected.** Following aliases through calls into other functions (a reachability analysis the rule does not have, Hence GAP-685 (1) (d)); exempting a binding whose type is `Readonly*` (the type says no write, the object is still mutable at run time); a declared type alone as proof of "changes nothing" (an interface's method has no body to read).
+
+**Consequences.** A module-level table a function passes to a helper is reported unless it is frozen or copied. Not seen still: a method of another name that changes its receiver, a value handed on at the top level, a member of a module binding handed on (`f(cache.rows)`), state held in another module.
+
+**Verified.** `addons/eslint/no-module-state-types.test.ts`, each case run typed and untyped: the own-method false positive valid, the alias and helper false negatives reported, a frozen table, a copy, a member read, iteration and the readers valid, an own method that reads `this` still reported, a real `Map`'s `set` still reported; typed only, a class instance's own method valid and a stated `Map` type behind a factory reported. On `5f3b31c` (its message ids stubbed so the file compiles) 10 of the 18 cases fail and the 8 controls pass.

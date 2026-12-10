@@ -53,6 +53,7 @@ export type {
     FuzzOptions,
     FuzzFunctionOptions,
     FuzzCaseReporter,
+    FuzzMethodCase,
     FuzzResult,
     FuzzFinding,
     FindingType,

@@ -496,7 +496,8 @@ ruleTester.run('no-module-state (ADN0513)', noModuleState, {
         inScope('const k = 1;\nexport class K { static readonly max = 3; }\nexport const f = () => k;\n'),
         // Initialisation at module level, and state local to a call.
         inScope(
-            'const o = {a: 1};\no.a = 2;\nexport const f = () => { const p = {a: 1}; p.a = 2; let n = 0; n++; return [o, p, n]; };\n',
+            // DEC-185: the function returns a member of `o`, not `o` itself, which would hand module state on.
+            'const o = {a: 1};\no.a = 2;\nexport const f = () => { const p = {a: 1}; p.a = 2; let n = 0; n++; return [o.a, p, n]; };\n',
         ),
         outOfScope('let n = 0;\nexport const f = () => n++;\n'),
         // A collection filled at module level, read inside a function, or local to a call (DEC-175).
