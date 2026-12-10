@@ -296,6 +296,146 @@ export function encodeError(error: unknown): {[key: string]: Json} {
 }
 
 /**
+ * The prototypes whose instances a fingerprint reads in full (DEC-166): their state is their own members and, for the
+ * built-in kinds below, an internal slot read through an intrinsic. Any other prototype (a class's, an object made with
+ * `Object.create(o)`, a promise's, a weak collection's) may hold state no reflection reads, or answer a clause through
+ * an inherited member the snapshot does not see.
+ */
+const TYPED_ARRAY_PROTOS = new Set<object>(
+    [
+        Int8Array,
+        Uint8Array,
+        Uint8ClampedArray,
+        Int16Array,
+        Uint16Array,
+        Int32Array,
+        Uint32Array,
+        Float32Array,
+        Float64Array,
+        BigInt64Array,
+        BigUint64Array,
+    ].map(c => c.prototype as object),
+);
+const ERROR_PROTOS = new Set<object>(ERROR_NAMES.keys());
+
+/** What a fingerprint found: its text, and why the value is only partly readable, when it is. */
+export interface Fingerprint {
+    readonly text: string;
+    /** Why some part of the value cannot be read without running its code, or is not read at all; absent when none. */
+    readonly blind?: string;
+}
+
+/**
+ * A value's fingerprint (DEC-166, Hence REVIEW-46 finding 3), for telling whether a clause changed it while the bands
+ * were checking it: wider than a snapshot. It reads every own member, enumerable or not, keyed by a string or a
+ * symbol, an array's named members as well as its indices, and each built-in's internal state through an intrinsic,
+ * running none of the value's code (a member is read by descriptor; an accessor is named, never run). What it cannot
+ * read it says in `blind`: a proxy, an accessor, a function (its closure), an object whose prototype is not a plain
+ * object's, an array's or a built-in data kind's (a class instance's private fields, an inherited member, a promise's
+ * state). A clause can change such a part unseen, so a band that judged it is only partly established.
+ *
+ * Not seen, and not said: a private field stamped onto a plain object by a class whose constructor returns that object
+ * (Hence GAP-428). No reflection reveals one.
+ */
+export function fingerprint(value: unknown, nameBag: BagNamer = () => undefined): Fingerprint {
+    const seen = new Map<object, number>();
+    let blind: string | undefined;
+    const notRead = (why: string): void => {
+        if (blind === undefined) blind = why;
+    };
+    const key = (k: string | symbol): string =>
+        typeof k === 'symbol' ? `@${JSON.stringify(k.description ?? '')}` : JSON.stringify(k);
+    const walk = (v: unknown): string => {
+        switch (typeof v) {
+            case 'undefined':
+                return 'u';
+            case 'boolean':
+                return v ? 't' : 'f';
+            case 'string':
+                return JSON.stringify(v);
+            case 'number':
+                return Object.is(v, -0) ? 'n-0' : `n${String(v)}`;
+            case 'bigint':
+                return `b${v.toString()}`;
+            case 'symbol':
+                return `s${JSON.stringify(v.description ?? '')}`;
+        }
+        if (v === null) return 'null';
+        const o = v as object;
+        if (types.isProxy(o)) {
+            notRead('a proxy: its members are answered by code');
+            return 'proxy';
+        }
+        if (typeof o === 'object' && isCapabilities(o)) return `bag${JSON.stringify(nameBag(o) ?? '')}`;
+        const back = seen.get(o);
+        if (back !== undefined) return `^${back}`;
+        seen.set(o, seen.size);
+        const proto = Object.getPrototypeOf(o) as object | null;
+        let inner = '';
+        if (typeof o === 'function') {
+            notRead('a function: what its closure holds is not read');
+            inner = 'fn';
+        } else if (Array.isArray(o)) {
+            if (proto !== Array.prototype) notRead('an array whose prototype is not Array.prototype');
+            inner = 'array';
+        } else if (types.isDate(o)) {
+            inner = `date${String(call(DATE_TIME, o))}`;
+            if (proto !== Date.prototype) notRead('a date whose prototype is not Date.prototype');
+        } else if (types.isMap(o)) {
+            inner = `map[${[...call(MAP_ENTRIES, o)].map(([k, x]) => `${walk(k)}=>${walk(x)}`).join(',')}]`;
+            if (proto !== Map.prototype) notRead('a map whose prototype is not Map.prototype');
+        } else if (types.isSet(o)) {
+            inner = `set[${[...call(SET_VALUES, o)].map(walk).join(',')}]`;
+            if (proto !== Set.prototype) notRead('a set whose prototype is not Set.prototype');
+        } else if (types.isTypedArray(o)) {
+            inner = `bytes${Buffer.from(new Uint8Array(call(TA_BUFFER, o), call(TA_OFFSET, o), call(TA_LENGTH, o))).toString('base64')}`;
+            if (proto === null || !TYPED_ARRAY_PROTOS.has(proto)) notRead('a typed array of an unknown kind');
+        } else if (types.isDataView(o)) {
+            inner = `view${Buffer.from(new Uint8Array(call(DV_BUFFER, o), call(DV_OFFSET, o), call(DV_LENGTH, o))).toString('base64')}`;
+            if (proto !== DataView.prototype)
+                notRead('a data view whose prototype is not DataView.prototype');
+        } else if (types.isAnyArrayBuffer(o)) {
+            inner = `buffer${Buffer.from(new Uint8Array(o)).toString('base64')}`;
+            if (proto !== ArrayBuffer.prototype)
+                notRead('a buffer whose prototype is not ArrayBuffer.prototype');
+        } else if (isError(o)) {
+            inner = 'error';
+            if (proto === null || !ERROR_PROTOS.has(proto))
+                notRead('an error of a class adorn does not know: its private fields are not read');
+        } else if (proto !== Object.prototype && proto !== null) {
+            notRead(
+                'an object whose prototype is not a plain object: private fields and inherited members are not read',
+            );
+            inner = 'instance';
+        } else inner = proto === null ? 'bare' : 'object';
+        const members: string[] = [];
+        // A typed array's elements are its bytes, read above; its index keys are not walked again.
+        const indexed = types.isTypedArray(o);
+        for (const k of Reflect.ownKeys(o)) {
+            if (indexed && typeof k === 'string' && /^(0|[1-9]\d*)$/.test(k)) continue;
+            const d = Object.getOwnPropertyDescriptor(o, k);
+            if (!d) continue;
+            const flags = `${d.enumerable ? 'e' : ''}${d.configurable ? 'c' : ''}`;
+            if ('value' in d) members.push(`${key(k)}:${flags}${d.writable ? 'w' : ''}=${walk(d.value)}`);
+            else {
+                notRead('an accessor: what it answers is not run');
+                members.push(`${key(k)}:${flags}${accessorKind(d)}`);
+            }
+        }
+        return `${inner}${Object.isExtensible(o) ? '' : '!'}{${members.join(',')}}`;
+    };
+    try {
+        const text = walk(value);
+        return blind === undefined ? {text} : {text, blind};
+    } catch (error) {
+        return {
+            text: `unreadable:${String(errorFacts(error).message)}`,
+            blind: 'a value that could not be read',
+        };
+    }
+}
+
+/**
  * The value a snapshot stands for, for the kinds a replay serves (strings, numbers, booleans, `undefined`, plain data).
  * A reference (`$bag`, `$function`, `$promise`) has no value to give back and is returned as written.
  */

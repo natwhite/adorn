@@ -31,7 +31,7 @@ import {AsyncLocalStorage} from 'async_hooks';
 import * as crypto from 'crypto';
 import {contractSnapshot} from '../../introspection';
 import type {BandOutcome, CallOutcome, CallRecorder, RecordedEffect} from '../../observe';
-import {canonical, encode, encodeError, type Json} from './encode';
+import {canonical, encode, encodeError, fingerprint, type Json} from './encode';
 
 /** The earlier format, whose calls carry no contract: read as not a record of this version (Hence DEC-411). */
 const RECORD_SCHEMA_0 = 'hence.adorn-record/0';
@@ -66,6 +66,24 @@ export const changedArgs = (call: number): string =>
     `call ${call}'s arguments changed after its call entry recorded them and before its body ran (a clause or a capture wrote them)`;
 export const changedResult = (call: number): string =>
     `call ${call}'s result changed after its bands began checking it (a clause wrote it), so the record's return is not the value they judged`;
+
+/**
+ * Why a band's verdict is only partly established (DEC-166, Hence REVIEW-46 finding 3), or `undefined`: the band
+ * judged a value part of which no fingerprint reads (a proxy, an accessor, a function, a class instance), so a clause
+ * could have changed that part unseen, and the record could not show what was judged. The params and requires bands
+ * judge the arguments; the returns and ensures bands judge the result, and the arguments (an `ensures` clause is
+ * handed both). A verdict so marked is written with `partly`, never as plainly held.
+ */
+export function partlyJudged(
+    band: string,
+    blind: {readonly args?: string; readonly result?: string},
+): string | undefined {
+    const args = blind.args !== undefined ? `the arguments hold ${blind.args}` : undefined;
+    if (band === 'params' || band === 'requires') return args;
+    if (band === 'returns' || band === 'ensures')
+        return blind.result !== undefined ? `the result holds ${blind.result}` : args;
+    return undefined;
+}
 
 /** The record format's name. */
 export const RECORD_SCHEMA = 'hence.adorn-record/1';
@@ -171,13 +189,19 @@ export function createRecorder(options: RecorderOptions = {}): Recorder {
     };
     const current = (): number | null => store.getStore() ?? null;
     const snapshot = (value: unknown): Json => encode(value, b => bagIds.get(b));
-    // What each open call's entry said of its arguments, and the result as the post bands were given it (DEC-163).
+    // What each open call's entry said of its arguments, and the result as the post bands were given it (DEC-163),
+    // as fingerprints, wider than a snapshot (DEC-166); and what of each the fingerprint could not read.
+    const fingerprintOf = (value: unknown) => fingerprint(value, b => bagIds.get(b));
     const entered = new Map<number, string>();
     const judged = new Map<number, string>();
+    const blinds = new Map<number, {args?: string; result?: string}>();
+    const settled = new Set<number>();
     return {
         enter(call) {
             const args = snapshot(call.args);
-            entered.set(call.callId, JSON.stringify(args));
+            const print = fingerprintOf(call.args);
+            entered.set(call.callId, print.text);
+            if (print.blind !== undefined) blinds.set(call.callId, {args: print.blind});
             add('call', {
                 call: call.callId,
                 parent: current(),
@@ -190,6 +214,7 @@ export function createRecorder(options: RecorderOptions = {}): Recorder {
             return store.run(callId, run);
         },
         band(callId, outcome: BandOutcome) {
+            const partly = partlyJudged(outcome.band, blinds.get(callId) ?? {});
             add('verdict', {
                 call: callId,
                 band: outcome.band,
@@ -197,6 +222,7 @@ export function createRecorder(options: RecorderOptions = {}): Recorder {
                 held: outcome.held,
                 ...(outcome.uses !== undefined ? {uses: outcome.uses} : {}),
                 ...(outcome.failed ? {failed: JSON.parse(JSON.stringify(outcome.failed)) as Json} : {}),
+                ...(partly !== undefined ? {partly} : {}),
             });
         },
         effect(callId, effect: RecordedEffect) {
@@ -210,20 +236,30 @@ export function createRecorder(options: RecorderOptions = {}): Recorder {
             });
         },
         checking(callId, what, value) {
-            const now = JSON.stringify(snapshot(value));
+            const print = fingerprintOf(value);
+            const now = print.text;
             if (what === 'result') {
                 judged.set(callId, now);
+                if (print.blind !== undefined)
+                    blinds.set(callId, {...blinds.get(callId), result: print.blind});
                 return;
             }
             if (entered.has(callId) && entered.get(callId) !== now) faults.push(changedArgs(callId));
         },
         settle(callId, outcome: CallOutcome) {
+            // A call ends once (DEC-165): a second outcome is a fault, and its entry is not taken.
+            if (settled.has(callId)) {
+                faults.push(`call ${callId} settled a second time`);
+                return;
+            }
+            settled.add(callId);
             entered.delete(callId);
+            blinds.delete(callId);
             const before = judged.get(callId);
             judged.delete(callId);
             if (outcome.outcome === 'returned') {
                 const value = snapshot(outcome.value);
-                if (before !== undefined && before !== JSON.stringify(value))
+                if (before !== undefined && before !== fingerprintOf(outcome.value).text)
                     faults.push(changedResult(callId));
                 add('return', {call: callId, value});
             } else add('throw', {call: callId, error: encodeError(outcome.error)});

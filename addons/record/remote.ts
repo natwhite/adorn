@@ -39,9 +39,16 @@ import type {
 import {capabilities} from '../../index';
 import type {BandOutcome, CallOutcome, CallRecorder, RecordedEffect} from '../../observe';
 import {guardProbing} from '../../observe';
-import {decode, encode, encodeError, freezeMembers, type Json} from './encode';
+import {decode, encode, encodeError, fingerprint, freezeMembers, type Json} from './encode';
 import {answeringRemote} from './probing';
-import {changedArgs, changedResult, contractDigest, type BagManifest, type Recorder} from './recorder';
+import {
+    changedArgs,
+    changedResult,
+    contractDigest,
+    partlyJudged,
+    type BagManifest,
+    type Recorder,
+} from './recorder';
 
 /** A world use asked for by the child. */
 export interface RemoteUse {
@@ -84,6 +91,8 @@ export type RemoteMessage =
           readonly held: boolean;
           readonly uses?: number;
           readonly failed?: Json;
+          /** Why the verdict is only partly established (DEC-166), when it is. */
+          readonly partly?: string;
       }
     | {
           readonly t: 'effect';
@@ -146,13 +155,17 @@ export function remoteRun(channel: RemoteChannel): RemoteRun {
     const ids = new WeakMap<object, string>();
     const name = (bag: object): string | undefined => ids.get(bag);
 
-    // What each open call's entry said of its arguments, and the result as the post bands were given it (DEC-163).
+    // What each open call's entry said of its arguments, and the result as the post bands were given it (DEC-163),
+    // as fingerprints, wider than a snapshot (DEC-166); and what of each the fingerprint could not read.
     const entered = new Map<number, string>();
     const judged = new Map<number, string>();
+    const blinds = new Map<number, {args?: string; result?: string}>();
     const recorder: CallRecorder = {
         enter(call) {
             const args = encode(call.args, name);
-            entered.set(call.callId, JSON.stringify(args));
+            const print = fingerprint(call.args, name);
+            entered.set(call.callId, print.text);
+            if (print.blind !== undefined) blinds.set(call.callId, {args: print.blind});
             channel.send({
                 t: 'enter',
                 call: call.callId,
@@ -163,15 +176,20 @@ export function remoteRun(channel: RemoteChannel): RemoteRun {
             });
         },
         checking(callId, what, value) {
-            const now = JSON.stringify(encode(value, name));
-            if (what === 'result') judged.set(callId, now);
-            else if (entered.has(callId) && entered.get(callId) !== now)
+            const print = fingerprint(value, name);
+            const now = print.text;
+            if (what === 'result') {
+                judged.set(callId, now);
+                if (print.blind !== undefined)
+                    blinds.set(callId, {...blinds.get(callId), result: print.blind});
+            } else if (entered.has(callId) && entered.get(callId) !== now)
                 channel.send({t: 'changed', call: callId, what: 'args'});
         },
         within(callId, run) {
             return store.run(callId, run);
         },
         band(callId, outcome: BandOutcome) {
+            const partly = partlyJudged(outcome.band, blinds.get(callId) ?? {});
             channel.send({
                 t: 'band',
                 call: callId,
@@ -180,6 +198,7 @@ export function remoteRun(channel: RemoteChannel): RemoteRun {
                 held: outcome.held,
                 ...(outcome.uses !== undefined ? {uses: outcome.uses} : {}),
                 ...(outcome.failed ? {failed: JSON.parse(JSON.stringify(outcome.failed)) as Json} : {}),
+                ...(partly !== undefined ? {partly} : {}),
             });
         },
         effect(callId, effect: RecordedEffect) {
@@ -196,11 +215,12 @@ export function remoteRun(channel: RemoteChannel): RemoteRun {
         },
         settle(callId, outcome: CallOutcome) {
             entered.delete(callId);
+            blinds.delete(callId);
             const before = judged.get(callId);
             judged.delete(callId);
             if (outcome.outcome === 'returned') {
                 const value = encode(outcome.value, name);
-                if (before !== undefined && before !== JSON.stringify(value))
+                if (before !== undefined && before !== fingerprint(outcome.value, name).text)
                     channel.send({t: 'changed', call: callId, what: 'result'});
                 channel.send({t: 'settle', call: callId, outcome: 'returned', value});
             } else
@@ -355,6 +375,7 @@ export function serveRemote(target: {
 }): RemoteHost {
     const {recorder, bags} = target;
     const entered = new Set<number>();
+    const settled = new Set<number>();
     let end: {exitCode: number; error?: Error} | undefined;
     const refuse = (why: string): RemoteAnswer => {
         recorder.fault(`the run's process sent ${why}`);
@@ -371,9 +392,25 @@ export function serveRemote(target: {
     // reaches the host once, as the inner call's; a use counted by a frame and refused by an enclosing frame's guard
     // never reaches the host, and is reported as the enclosing call's. So a band may claim at most the uses performed
     // in its subtree, plus those refused there or by an enclosing call; a band claiming more says a use happened that
-    // the host never performed, which is a fault. Fewer is not: a use the code made with a bag its frame did not guard
-    // reaches the host but is no frame's to count.
+    // the host never performed, which is a fault. Fewer is a fault too (DEC-167, Hence REVIEW-46 finding 4): a program use
+    // the host performed in a call's subtree passed through no bag that call's frame guarded (a bag held in a closure or
+    // a module variable), so a band claiming fewer says the call made fewer uses than it did. Every bag reaches an honest
+    // step as an argument, and its frame counts each use made through it, in the step or a call inside it. The lower
+    // bound is checked when the band arrives and again when the run ends, for a use made after the band.
     const parents = new Map<number, number | null>();
+    const claimed = new Map<number, number>();
+    const underclaimed = new Set<number>();
+    const checkClaim = (call: number, when: string): void => {
+        const made = performed.get(call) ?? 0;
+        const said = claimed.get(call);
+        if (said === undefined || made <= said || underclaimed.has(call)) return;
+        underclaimed.add(call);
+        recorder.fault(
+            `the run's process said call ${call} made ${said} world use${said === 1 ? '' : 's'} in its effects band, but ` +
+                `the host performed ${made} for it or a call inside it${when}: a use through a bag its frame did not guard ` +
+                '(one held in a closure or a module variable, not passed as an argument)',
+        );
+    };
     const performed = new Map<number, number>();
     const refusedWithin = new Map<number, number>();
     const refusedAt = new Map<number, number>();
@@ -479,6 +516,8 @@ export function serveRemote(target: {
                         return drop('a verdict without its call, band, clauses or outcome');
                     if (m.uses !== undefined && !isInt(m.uses))
                         return drop('a verdict whose uses are not a count');
+                    if (m.partly !== undefined && !isText(m.partly))
+                        return drop('a verdict whose partly mark is not text');
                     recorder.append('verdict', {
                         call: m.call,
                         band: m.band,
@@ -486,7 +525,12 @@ export function serveRemote(target: {
                         held: m.held,
                         ...(m.uses !== undefined ? {uses: m.uses} : {}),
                         ...(m.failed !== undefined ? {failed: m.failed as Json} : {}),
+                        ...(m.partly !== undefined ? {partly: m.partly} : {}),
                     });
+                    if (m.band === 'effects' && isInt(m.uses)) {
+                        claimed.set(m.call, Math.max(claimed.get(m.call) ?? 0, m.uses));
+                        checkClaim(m.call, '');
+                    }
                     if (isInt(m.uses) && m.uses > usesAllowed(m.call)) {
                         recorder.fault(
                             `the run's process said call ${m.call} made ${m.uses} world use${m.uses === 1 ? '' : 's'} ` +
@@ -523,6 +567,11 @@ export function serveRemote(target: {
                     return undefined;
                 case 'settle':
                     if (!known(m.call)) return drop('an outcome for a call it never entered');
+                    // A call ends once (DEC-165, Hence REVIEW-46 finding 2): a second return or throw says the record's
+                    // outcome is not the one the caller received, so it is a fault and the entry is not taken.
+                    if (settled.has(m.call))
+                        return drop(`a second outcome for call ${m.call}, which had settled`);
+                    settled.add(m.call);
                     if (m.outcome === 'returned')
                         recorder.append('return', {call: m.call, value: (m.value ?? null) as Json});
                     else if (m.outcome === 'threw' && isFacts(m.error))
@@ -531,6 +580,7 @@ export function serveRemote(target: {
                     return undefined;
                 case 'end':
                     if (!isInt(m.exitCode)) return drop('an end without an exit code');
+                    for (const call of claimed.keys()) checkClaim(call, ', counting the uses after its band');
                     end = {
                         exitCode: m.exitCode,
                         ...(m.error !== undefined

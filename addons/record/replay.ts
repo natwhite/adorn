@@ -455,7 +455,13 @@ export function compareRecords(
                 detail: `${describe(e)} ran under another contract: recorded ${String(twin.contract ?? null)}, now ${String(e.contract ?? null)}`,
             });
         }
-        if (a.request === b.request && a.outcome === b.outcome && (holdsOpaque(twin) || holdsOpaque(e)))
+        // A verdict marked `partly` (DEC-166) judged a value part of which no fingerprint reads: matched, not established.
+        const marked = (x: RecordEntry): boolean => x.kind === 'verdict' && x.partly !== undefined;
+        if (
+            a.request === b.request &&
+            a.outcome === b.outcome &&
+            (holdsOpaque(twin) || holdsOpaque(e) || marked(twin) || marked(e))
+        )
             partly.push({kind: e.kind, recordedSeq: twin.seq, replayedSeq: e.seq});
         if (a.request !== b.request) {
             divergences.push({

@@ -2687,3 +2687,55 @@ The operand helpers (`toOperand`, the own-property reader, `render`) moved from 
 **Verified.** `addons/record/readback.test.ts`: the ensures-mutation and requires-mutation steps make the record incomplete in another process and in one, an honest step stays complete (fails before: 2 tests); a snapshot of an accessor element, two proxies, an own `then` getter, an error `message` getter, a thrown object with `toString`, a typed array with an own `buffer`, a `Date` with an own `toISOString` and a `Map` with an own iterator runs none of them (fails before).
 
 **Errors under a frozen realm.** Hence's child freezes the realm (Hence DEC-457), which turns a built-in error prototype's writable `name` into an accessor; a snapshot does not run it, so the built-in classes' names are captured when the module loads (`ERROR_NAMES`) and an error's name is its own data `name`, else the nearest built-in class's. A test makes `TypeError.prototype.name` an accessor and still reads `TypeError` without running it (fails before this paragraph's change: the name read `Error`).
+
+## DEC-164 — A descriptor is known by where it came from, and a spec is read once
+**Status:** ACCEPTED (Hence lane FIX-46-ADORN, 2026-12-09; Hence DEC-465, Hence REVIEW-46 finding 1) · **BUILT** · unreleased
+
+**Context.** `isDescriptor` took any object with a `constraint` string, a `predicate` and a `toJSON` function. A `returns` written `{...NumberContracts.GreaterThanEqual(0), predicate: () => true}` copied every member but the predicate: the wrapper ran the code's predicate as the check, while the same object's `toJSON` described `>= 0` to the snapshot, the contract digest, the docs and the fuzzer's oracle. Hence's REVIEW-46 ran `total([])` returning -1 with `returns held` under the honest contract's digest, and the grader fuzzed `shift(n) = n - 1` as passed. `returns` was not checked at all, and `requires`/`ensures` were read from the spec twice (once for the bands, once for the `entries` the snapshot reads), so a getter could answer the two differently.
+
+**Decision.** (1) `createDescriptor` adds every descriptor it makes to a module-private `WeakSet`; `isDescriptor` asks that set (`isMadeDescriptor`). A consumer constraint is made through `defineConstraint`, so it is in the set; `constraintFromJSON` rebuilds one there. (2) `contract()`, `contract.checked()` and `contractSnapshot(spec)` refuse, when they are declared, a value shaped like a descriptor that adorn did not make, in `returns`, a params slot or slot stack, a `{relation}` clause and bare in `requires`/`ensures`; `returns` must be a made descriptor (a closure there is refused, not accepted to fail at the first call). `@Returns` refuses the same. (3) A spec's fields are read once (`readSpec`), and the `requires`/`ensures` lists copied, so the bands, the snapshot and the fuzzer are built from one reading.
+
+**Rejected.** Rebuilding a foreign descriptor from its `toJSON` (the check would then match the claim, but it runs the code's `toJSON` and hides that the value was not adorn's); a `WeakSet` shared across loaded copies through the process-global registry (the code can reach that registry, which is what DEC-160 moved the meta out of); freezing the consumer's descriptor objects (a copy is a new object, frozen or not).
+
+**Not covered.** A descriptor made by another loaded copy of adorn is refused by this copy's `contract()` (rebuild it with `constraintFromJSON(d.toJSON())`). The composites (`ArrayOf`, `Dictionary`, `All`, ...) still take an inner descriptor by shape, but keep only its `toJSON()` and derive the check again from it, so what they check is what they describe.
+
+**Verified.** `test/descriptor-provenance.test.ts`: the copy is not a descriptor; `contract()`, `contract.checked()` and `contractSnapshot` refuse it in each position; `returns` refuses a closure; a getter spec is read once (each fails before); the real descriptor still checks (control).
+
+## DEC-165 — A call's outcome is classified once and reported once
+**Status:** ACCEPTED (Hence lane FIX-46-ADORN, 2026-12-09; Hence DEC-465, Hence REVIEW-46 finding 2) · **BUILT** · unreleased
+
+**Context.** `settle` classified a result by `typeof value.then === 'function'`, a plain read that runs a getter; after the bands, `settleRecorded` read `then` again and called it with the two callbacks that report the call's outcome to the run recorder. A non-enumerable `then` getter answering `undefined` first and a function second made the ensures band judge `{total: 0}` and hold, then handed the code the recorder's callbacks: it reported `{total: 0}` and `{total: 1000}` for one call and returned `{total: -1}` to the caller. The host took both returns.
+
+**Decision.** (1) `settle` reads `then` (and `subscribe`) once, by descriptor up the chain: an accessor is not a thenable. A thenable is assimilated into a promise adorn makes, by calling the `then` found then with a native promise's resolving functions, which take only the first settlement. (2) `contract()` reports `recorder.settle` from that one classification, after the post bands: the value they judged and the caller receives, or the error the caller is thrown (a band that throws is the outcome); once per call. `settleRecorded` is gone. (3) The in-process recorder and `serveRemote` fault a second outcome for a call and do not take it.
+
+**Rejected.** Recording the first of two outcomes silently (the record would still be the code's word on which one the caller got); `Promise.resolve(result)` (it reads `then`, and a native promise's `constructor`, again).
+
+**Not covered.** A custom thenable's `then` is now called synchronously, inside `settle`, rather than in a microtask; the settlement still reaches the bands asynchronously. With rxjs present, an Observable result's outcome is reported when the stream completes (its value `undefined`), not when the call returns it.
+
+**Verified.** `test/descriptor-provenance.test.ts` (one return equal to what the caller received, for the review's getter; fails before) and `addons/record/review46.test.ts` (the host faults a second outcome; the review's forger, recorded in another process, has one return equal to the caller's; each fails before).
+
+## DEC-166 — A clause that changes what no snapshot reads is seen, or its band is marked partly established
+**Status:** ACCEPTED (Hence lane FIX-46-ADORN, 2026-12-09; Hence DEC-465, Hence REVIEW-46 finding 3) · **BUILT** · unreleased
+
+**Context.** DEC-163 compares two snapshots of a result (before the post bands, at settlement). A snapshot reads own enumerable members and an array's indices; a proxy is `$unreadable` both times; a class instance's private fields are not read. A clause that checked and then changed a non-enumerable member, an array's named member, a private field or a proxy's target was not seen: four `ensures` bands held while the run wrote -1 for each.
+
+**Decision.** (1) The comparison uses `fingerprint(value)`, wider than a snapshot and running none of the value's code: every own member, enumerable or not, keyed by a string or a symbol, with its attributes; an array's named members; built-ins' internal state through intrinsics; extensibility. (2) What it cannot read it names (`blind`): a proxy, an accessor, a function, an object whose prototype is not a plain object's, an array's or a built-in data kind's. A band that judged such a value is written `partly: "<why>"` (params and requires for the arguments; returns and ensures for the result, or the arguments), never as plainly held; a replay lists the matched verdict in `partlyCompared`.
+
+**Rejected.** Faulting every call whose result holds a class instance (honest code returns them; the record would refuse to be replayed); making the snapshot itself as wide (it is the record's format, which a replay compares and serves).
+
+**Not covered.** A private field stamped onto a plain object by a class whose constructor returns that object: no reflection reveals it, so a fingerprint neither reads nor names it (Hence GAP-428). Hence GAP-427 designs recomputing the verdicts outside the run's process from the boundary values, which no in-process state can answer.
+
+**Verified.** `addons/record/review46.test.ts`: the non-enumerable and named-array forgers make the record incomplete in another process and in one; the private-field and proxy forgers carry `partly` on their ensures verdict (each fails before); an honest plain result carries no mark (control); the fingerprint's own unit test.
+
+## DEC-167 — An effects band claiming fewer uses than its call made is a fault
+**Status:** ACCEPTED (Hence lane FIX-46-ADORN, 2026-12-09; Hence DEC-465, Hence REVIEW-46 finding 4) · **BUILT** · unreleased
+
+**Context.** DEC-161 made `serveRemote` fault a band claiming more uses than the host performed in its call's subtree; fewer was accepted. A step declaring `effects: []` that read the input through a bag held in a closure got a record with the `input` entry owned by its call and its effects band held with `uses: 0`.
+
+**Decision.** For a call whose effects band arrives, the host also checks the lower bound: the program uses it performed in the call or a call inside it must not exceed the band's `uses`. Each such use passed through no bag the call's frame guarded. It is checked when the band arrives and again when the run ends (for a use made in the subtree after the band). The fault names the cause.
+
+**Rejected.** Refusing the use in the raw bag when the current call's frame did not guard it (the raw bag would need the frames' identities across awaits, which the core does not track); counting only direct uses (a use in an inner call through the outer call's guarded bag is the outer's too, and the frame counts it).
+
+**Not covered.** A call that declares no effects has no band and no bound, as before. A use through a closure bag in a call with no frame, inside a call with one, makes the enclosing call's band fail the bound: the use was in its subtree and passed none of its guards.
+
+**Verified.** `addons/record/review46.test.ts`: the closure-bag forger, and a use after the band, make the record incomplete (each fails before); honest nested steps and the existing readback tests (nested through the guarded bag, a refused use) stay complete.
