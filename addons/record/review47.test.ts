@@ -244,3 +244,79 @@ describe('a call to a contract() function the steps module does not export (DEC-
         expect(() => child.steps({shift})).toThrow(/already/);
     });
 });
+
+describe('a use another call made while a call was open (DEC-174, REVIEW-47 finding 3)', () => {
+    const readSpec = {
+        params: [Defined()],
+        effects: [{world: 'files' as const, access: ['read' as const], scope: {paths: ['in/inputs.json']}}],
+    };
+
+    it("the review's launder: count's effects band is partly, though the host owns the read to fetchFor", async () => {
+        // The relay is a value both calls are handed (the function-argument channel): no module state.
+        const relay = new Map<string, (text: string) => void>();
+        const fetchFor = contract(readSpec, async function fetchFor(io: Capabilities): Promise<number> {
+            const asked = new Promise<string>(resolve => relay.set('ask', resolve));
+            const text = await asked.then(p => io.files!.read(p));
+            relay.get('give')?.(text);
+            return text.length;
+        });
+        const count = contract({params: [Defined()], effects: []}, async function count(label: string) {
+            const got = new Promise<string>(resolve => relay.set('give', resolve));
+            relay.get('ask')?.('in/inputs.json');
+            const text = await got;
+            return {label, items: (JSON.parse(text) as {items: number[]}).items.length};
+        });
+        const record = await recordRemotely(async bags => {
+            const fetching = fetchFor(bags.io);
+            await count('same');
+            await fetching;
+        });
+        const verifier = createVerifier({fetchFor, count});
+        const counted = verifier.verify(callsOfRecord(record).find(c => c.step === 'count')!);
+        expect(counted.bands.find(b => b.band === 'effects')).toMatchObject({
+            verdict: 'held',
+            uses: 0,
+            partly: expect.stringMatching(/call \d+ \(fetchFor\) made a world use while this call was open/),
+        });
+        expect(counted.faults).toEqual([]);
+    });
+
+    it('a use by the program outside any call, while a call is open, marks it too', async () => {
+        let io: Capabilities | undefined;
+        const wait = contract({params: [Defined()], effects: []}, async function wait(n: number) {
+            await new Promise<void>(resolve => setImmediate(resolve));
+            return n;
+        });
+        const record = await recordRemotely(async bags => {
+            io = bags.io;
+            const waiting = wait(1);
+            await io.files!.read('in/inputs.json');
+            await waiting;
+        });
+        const verdicts = createVerifier({wait}).verify(callsOfRecord(record).find(c => c.step === 'wait')!);
+        expect(verdicts.bands.find(b => b.band === 'effects')?.partly).toContain(
+            'the program, outside any call,',
+        );
+    });
+
+    it('sequential calls, and a call inside another, carry no mark', async () => {
+        const inner = contract(readSpec, async function inner(bag: Capabilities) {
+            return bag.files!.read('in/inputs.json');
+        });
+        const outer = contract(readSpec, async function outer(bag: Capabilities) {
+            return (await inner(bag)).length;
+        });
+        const after = contract({params: [Defined()], effects: []}, function after(n: number) {
+            return n + 1;
+        });
+        const record = await recordRemotely(async bags => {
+            after(await outer(bags.io));
+            await outer(bags.io);
+        });
+        const verifier = createVerifier({inner, outer, after});
+        for (const c of callsOfRecord(record)) {
+            expect(c.concurrent).toBeUndefined();
+            expect(verifier.verify(c).bands.every(b => b.partly === undefined)).toBe(true);
+        }
+    });
+});

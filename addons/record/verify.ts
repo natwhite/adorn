@@ -101,6 +101,11 @@ export interface RecordedCall {
     readonly refusedAbove?: number;
     /** How many outcomes the record holds for the call (a call ends once, DEC-165). */
     readonly outcomes?: number;
+    /**
+     * Why the call's effects band is only partly established because of what ran beside it (DEC-174): another call, or
+     * the program outside any call, made a world use while this call was open. Absent when nothing did.
+     */
+    readonly concurrent?: string;
 }
 
 /** Every band of one call, judged again, and what disagrees with the child's claims. */
@@ -378,12 +383,18 @@ export function createVerifier(steps: Readonly<Record<string, VerifierSource>>):
                       ? 'matches'
                       : 'differs';
             const unfrozen = unfrozenAfter(call);
+            const mark = (b: VerifiedBand, why: string): VerifiedBand => ({
+                ...b,
+                partly: b.partly !== undefined ? `${b.partly}; ${why}` : why,
+            });
             const bands = judgeBands(held.step, valuesOf(call)).map(b =>
-                unfrozen !== undefined &&
-                (b.band === 'returns' || b.band === 'ensures') &&
-                b.verdict !== 'unknown'
-                    ? {...b, partly: b.partly !== undefined ? `${b.partly}; ${unfrozen}` : unfrozen}
-                    : b,
+                b.verdict === 'unknown'
+                    ? b
+                    : unfrozen !== undefined && (b.band === 'returns' || b.band === 'ensures')
+                      ? mark(b, unfrozen)
+                      : call.concurrent !== undefined && b.band === 'effects'
+                        ? mark(b, call.concurrent)
+                        : b,
             );
             const faults = compare(call, bands);
             if (contract === 'differs')
@@ -445,6 +456,54 @@ function hostUses(entries: ReadonlyArray<RecordEntry>): Map<number, HostUse[]> {
             list.push(end !== undefined && done > end ? {...use, unfinished: true} : use);
             out.set(at, list);
         }
+    }
+    return out;
+}
+
+/**
+ * Why each call's effects band is only partly established by what ran beside it (DEC-174, Hence REVIEW-47 finding 3).
+ * A use is owned by the call whose asynchronous context asked for it, which is where its reaction was registered, not
+ * what caused it: a call can have a use made for it inside another open call, through a function or a promise that
+ * call left for it, and the host's log puts the use there. Causation is not in the record, so a call that was open
+ * (between its call entry and its outcome) while a use was made by any call that is not the call itself or a call
+ * inside it — an enclosing call, a call beside it, or the program outside any call — has its effects band marked
+ * `partly`. Honest concurrent code loses the plain `held` too, which is what the record can say of it.
+ */
+function concurrentUses(entries: ReadonlyArray<RecordEntry>): Map<number, string> {
+    const parents = new Map<number, number | null>();
+    const steps = new Map<number, string>();
+    const opened = new Map<number, number>();
+    const closed = new Map<number, number>();
+    const uses: Array<{seq: number; call: number | null}> = [];
+    for (const e of entries) {
+        const id = e.call;
+        if (e.kind === 'call' && typeof id === 'number') {
+            parents.set(id, typeof e.parent === 'number' ? e.parent : null);
+            steps.set(id, String(e.step));
+            opened.set(id, e.seq);
+        } else if ((e.kind === 'return' || e.kind === 'throw') && typeof id === 'number' && !closed.has(id))
+            closed.set(id, e.seq);
+        else if (e.kind === 'world.probe' ? e.origin === 'program' : USE_KINDS.has(e.kind))
+            uses.push({seq: e.seq, call: typeof id === 'number' ? id : null});
+    }
+    const inside = (call: number | null, outer: number): boolean => {
+        for (let at = call; at !== null && at !== undefined; at = parents.get(at) ?? null)
+            if (at === outer) return true;
+        return false;
+    };
+    const out = new Map<number, string>();
+    for (const [id, start] of opened) {
+        const end = closed.get(id) ?? Infinity;
+        const other = uses.find(u => u.seq > start && u.seq < end && !inside(u.call, id));
+        if (!other) continue;
+        const who =
+            other.call === null
+                ? 'the program, outside any call,'
+                : `call ${other.call} (${steps.get(other.call) ?? '?'})`;
+        out.set(
+            id,
+            `${who} made a world use while this call was open: a use is owned by the asynchronous context that asked for it, so one made for this call there is not counted in its band`,
+        );
     }
     return out;
 }
@@ -520,6 +579,7 @@ function asHostUse(
  */
 export function callsOfRecord(entries: ReadonlyArray<RecordEntry>): RecordedCall[] {
     const uses = hostUses(entries);
+    const concurrent = concurrentUses(entries);
     const calls = new Map<
         number,
         {
@@ -596,6 +656,7 @@ export function callsOfRecord(entries: ReadonlyArray<RecordEntry>): RecordedCall
         refused: c.refused,
         refusedAbove: above(id),
         outcomes: c.outcomes,
+        ...(concurrent.has(id) ? {concurrent: concurrent.get(id)} : {}),
     }));
 }
 

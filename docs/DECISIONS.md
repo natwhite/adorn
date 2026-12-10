@@ -2834,3 +2834,17 @@ The operand helpers (`toOperand`, the own-property reader, `render`) moved from 
 **Not established.** The mark is the child's word, as every `contract()` report is (DEC-168): code that reached the recorder could send `exported: true`; Hence's lint gate keeps code from it. A call made while the steps' module itself loads, before `steps` is given, is not checked. A module that tells whether it was loaded by the run or by the grader (Hence REVIEW-47's import-order variant) exports a different function in each, and each is the export there: this check does not see it (Hence closes the import order instead, Hence DEC-551).
 
 **Verified.** `addons/record/review47.test.ts`: the twin is a fault once the steps were given; the export itself is complete; `steps` is given once.
+## DEC-174 — A call open while another call made a world use has its effects band only partly established
+**Status:** ACCEPTED (Hence lane FIX-47, 2026-12-09; Hence DEC-552, REVIEW-47 finding 3) · **BUILT** · unreleased
+
+**Context.** A world use is owned by the call current in the run's process when it was asked for: the `AsyncLocalStorage` store, which a promise reaction takes from where it was registered, not from what caused it. A call declaring `effects: []` can have a read made for it, while it waits, by a reaction another open call registered (through a module-level map, or a function or promise it is handed): the host's log puts the use under the other call, whose band permits it, and the verifier (judging effects from that log, DEC-169) agrees with the child that the first call made no use. Causation is not observable in the record.
+
+**Decision.** `callsOfRecord` gives each call whose interval (its call entry to its first outcome) holds a program world use owned by any call that is not the call itself or a call inside it — an enclosing call, a call beside it, or the program outside any call — a `concurrent` reason, and the verifier marks that call's effects band `partly` with it (a verdict of `unknown` is left as it is). Guard probes are not uses. The verdict itself is unchanged: `held` stays `held`, marked.
+
+**Rejected.** Hence REVIEW-47 proposed leaving out the call's ancestors; an enclosing call's context can carry a use for the inner call just as a sibling's can (a function the enclosing call hands it), and so can the program outside any call, so they are counted (stricter than the proposal). Failing the band (the use may be honest concurrency, which is not a broken contract); attributing a use to every open call (the uses a band counts are the frame's, DEC-167, and a count would then be a fault for honest code).
+
+**Consequences.** Honest concurrent code (two calls awaited together, a step running while the program reads) loses the plain `held` on its effects bands: what the record can say of it is partly established. Sequential calls and calls nested in the one that waits for them carry no mark.
+
+**Not established.** `partly` is reported, not consumed: a reader that ignores it reads a held band (Hence GAP-428 (2)). Uses made between calls by code that owns no call and that a call caused after it settled are not this check's (the host's end-of-run claim check, DEC-167, covers a call's own subtree).
+
+**Verified.** `addons/record/review47.test.ts`: Hence REVIEW-47's launder with the relay handed to both calls (no module state) marks `count`'s band, which still says 0 uses; a use by the program outside any call marks the open call; sequential and nested calls carry no mark. The first two fail with the reason taken out.
