@@ -20,6 +20,21 @@
 const BAG_BRAND = Symbol.for('adorn.effects.bag.v1');
 const isCapabilities = (o: object): boolean => Object.getOwnPropertyDescriptor(o, BAG_BRAND)?.value === true;
 
+/**
+ * Freeze each member object of a bag the record addon makes, and each of its operations (DEC-161, Hence REVIEW-45
+ * finding 3). `capabilities()` freezes the bag, not its members, and a member is the code's to hold: a `files` whose
+ * `read` the code had replaced would answer the guard's own probe and the step's read without asking the host, so
+ * the record would say a use held that never happened. Returns `out`.
+ */
+export function freezeMembers<T extends Record<string, unknown>>(out: T): T {
+    for (const member of Object.values(out)) {
+        if (!member || typeof member !== 'object') continue;
+        for (const op of Object.values(member)) if (typeof op === 'function') Object.freeze(op);
+        Object.freeze(member);
+    }
+    return out;
+}
+
 /** A JSON value. */
 export type Json = null | boolean | number | string | Json[] | {[key: string]: Json};
 

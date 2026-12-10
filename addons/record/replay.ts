@@ -48,7 +48,7 @@ import type {
 import {capabilities} from '../../index';
 import {getCallRecorder, setCallRecorder} from '../../observe';
 import {recordingCapabilities} from './bag';
-import {canonical, decode, holdsOpaque, type Json} from './encode';
+import {canonical, decode, freezeMembers, holdsOpaque, type Json} from './encode';
 import {probingNow} from './probing';
 import {
     createRecorder,
@@ -310,7 +310,7 @@ function servingBag(manifest: BagManifest, session: ReplaySession, owner: () => 
                 );
         }
     }
-    return capabilities(out as Capabilities);
+    return capabilities(freezeMembers(out) as Capabilities); // members frozen too (DEC-161)
 }
 
 /** The fields of an entry its payload is compared on, by kind. */

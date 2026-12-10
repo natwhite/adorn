@@ -275,8 +275,8 @@ export type ContractVerdict<R = unknown> =
     | {readonly ok: false; readonly band: 'body'; readonly error: unknown; readonly durationMs: number};
 
 /**
- * The metadata a {@link contract} wrapper carries about itself, hung off the returned function under
- * {@link CONTRACT_META} so the spec is no longer closure-captured and unreadable (voice-agent L19). It
+ * The metadata a {@link contract} wrapper carries about itself, kept in a private store keyed by the returned function
+ * ({@link CONTRACT_META}, DEC-160) so the spec is no longer closure-captured and unreadable (voice-agent L19). It
  * makes a functional contract introspectable by exactly the parties the decorator path exposes a class
  * to: `contractSpecOf(fn)` recovers what a function *promises*, and the fuzzer (`@adorn/test`) reads the
  * raw target plus the normalised precondition/postcondition bands so it can fuzz a `contract()` function
@@ -421,17 +421,47 @@ function composeMeta(outer: ContractMeta, inner: ContractMeta): ContractMeta {
     return composed;
 }
 
-/** Where {@link ContractMeta} is hung on a wrapper — a non-enumerable symbol, so it never shows up as data. */
-const CONTRACT_META = Symbol('adorn.contract.meta');
+/**
+ * Where {@link ContractMeta} is kept: a module-private store keyed by the wrapper (DEC-160, Hence REVIEW-45 findings 1
+ * and 2). It used to be a configurable property of the wrapper, which the code that made the wrapper could find with
+ * `Object.getOwnPropertySymbols` and rewrite: a `returns` list spliced after the first call, a `target` swapped for a
+ * decoy the fuzzer then ran. A `WeakMap` no code outside this module can reach holds it instead, and every entry is
+ * frozen through (`freezeMeta`), so what the fuzzer, a snapshot, the docs and a record's contract digest read is what
+ * the wrapper enforces, from `contract()` on.
+ */
+const CONTRACT_META = new WeakMap<object, ContractMeta>();
+
+/**
+ * Freeze a meta through every level Adorn made (DEC-160): the meta, its band lists and each clause in them, the
+ * `entries` lists (copies of the spec's, so the caller's own arrays stay theirs), the signature, the slots and effects.
+ * A descriptor is already frozen (`createDescriptor`); a consumer's predicate function and the `spec` object as written
+ * are the consumer's and are not frozen (nothing that checks or describes the contract reads them after this).
+ */
+function freezeMeta(meta: ContractMeta): ContractMeta {
+    const clauses = <T extends object>(list: ReadonlyArray<T>): ReadonlyArray<T> =>
+        Object.freeze(list.map(c => (c && typeof c === 'object' ? Object.freeze(c) : c)));
+    return Object.freeze({
+        ...meta,
+        pres: clauses(meta.pres),
+        posts: clauses(meta.posts),
+        slots: Object.freeze([...meta.slots]),
+        signature: Object.freeze({...meta.signature}),
+        returns: Object.freeze([...meta.returns]),
+        entries: Object.freeze({
+            requires: Object.freeze([...meta.entries.requires]),
+            ensures: Object.freeze([...meta.entries.ensures]),
+        }),
+        ...(meta.effects ? {effects: Object.freeze([...meta.effects])} : {}),
+    });
+}
 
 /**
  * Recover the full {@link ContractMeta} of a {@link contract} wrapper, or `undefined` for any other value.
- * Package-internal (the raw `target` is not something a downstream consumer needs); the fuzzer reads it.
+ * Package-internal (the raw `target` is not something a downstream consumer needs); the fuzzer reads it. The meta is
+ * frozen through, and is the one the wrapper enforces (DEC-160).
  */
 export function contractMetaOf(fn: unknown): ContractMeta | undefined {
-    return typeof fn === 'function'
-        ? ((fn as unknown as Record<symbol, unknown>)[CONTRACT_META] as ContractMeta | undefined)
-        : undefined;
+    return typeof fn === 'function' ? CONTRACT_META.get(fn) : undefined;
 }
 
 /**
@@ -455,6 +485,24 @@ export function contractMetaOfSpec(spec: ContractSpec, where: string): ContractM
     return {
         spec,
         target: () => undefined,
+        pres,
+        posts,
+        slots,
+        signature: {max, extraArgs},
+        returns: spec.returns ? [spec.returns] : [],
+        entries: {requires: spec.requires ?? [], ensures: spec.ensures ?? []},
+        ...(effects ? {effects} : {}),
+    };
+}
+
+/** The meta of `contract(spec, fn)` before it is composed with an inner contract's and frozen. */
+function declareOwn(spec: ContractSpec, fn: AnyFn): ContractMeta {
+    const pres = (spec.requires || []).map(toPrecondition);
+    const posts = (spec.ensures || []).map(toPostcondition);
+    const {slots, max, extraArgs, effects} = declare(spec, fn, 'contract()', pres, posts);
+    return {
+        spec,
+        target: fn,
         pres,
         posts,
         slots,
@@ -1067,11 +1115,10 @@ function evaluateToVerdict<R>(
  * below (this impl plus its `.checked` twin).
  */
 function contractImpl<F extends AnyFn>(spec: ContractSpec, fn: F): F {
-    const pres = (spec.requires || []).map(toPrecondition);
-    const posts = (spec.ensures || []).map(toPostcondition);
-    const declared = declare(spec, fn, 'contract()', pres, posts);
-    const {slots, max, extraArgs, effects} = declared;
-    const returns: ReadonlyArray<AnyDescriptor> = spec.returns ? [spec.returns] : [];
+    // The bands the wrapper enforces are the frozen lists its meta holds (DEC-160): one set of objects, out of reach.
+    const own = freezeMeta(declareOwn(spec, fn));
+    const {pres, posts, slots, returns, effects} = own;
+    const {max, extraArgs} = own.signature;
     const observe = spec.observe;
     const observation = observe ? makeObservation(observe, fn) : undefined;
 
@@ -1320,27 +1367,11 @@ function contractImpl<F extends AnyFn>(spec: ContractSpec, fn: F): F {
     // spec is no longer closure-captured and unreadable.
     Object.defineProperty(wrapped, 'name', {value: fn.name, configurable: true});
     Object.defineProperty(wrapped, 'length', {value: fn.length, configurable: true});
-    const own: ContractMeta = {
-        spec,
-        target: fn,
-        pres,
-        posts,
-        slots,
-        signature: {max, extraArgs},
-        returns,
-        entries: {requires: spec.requires ?? [], ensures: spec.ensures ?? []},
-        ...(effects ? {effects} : {}),
-    };
     // A `contract()` function wrapped again (FINAL-REVIEW-A F2c): the outer wrapper calls the inner one, so a call
     // is accepted only when both contracts accept it. The meta states that conjunction, so `contractSnapshot` and
-    // the fuzzer read both contracts, not only the outer one.
+    // the fuzzer read both contracts, not only the outer one. Kept in the private store, frozen (DEC-160).
     const inner = contractMetaOf(fn);
-    Object.defineProperty(wrapped, CONTRACT_META, {
-        value: inner ? composeMeta(own, inner) : own,
-        enumerable: false,
-        writable: false,
-        configurable: true,
-    });
+    CONTRACT_META.set(wrapped, inner ? freezeMeta(composeMeta(own, inner)) : own);
 
     return wrapped as F;
 }

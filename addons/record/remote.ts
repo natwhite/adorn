@@ -38,7 +38,7 @@ import type {
 import {capabilities} from '../../index';
 import type {BandOutcome, CallOutcome, CallRecorder, RecordedEffect} from '../../observe';
 import {guardProbing} from '../../observe';
-import {decode, encode, encodeError, type Json} from './encode';
+import {decode, encode, encodeError, freezeMembers, type Json} from './encode';
 import {answeringRemote} from './probing';
 import {contractDigest, type BagManifest, type Recorder} from './recorder';
 
@@ -284,7 +284,8 @@ export function remoteRun(channel: RemoteChannel): RemoteRun {
                         );
                 }
             }
-            const one = capabilities(out as Capabilities);
+            // Each member frozen, so the code holding the bag cannot answer a use in the host's place (DEC-161).
+            const one = capabilities(freezeMembers(out) as Capabilities);
             ids.set(one, bag);
             bags[bag] = one;
         }
@@ -341,6 +342,27 @@ export function serveRemote(target: {
         return undefined;
     };
     const known = (call: unknown): call is number => isInt(call) && entered.has(call);
+    // What the host saw of each call's world uses (DEC-161), to check an effects band's `uses` against: the program's
+    // uses (a guard's own probe is not one) performed in the call or a call inside it, and the uses refused in it or
+    // a call inside it. A use made in an inner call through an outer call's guarded bag is counted by both frames, and
+    // reaches the host once, as the inner call's; a use counted by a frame and refused by an enclosing frame's guard
+    // never reaches the host, and is reported as the enclosing call's. So a band may claim at most the uses performed
+    // in its subtree, plus those refused there or by an enclosing call; a band claiming more says a use happened that
+    // the host never performed, which is a fault. Fewer is not: a use the code made with a bag its frame did not guard
+    // reaches the host but is no frame's to count.
+    const parents = new Map<number, number | null>();
+    const performed = new Map<number, number>();
+    const refusedWithin = new Map<number, number>();
+    const refusedAt = new Map<number, number>();
+    const add = (counts: Map<number, number>, call: number) => counts.set(call, (counts.get(call) ?? 0) + 1);
+    const upward = (call: number | null, visit: (call: number) => void): void => {
+        for (let at = call; at !== null && at !== undefined; at = parents.get(at) ?? null) visit(at);
+    };
+    const usesAllowed = (call: number): number => {
+        let allowed = (performed.get(call) ?? 0) + (refusedWithin.get(call) ?? 0);
+        upward(parents.get(call) ?? null, a => (allowed += refusedAt.get(a) ?? 0));
+        return allowed;
+    };
 
     const perform = (u: RemoteUse, bag: Capabilities): unknown => {
         const f = bag.files;
@@ -390,6 +412,7 @@ export function serveRemote(target: {
         const member = (bag as unknown as Record<string, unknown>)[m.world];
         if (!member) return refuse(`a use of ${m.world}, which the bag ${m.bag} does not offer`);
         const u = m as unknown as RemoteUse;
+        if (u.for === undefined && u.call !== null) upward(u.call, c => add(performed, c));
         try {
             const value = recorder.within(u.call as number, () =>
                 answeringRemote(u.for, () => perform(u, bag)),
@@ -419,6 +442,7 @@ export function serveRemote(target: {
                     if (!(m.contract === null || isText(m.contract)))
                         return drop('a call whose contract is not a digest');
                     entered.add(m.call);
+                    parents.set(m.call, m.parent as number | null);
                     recorder.append('call', {
                         call: m.call,
                         parent: m.parent,
@@ -440,6 +464,12 @@ export function serveRemote(target: {
                         ...(m.uses !== undefined ? {uses: m.uses} : {}),
                         ...(m.failed !== undefined ? {failed: m.failed as Json} : {}),
                     });
+                    if (isInt(m.uses) && m.uses > usesAllowed(m.call)) {
+                        recorder.fault(
+                            `the run's process said call ${m.call} made ${m.uses} world use${m.uses === 1 ? '' : 's'} ` +
+                                `in its ${m.band} band, but the host performed or refused ${usesAllowed(m.call)} for it`,
+                        );
+                    }
                     return undefined;
                 case 'effect':
                     if (
@@ -448,6 +478,10 @@ export function serveRemote(target: {
                         ![m.world, m.access, m.operation, m.reason].every(isText)
                     )
                         return drop('an effects violation without its call or facts');
+                    if (m.refused) {
+                        upward(m.call, c => add(refusedWithin, c));
+                        add(refusedAt, m.call);
+                    }
                     recorder.append(m.refused ? 'effect.refused' : 'effect.softened', {
                         call: m.call,
                         world: m.world,

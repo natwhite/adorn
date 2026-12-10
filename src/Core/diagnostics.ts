@@ -10,7 +10,8 @@
  * trap C-1 flags). `ContractDiagnostics.ts` re-exports these so its public surface is unchanged.
  */
 
-import {globalSlot} from './singletons';
+import {refuseIfSettingsLocked} from './settingsGuard';
+import {globalSlot, lockSlot} from './singletons';
 
 /**
  * The stable code of a development diagnostic (DEC-131). Codes share the `ADN` catalogue the build-time lint
@@ -86,6 +87,7 @@ export function reportDiagnostic(code: DiagnosticCode, message: string): void {
 
 /** Route warnings somewhere other than `console.warn`. Pass `null` to restore the default. */
 export function setContractDiagnosticsSink(next: DiagnosticSink | null): void {
+    refuseIfSettingsLocked('setContractDiagnosticsSink');
     DIAG.sink = next;
 }
 
@@ -94,6 +96,7 @@ export function setContractDiagnosticsSink(next: DiagnosticSink | null): void {
  * not install or fix anything.
  */
 export function setContractDiagnosticsEnabled(next: boolean): void {
+    refuseIfSettingsLocked('setContractDiagnosticsEnabled');
     DIAG.enabled = next;
 }
 
@@ -103,6 +106,20 @@ export function isContractDiagnosticsEnabled(): boolean {
 
 /** Test support — reset the sink and enabled flag to their defaults (the pending set lives Adapter-side). */
 export function resetDiagnosticsState(): void {
+    refuseIfSettingsLocked('resetContractDiagnostics');
     DIAG.sink = null;
     DIAG.enabled = true;
+}
+
+/**
+ * Pin the diagnostics state for the rest of the process (DEC-162, Hence REVIEW-45 finding 4): the sink and the switch
+ * read-only, and the process-global slot pinned, so a write to adorn's registry does not reach around the setters
+ * either. Internal to `lockSettings`.
+ */
+export function pinDiagnostics(): void {
+    if (Object.getOwnPropertyDescriptor(DIAG, 'sink')?.writable === false) return;
+    Object.defineProperty(DIAG, 'sink', {value: DIAG.sink, writable: false, configurable: false});
+    Object.defineProperty(DIAG, 'enabled', {value: DIAG.enabled, writable: false, configurable: false});
+    Object.preventExtensions(DIAG);
+    lockSlot('diagnostics');
 }

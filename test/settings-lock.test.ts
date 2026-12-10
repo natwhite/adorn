@@ -10,6 +10,8 @@ import {
     disableGuardEnforcement,
     enableGuardEnforcement,
     setAssertEnforcement,
+    setContractDiagnosticsEnabled,
+    setContractDiagnosticsSink,
     setDefaultTrust,
     setEnforcementMode,
     setObservationSink,
@@ -25,6 +27,8 @@ import {
     setConfigurationSink,
 } from '../src/Core/Configuration';
 import {getObservationSink} from '../src/Core/Observation';
+import {resetContractDiagnostics} from '../src/Adapters/legacy/ContractDiagnostics';
+import {isContractDiagnosticsEnabled} from '../src/Core/diagnostics';
 import {getValueDisclosure, resetValueDisclosure} from '../src/Core/redaction';
 import {Defined} from '../src/Contracts/value';
 import {GreaterThan} from '../src/Contracts/number';
@@ -58,6 +62,10 @@ describe('the settings lock (Hence DEC-417)', () => {
             ['setValueDisclosure', () => setValueDisclosure('all')],
             ['resetValueDisclosure', () => resetValueDisclosure()],
             ['setObservationSink', () => setObservationSink(null)],
+            // DEC-162 (Hence REVIEW-45 finding 4): the diagnostics setters too.
+            ['setContractDiagnosticsSink', () => setContractDiagnosticsSink(() => undefined)],
+            ['setContractDiagnosticsEnabled', () => setContractDiagnosticsEnabled(false)],
+            ['resetContractDiagnostics', () => resetContractDiagnostics()],
         ];
         for (const [name, call] of refused) {
             expect(call).toThrow(new RegExp(`^${name}: Adorn's settings are locked`));
@@ -100,6 +108,16 @@ describe('the settings lock (Hence DEC-417)', () => {
         expect(() => {
             registry.settingsLock = {locked: false};
         }).toThrow(TypeError);
+        expect(() => {
+            (registry.diagnostics as {enabled: boolean}).enabled = false;
+        }).toThrow(TypeError);
+        expect(() => {
+            (registry.diagnostics as {sink: unknown}).sink = () => undefined;
+        }).toThrow(TypeError);
+        expect(() => {
+            registry.diagnostics = {sink: null, enabled: false};
+        }).toThrow(TypeError);
+        expect(isContractDiagnosticsEnabled()).toBe(true);
         expect(getViolationPolicy()).toBe('throw');
         expect(settingsLocked()).toBe(true);
     });

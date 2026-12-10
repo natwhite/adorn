@@ -23,7 +23,7 @@ import type {
     RandomnessCapability,
 } from '../../index';
 import {probingNow} from './probing';
-import {encode, encodeError} from './encode';
+import {encode, encodeError, freezeMembers} from './encode';
 import type {EntryKind, Recorder, RecordEntry} from './recorder';
 import {sha256} from './recorder';
 
@@ -236,7 +236,7 @@ export function recordingCapabilities(
                 ),
         } satisfies ObservabilityCapability;
     }
-    const made = capabilities(out as Capabilities);
+    const made = capabilities(freezeMembers(out) as Capabilities); // members frozen too (DEC-161)
     recorder.registerBag(made, {
         id: bag,
         members,
