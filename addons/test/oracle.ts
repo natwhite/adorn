@@ -101,7 +101,9 @@ import {
     Arbitrary,
     measureAcceptance,
     ParameterArbitrary,
+    plainAnything,
     STARVATION_THRESHOLD,
+    withPlainObjects,
 } from './arbitraries';
 // `contract()`'s self-description (voice-agent L19), read the same way the postcondition reads above are:
 // from the module, not re-derived. `contractMetaOf` recovers the spec + raw target + normalised bands a
@@ -343,6 +345,20 @@ export interface FuzzFunctionOptions {
      * clean). Shrink attempts and the classifying re-run are cases too, and so is a determinism second run.
      */
     readonly onCase?: (args: ReadonlyArray<unknown>) => FuzzCaseReporter | undefined;
+    /**
+     * Make plain objects only (DEC-186): every dictionary and object literal adorn generates for the run has
+     * `Object.prototype` and no member named `__proto__`, a `Defined()` inside a composite draws plain values, and
+     * the default `gapFill` is the same plain arbitrary. For a caller that writes each case down and decodes it again,
+     * which cannot hold an object of `null` prototype. Default `false`: fast-check's own objects, half of them of
+     * `null` prototype, which is what finds a step that reads a dictionary through its prototype.
+     */
+    readonly plainObjects?: boolean;
+    /**
+     * An arbitrary per position, given by the caller in place of the one adorn would build (DEC-186): for a value a
+     * contract cannot describe, such as a capability bag (typed `Defined()`) faked by the caller. A position with
+     * none here is planned as before. A given position is reported as `given`, and is not wrapped for absence.
+     */
+    readonly arbitraries?: ReadonlyArray<Arbitrary<unknown> | undefined>;
 }
 
 /** What {@link FuzzFunctionOptions.onCase} is told of one case after it is made (DEC-171). */
@@ -697,7 +713,13 @@ export function positionDescriptors(
  * the pieces come from and that there is no receiver, no field invariant, and no assert-gate probe.
  */
 function prepareFunctionRun(fn: Function, options: FuzzFunctionOptions): PreparedRun {
-    const {numRuns = 100, seed, gapFill = fc.anything(), oracle} = options;
+    // DEC-186: the arbitraries are built with the plain-objects mode the caller asked for, and the mode is restored.
+    return withPlainObjects(options.plainObjects === true, () => planFunctionRun(fn, options));
+}
+
+function planFunctionRun(fn: Function, options: FuzzFunctionOptions): PreparedRun {
+    const {numRuns = 100, seed, oracle} = options;
+    const gapFill = options.gapFill ?? (options.plainObjects === true ? plainAnything() : fc.anything());
     const determinism = options.determinism ? determinismTally() : undefined;
     const name = (typeof fn === 'function' && fn.name) || '(anonymous function)';
 
@@ -731,6 +753,18 @@ function prepareFunctionRun(fn: Function, options: FuzzFunctionOptions): Prepare
     const coverage: ParameterArbitrary[] = [];
     for (let index = 0; index < arity; index++) {
         const slot = declared[index];
+        // DEC-186: a position the caller gives an arbitrary for takes it, whatever the slot says.
+        const given = options.arbitraries?.[index];
+        if (given) {
+            coverage.push({
+                ...arbitraryForParameter([], index),
+                strategy: 'given',
+                arbitrary: given,
+                constraints: slot ? slot.stack.map(d => d.constraint) : [],
+                note: 'given by the caller (DEC-186)',
+            });
+            continue;
+        }
         if (!slot) {
             coverage.push(arbitraryForParameter([], index));
             continue;

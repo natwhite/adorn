@@ -63,7 +63,8 @@ import {
 export type Arbitrary<T = unknown> = fc.Arbitrary<T>;
 
 /** How a position (or a single constraint) was generated — the honest coverage label. */
-export type GenerationStrategy = 'parametric' | 'delegation' | 'curated' | 'filter' | 'gap-fill' | 'declined';
+export type GenerationStrategy =
+    'parametric' | 'delegation' | 'curated' | 'filter' | 'gap-fill' | 'given' | 'declined';
 
 /** The outcome of mapping one constraint descriptor to an arbitrary. */
 export interface ConstraintArbitrary {
@@ -102,6 +103,39 @@ export interface ParameterArbitrary {
     readonly note?: string;
 }
 
+/**
+ * Whether the arbitraries built now make plain objects only (DEC-186): set only by {@link withPlainObjects}, for the
+ * synchronous build of one run's arbitraries, and restored after it. fast-check makes about half its dictionaries and
+ * records with a `null` prototype, and now and then an object with an own member named `__proto__`; a caller that
+ * writes each case down and decodes it again (Hence's record) cannot hold either, so it asks for plain objects.
+ */
+let plainObjects = false;
+
+/** Object keys a plain object can hold as members: any string but `__proto__` (DEC-186). */
+const PLAIN_KEY = fc.string().filter(k => k !== '__proto__');
+
+/**
+ * Any plain value (DEC-186): `fc.anything()` with no object of `null` prototype and no member named `__proto__`.
+ * fast-check's other defaults are kept (no boxed value, typed array, sparse array, map, set, date or bigint).
+ */
+export function plainAnything(): Arbitrary<unknown> {
+    return fc.anything({key: PLAIN_KEY, withNullPrototype: false});
+}
+
+/**
+ * Build arbitraries with {@link plainObjects} set to `on` (DEC-186): a dictionary and an object literal of
+ * `Object.prototype` with no member named `__proto__`, and `Defined()` inside a composite drawn from
+ * {@link plainAnything}. The flag is read while the arbitraries are built, which is synchronous, and restored after.
+ */
+export function withPlainObjects<T>(on: boolean, build: () => T): T {
+    const before = plainObjects;
+    plainObjects = on;
+    try {
+        return build();
+    } finally {
+        plainObjects = before;
+    }
+}
 /** Below this acceptance fraction a filtered position is flagged as starving (foundation §7.2). */
 export const STARVATION_THRESHOLD = 0.25;
 
@@ -359,9 +393,11 @@ export function arbitraryForConstraint(descriptor: ConstraintDescriptor, depth =
         case 'defined':
             return {
                 strategy: 'parametric',
-                arbitrary: fc.anything().filter(descriptor.predicate),
+                arbitrary: (plainObjects ? plainAnything() : fc.anything()).filter(descriptor.predicate),
                 constraint,
-                note: 'fc.anything() without undefined',
+                note: plainObjects
+                    ? 'plain values (DEC-186) without undefined'
+                    : 'fc.anything() without undefined',
             };
         case 'function':
             return {
@@ -411,7 +447,10 @@ export function arbitraryForConstraint(descriptor: ConstraintDescriptor, depth =
             }
             return {
                 strategy: value.strategy,
-                arbitrary: fc.dictionary(fc.string(), value.arbitrary).filter(descriptor.predicate),
+                arbitrary: (plainObjects
+                    ? fc.dictionary(PLAIN_KEY, value.arbitrary, {noNullPrototype: true})
+                    : fc.dictionary(fc.string(), value.arbitrary)
+                ).filter(descriptor.predicate),
                 constraint,
                 note: `Record<string, ${value.strategy} value>`,
             };
@@ -442,7 +481,9 @@ export function arbitraryForConstraint(descriptor: ConstraintDescriptor, depth =
             }
             return {
                 strategy: 'parametric',
-                arbitrary: fc.record(model, {requiredKeys}).filter(descriptor.predicate),
+                arbitrary: fc
+                    .record(model, plainObjects ? {requiredKeys, noNullPrototype: true} : {requiredKeys})
+                    .filter(descriptor.predicate),
                 constraint,
                 note: `object literal, ${requiredKeys.length} required / ${Object.keys(model).length - requiredKeys.length} optional`,
             };

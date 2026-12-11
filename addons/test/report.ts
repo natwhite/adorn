@@ -321,6 +321,9 @@ function describeStrategy(plan: ParameterArbitrary): string {
                 'gap-filled with a broad arbitrary — NOT contract-generated (undecorated, or a ' +
                 'hand-written closure invisible to the registry — the Q-3 floor)'
             );
+        case 'given':
+            // DEC-186: the caller gave this position's arbitrary (a faked capability bag, say).
+            return 'given by the caller — NOT contract-generated';
         case 'declined':
             return `declined — ${plan.note || 'no sound generator'}`;
         default:
