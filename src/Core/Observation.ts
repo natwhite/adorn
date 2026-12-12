@@ -167,6 +167,14 @@ export interface Observation {
     readonly kind: SpanKind;
     /** Per-parameter structural facts + resolved disclosures. Empty until the O1c resolver runs. */
     readonly parameters: ReadonlyArray<ObservedParameter>;
+    /**
+     * The handles of the effect capabilities the step declared (DEC-139, DEC-187), if any — each capability's
+     * `id`, or `world:access` when it has none. Exposed as low-cardinality strings so a sink can source a
+     * telemetry attribute (e.g. Hence's `hence.effects`) from the capabilities adorn already holds, without the
+     * emitter restating them; the full structured `{world, access, scope}` stays on the contract snapshot. Set by
+     * the functional `contract({effects})` path; absent when the step declared none, and on the decorator path.
+     */
+    readonly effects?: ReadonlyArray<string>;
 }
 
 // ---------------------------------------------------------------------------

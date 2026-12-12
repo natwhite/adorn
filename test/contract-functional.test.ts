@@ -146,6 +146,52 @@ describe('contract() — observe emits into the installed ObservationSink', () =
         expect(v?.violation.constraint).toBeTruthy();
         expect(v?.violation.blame).toBe('caller');
     });
+
+    it('carries observe.attributes on the completed event (span-attribute channel, DEC-078/DEC-187)', () => {
+        const f = contract(
+            {
+                params: [Defined()],
+                observe: {name: 'svc.do', attributes: {'hence.step': 'charge', 'hence.run': 7}},
+            },
+            (n: number) => n,
+        );
+        expect(f(3)).toBe(3);
+        const completed = events.filter(
+            (e): e is Extract<ObservationEvent, {kind: 'completed'}> => e.kind === 'completed',
+        );
+        expect(completed).toHaveLength(1);
+        expect(completed[0].attributes).toEqual({'hence.step': 'charge', 'hence.run': 7});
+    });
+
+    it('exposes the declared effect handles on the observation (DEC-187)', () => {
+        const f = contract(
+            {
+                params: [Defined()],
+                effects: [
+                    {id: 'ledger', world: 'files', access: ['write'], scope: {paths: ['ledger.json']}},
+                    {world: 'clock', access: ['read'], scope: {clocks: ['wall']}},
+                ],
+                observe: {name: 'svc.do'},
+            },
+            (n: number) => n,
+        );
+        expect(f(3)).toBe(3);
+        const completed = events.filter(
+            (e): e is Extract<ObservationEvent, {kind: 'completed'}> => e.kind === 'completed',
+        );
+        expect(completed).toHaveLength(1);
+        // `id` when the capability has one, else `world:access`.
+        expect(completed[0].observation.effects).toEqual(['ledger', 'clock:read']);
+    });
+
+    it('sets no effects on the observation when the step declares none (DEC-187)', () => {
+        const f = contract({params: [Defined()], observe: {name: 'svc.do'}}, (n: number) => n);
+        expect(f(3)).toBe(3);
+        const completed = events.filter(
+            (e): e is Extract<ObservationEvent, {kind: 'completed'}> => e.kind === 'completed',
+        );
+        expect(completed[0].observation.effects).toBeUndefined();
+    });
 });
 
 describe('contract() — this binding and empty spec', () => {

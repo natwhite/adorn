@@ -87,6 +87,7 @@ import {
 import {
     getObservationSink,
     nextCallId,
+    Attributes,
     Observation,
     ObservationCall,
     ViolationFacts,
@@ -219,8 +220,13 @@ export interface ContractSpec {
     >;
     /** Reified return descriptor, `@Returns`-shaped — checked before the closure `ensures`. */
     readonly returns?: AnyDescriptor;
-    /** When present, wrap the call in an observation `scope` and emit `completed`/`violation` events. */
-    readonly observe?: {readonly kind?: SpanKind; readonly name?: string};
+    /**
+     * When present, wrap the call in an observation `scope` and emit `completed`/`violation` events. `attributes`
+     * (DEC-187) are low-cardinality span attributes carried on the `completed` event, so they land on the one
+     * span (DEC-078) — the channel a generated declaration uses to tag a step's span with its own ids (e.g.
+     * Hence's `hence.*`), distinct from the disclosure-gated value renderings.
+     */
+    readonly observe?: {readonly kind?: SpanKind; readonly name?: string; readonly attributes?: Attributes};
     /**
      * The step's effect capabilities (the frame rule, DEC-139): each `{world, access, scope}`. Every capability bag
      * (made by `capabilities()`) the call is handed as a direct argument is guarded, before the preconditions run, and
@@ -615,9 +621,21 @@ const toPostcondition = (entry: NonNullable<ContractSpec['ensures']>[number]): P
     };
 };
 
-function makeObservation(observe: {kind?: SpanKind; name?: string}, fn: AnyFn): Observation {
+function effectHandle(effect: EffectCapability): string {
+    return effect.id || `${effect.world}:${[...effect.access].join('+')}`;
+}
+
+function makeObservation(
+    observe: {kind?: SpanKind; name?: string},
+    fn: AnyFn,
+    effects: ReadonlyArray<EffectCapability> | undefined,
+): Observation {
     const name = observe.name || fn.name || 'anonymous';
     const dot = name.indexOf('.');
+    // The declared effects' handles (DEC-187), so a sink can source `hence.effects` from the capabilities adorn
+    // already holds. Each is the capability's `id`, or `world:access` when it declared none. Absent when the step
+    // declared no effects; the full structured capabilities stay on the contract snapshot.
+    const handles = effects && effects.length ? effects.map(effectHandle) : undefined;
     return {
         owner: dot > 0 ? name.slice(0, dot) : '',
         member: dot > 0 ? name.slice(dot + 1) : name,
@@ -626,6 +644,7 @@ function makeObservation(observe: {kind?: SpanKind; name?: string}, fn: AnyFn): 
         detail: 'always',
         kind: observe.kind || 'internal',
         parameters: [],
+        ...(handles ? {effects: handles} : {}),
     };
 }
 
@@ -1087,7 +1106,7 @@ function contractImpl<F extends AnyFn>(spec: ContractSpec, fn: F): F {
     const {pres, posts, slots, returns, effects} = own;
     const {max, extraArgs} = own.signature;
     const observe = spec.observe;
-    const observation = observe ? makeObservation(observe, fn) : undefined;
+    const observation = observe ? makeObservation(observe, fn, spec.effects) : undefined;
 
     // The site a violation is routed to (DEC-080). `contract()` now consults `setViolationPolicy` exactly
     // as the decorator weave does, so `'warn'`/a handler governs a functional contract too — the parity the
@@ -1281,6 +1300,7 @@ function contractImpl<F extends AnyFn>(spec: ContractSpec, fn: F): F {
                             durationMs: s.durationMs,
                             outcome: s.outcome,
                             settled: s.settled,
+                            ...(observe && observe.attributes ? {attributes: observe.attributes} : {}),
                         });
                     }
                     if (frame && effects) {
