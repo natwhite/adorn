@@ -34,6 +34,11 @@ export interface BootstrapBag {
      * recorded. For a bag rooted above other things, such as a runner's own folder.
      */
     readonly onlyRoles?: boolean;
+    /**
+     * Whether the files world reads the root folder itself (`nodeCapabilities`' `files.readsRoot`, DEC-188; default
+     * `true`). `false` lets a runtime that grants file by file grant the bag's files without its root.
+     */
+    readonly readsRoot?: boolean;
 }
 
 /** What to run, and where its record goes. */
@@ -184,7 +189,9 @@ export function startRecording(options: Omit<RecordRunOptions, 'run' | 'out'>): 
     });
     const bags: Record<string, Capabilities> = {};
     for (const [id, spec] of Object.entries(options.bags)) {
-        const node = nodeCapabilities({files: {root: spec.root}});
+        const node = nodeCapabilities({
+            files: {root: spec.root, ...(spec.readsRoot !== undefined ? {readsRoot: spec.readsRoot} : {})},
+        });
         const inner: Capabilities = spec.onlyRoles
             ? {files: onlyRolePaths(node.files!, spec.roles ?? {}, id)}
             : node;

@@ -264,8 +264,13 @@ save(nodeCapabilities({files: {root: process.cwd()}})); // passes
   executable, named as the step names it; what the program then does is not seen), `memory` (shared objects: `has`,
   `read`, `write` with writes semantics, `remove`) and `person` (`send`, `receive`; the place is the person named,
   in the words of the `people` scope, DEC-144). Names are matched
-  exactly, case included. `nodeCapabilities` supplies `programs` (`execFile`, no shell, in a stated `cwd`) and
-  `memory` (a `Map` the caller owns); for the others the caller passes its own implementation to `capabilities()`.
+  exactly, case included. `nodeCapabilities` supplies `programs` (`execFile`, no shell, in a stated `cwd`, with this
+  process's environment or, given `env`, exactly that one, DEC-189) and `memory` (a `Map` the caller owns); for the
+  others the caller passes its own implementation to `capabilities()`.
+- **A runtime that grants by path** (DEC-188). `nodeCapabilities({files: {root, readsRoot: false}})` never reads the
+  root folder for a path with no link on the way: under Deno, read on each file a step uses and on the folder of each
+  file it creates or removes is enough, and a file in the root that no step declares stays refused by the runtime.
+  The places answered are the same as with the default.
   A `device` or `component` capability is refused at declaration (`not-enforced`): adorn has no capability whose uses
   it could check for either, so a contract that claims one is never accepted as if it were enforced.
 - **What is not seen.** A step that reaches the world without the bag (importing `fs`, calling `Date.now` or

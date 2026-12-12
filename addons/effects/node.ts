@@ -29,8 +29,17 @@ import type {
 
 /** Which capabilities to make, and what each needs. A member left out is not in the bag. */
 export interface NodeCapabilityOptions {
-    /** A file system rooted at `root`; scope patterns are read relative to the root's real path. */
-    readonly files?: {readonly root: string};
+    /**
+     * A file system rooted at `root`; scope patterns are read relative to the root's real path.
+     *
+     * `readsRoot` (DEC-188; default `true`, as before): with `false` the root folder itself is never read. The bag is
+     * made without resolving the root, and each path is resolved alone: when its real path is the path as written
+     * (no link or junction on the way), its place is read from the written path; otherwise the root is resolved as
+     * before. So a runtime that grants file by file (Deno's `--allow-read=<file>`) needs read on each file a step
+     * uses and on the folder of each file a step creates, not on the root, and a file in the root that no step
+     * declares stays refused by the runtime. The places answered are the same either way.
+     */
+    readonly files?: {readonly root: string; readonly readsRoot?: boolean};
     /** The wall clock (`Date.now`) and the monotonic one (`performance.now`). */
     readonly clock?: true;
     /** A cryptographic source (`crypto.randomBytes`), or a seeded one (mulberry32 over the seed). */
@@ -45,8 +54,13 @@ export interface NodeCapabilityOptions {
     /**
      * Other programs, run with `child_process.execFile` (no shell) in `cwd` (DEC-143). The executable is looked up as
      * Node looks it up (`PATH` for a bare name); the scope names it as the step does.
+     *
+     * `env` (DEC-189): the program's whole environment, exactly these variables and no other. Left out, the program
+     * inherits this process's environment (`process.env`), as before; under a runtime that grants variables one by
+     * one (Deno), inheriting reads every variable and so needs the whole environment granted, where an explicit
+     * `env` reads none of this process's.
      */
-    readonly programs?: {readonly cwd: string};
+    readonly programs?: {readonly cwd: string; readonly env?: Readonly<Record<string, string>>};
     /** Shared state objects held in `store`, a map the caller owns, so steps given the same map share them (DEC-143). */
     readonly memory?: {readonly store: Map<string, unknown>};
 }
@@ -161,30 +175,52 @@ async function writeAt(
     }
 }
 
-function filesAt(root: string): FilesCapability {
+/** `real` relative to `base` with `/` separators, or `undefined` when it lies outside `base`. */
+function inside(base: string, real: string): string | undefined {
+    const rel = path.relative(base, real);
+    if (rel === '') return '';
+    if (rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) return undefined;
+    return rel.split(path.sep).join('/');
+}
+
+function filesAt(root: string, readsRoot: boolean): FilesCapability {
     if (typeof root !== 'string' || root === '')
         throw new TypeError('nodeCapabilities: files.root must be a path');
-    const rootReal = fs.realpathSync.native(path.resolve(root));
+    if (typeof readsRoot !== 'boolean')
+        throw new TypeError('nodeCapabilities: files.readsRoot must be a boolean (DEC-188)');
+    // DEC-188: with `readsRoot: false` the root's real path is only found when a path's own resolution needs it.
+    const written = path.resolve(root);
+    let resolvedRoot: string | undefined = readsRoot ? fs.realpathSync.native(written) : undefined;
+    const rootReal = (): string => (resolvedRoot ??= fs.realpathSync.native(written));
+    // A path is joined to the real root once it is known. Until then it is joined to the root as written, as long as it
+    // stays under it: that names the same file as the real root would, since no `..` climbs past the root. A path
+    // that leaves the written root needs the real root, as `..` is read from there.
     const at = (p: string) => {
-        const full = path.resolve(rootReal, p);
+        let full = path.resolve(resolvedRoot ?? written, p);
+        if (resolvedRoot === undefined && inside(written, full) === undefined)
+            full = path.resolve(rootReal(), p);
         refuseStream(full, p);
         return full;
     };
-    const under = (real: string): string | undefined => {
-        const rel = path.relative(rootReal, real);
-        if (rel === '') return '';
-        if (rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) return undefined;
-        return rel.split(path.sep).join('/');
-    };
+    /**
+     * The place of `full` (from {@link at}), whose resolved form is `real`. A real path equal to the written one has no
+     * link or junction on the way, the root's own folders included, so its place is read from the written path and
+     * the root is not resolved; any other is judged against the root's real path, as with `readsRoot: true`.
+     */
+    const placeOf = (full: string, real: string): string | undefined =>
+        resolvedRoot === undefined && real === full ? inside(written, full) : inside(rootReal(), real);
     return {
-        locate: p => under(realPath(at(p))),
+        locate(p) {
+            const full = at(p);
+            return placeOf(full, realPath(full));
+        },
         // The entry itself: its parent resolved, its own name kept, so a link is judged where it is (DEC-142).
         locateEntry(p) {
             const full = at(p);
             const parent = path.dirname(full);
             return parent === full
-                ? under(realPath(full))
-                : under(path.join(realPath(parent), path.basename(full)));
+                ? placeOf(full, realPath(full))
+                : placeOf(full, path.join(realPath(parent), path.basename(full)));
         },
         exists: p => fs.existsSync(at(p)),
         read: p => fs.promises.readFile(at(p), 'utf8'),
@@ -247,17 +283,36 @@ const network: NetworkCapability = {
 };
 
 /** Run an executable with no shell and wait for it to end (DEC-143). A program that cannot be started rejects. */
-function programsIn(cwd: string): ProgramsCapability {
+function programsIn(cwd: string, env: Readonly<Record<string, string>> | undefined): ProgramsCapability {
     if (typeof cwd !== 'string' || cwd === '')
         throw new TypeError('nodeCapabilities: programs.cwd must be a path');
     const dir = path.resolve(cwd);
+    // DEC-189: an explicit environment is copied once, when the bag is made, so a later change to the caller's object
+    // does not reach a program; each value must be a string, as a child's environment holds only strings.
+    let given: Record<string, string> | undefined;
+    if (env !== undefined) {
+        if (!env || typeof env !== 'object' || Array.isArray(env))
+            throw new TypeError('nodeCapabilities: programs.env must be an object of strings (DEC-189)');
+        given = Object.create(null) as Record<string, string>;
+        for (const [name, value] of Object.entries(env)) {
+            if (typeof value !== 'string')
+                throw new TypeError(`nodeCapabilities: programs.env.${name} must be a string (DEC-189)`);
+            given[name] = value;
+        }
+    }
     return {
         run: (executable, args) =>
             new Promise<ProgramResult>((resolve, reject) => {
                 childProcess.execFile(
                     executable,
                     [...args],
-                    {cwd: dir, shell: false, windowsHide: true, encoding: 'utf8'},
+                    {
+                        cwd: dir,
+                        shell: false,
+                        windowsHide: true,
+                        encoding: 'utf8',
+                        ...(given ? {env: {...given}} : {}),
+                    },
                     (error, stdout, stderr) => {
                         const code = (error as NodeJS.ErrnoException | null)?.code;
                         // A program that ran and failed has a status; one that never started has none to give.
@@ -304,7 +359,7 @@ function memoryIn(store: Map<string, unknown>): MemoryCapability {
 export function nodeCapabilities(options: NodeCapabilityOptions): Capabilities {
     if (!options || typeof options !== 'object') throw new TypeError('nodeCapabilities: expected options');
     const bag: {-readonly [K in keyof Capabilities]: Capabilities[K]} = {};
-    if (options.files) bag.files = filesAt(options.files.root);
+    if (options.files) bag.files = filesAt(options.files.root, options.files.readsRoot ?? true);
     if (options.clock) bag.clock = clock;
     if (options.randomness) {
         bag.randomness =
@@ -320,7 +375,7 @@ export function nodeCapabilities(options: NodeCapabilityOptions): Capabilities {
             write: (channel, message) => write(channel, message),
         } satisfies ObservabilityCapability;
     }
-    if (options.programs) bag.programs = programsIn(options.programs.cwd);
+    if (options.programs) bag.programs = programsIn(options.programs.cwd, options.programs.env);
     if (options.memory) bag.memory = memoryIn(options.memory.store);
     return capabilities(bag);
 }
