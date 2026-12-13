@@ -120,6 +120,16 @@ All notable changes to this project are documented here. The format is based on
   `send(person, message)` and `receive(person)` name the person, the place judged against the `people` scope; a
   violation's place is redacted as other places are. Before, the world had no places and a Hence contract with a
   scoped person was refused.
+
+### Fixed
+
+- **Exported descriptors are nameable under `declaration: true`** (DEC-191): the per-family params types a
+  `Contracts` / `*Contracts` factory carries in `ConstraintDescriptor<P, Out>` (`RangeParams`, `FieldsParams`,
+  `TimeBoundsParams`, the relation `CompareParams`, the operand types, …) are now re-exported by name from the
+  package root, so a consumer that re-exports a descriptor no longer trips TS2742 ("cannot be named without a
+  reference to `adorn/dist/src/Contracts/…`") and no longer needs per-export annotations or `declaration: false`.
+  Type-only — no runtime change and `Object.keys(adorn)` is unchanged.
+
 ## [0.5.0] — 2026-11-30
 
 ### Added

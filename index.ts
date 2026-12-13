@@ -237,6 +237,51 @@ import * as ValueContracts from './src/Contracts/value';
 // `Contracts.nullable(item)`), no namespace stutter. Additive; the namespaces stay exported and unchanged.
 import {Contracts} from './src/Contracts/facade';
 
+// --- Descriptor params types, root-nameable (DEC-191, Dossier DX finding #5) ----------------------------
+// Every `*Contracts` / `Contracts` factory returns `ConstraintDescriptor<P, Out>`, where `P` is the
+// factory's own params interface (`RangeParams`, `FieldsParams`, `TimeBoundsParams`, …). Those `P` types
+// were reachable only through the `*Contracts` namespaces, so a consumer that builds a descriptor from the
+// `Contracts` facade and re-exports it under `declaration: true` tripped TS2742 — "The inferred type … cannot
+// be named without a reference to '…/adorn/dist/src/Contracts/…'" — and had to annotate every export or set
+// `declaration: false` (impossible for a published-library consumer). Re-exporting the params types (and the
+// relation operand types a bare `Arg`/`Result`/`Value` yields) by name here makes the inferred descriptor
+// type resolve to a portable `import('adorn').…` name. Type-only — `Object.keys(adorn)` is unchanged.
+export type {
+    MinParams,
+    MaxParams,
+    ExclusiveMinParams,
+    ExclusiveMaxParams,
+    RangeParams,
+    MultipleOfParams,
+} from './src/Contracts/number';
+export type {
+    MinLengthParams,
+    MaxLengthParams,
+    PatternParams,
+    UrlParams,
+    StartsWithParams,
+    EndsWithParams,
+    ContainsParams,
+    FormatParams,
+} from './src/Contracts/string';
+export type {OneOfParams, ConstParams} from './src/Contracts/enum';
+export type {ArrayOfParams} from './src/Contracts/array';
+export type {DictionaryParams, FieldsParams} from './src/Contracts/object';
+export type {NullableParams} from './src/Contracts/nullable';
+export type {
+    CompareParams,
+    SatisfiesParams,
+    ClausesParams,
+    NotParams,
+    ImpliesParams,
+    BindingRoot,
+    ReferenceOperand,
+    ValueOperand,
+    Operand,
+    OperandInput,
+} from './src/Contracts/relation';
+export type {TimeBoundsParams, TimeCompareParams} from './src/Contracts/time';
+
 // The public surface, and the one place a reader can see its whole shape at once. Both the
 // section comments and the line grouping within each section are load-bearing: they say which
 // exports belong together. Prettier would put every specifier on its own line, turning a
