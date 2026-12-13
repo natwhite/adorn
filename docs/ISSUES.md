@@ -133,7 +133,7 @@ position. Fix: resolve the receiver's effective sensitivity (class level and the
 spread argument conservatively (report, or note it in the scope report).
 
 ### FIX050-10 — The snapshot reader does not check a serialized descriptor's `params` members
-**Kind:** gap · **Found:** RE-REVIEW-050 N5 · **Status:** OPEN
+**Kind:** gap · **Found:** RE-REVIEW-050 N5 · **Status:** FIXED on master (2026-12-13, commit `49d2809`; unreleased, ships in 0.7)
 
 Since FIX2-050 the strict reader refuses an unknown member at a serialized descriptor's own level (`kind`,
 `constraint`, `params`) and a non-numeric `enabledWhen`. What `params` may hold is each constraint definition's
@@ -141,6 +141,8 @@ business: the registry has no schema for it and `constraintFromJSON` clones the 
 checking their keys, so a stored `{kind: 'number', constraint: 'integer', params: {inclusiv: true}}` in a params
 stack is accepted by `contractSnapshot(json)` as it stands (checked by a probe in FIX2-050). Refusing it cleanly needs each `ConstraintDefinition` to declare its params keys (an additive
 `paramKeys` member, then a check in `constraintFromJSON`), which touches every definition and custom constraints.
+
+**Resolved (2026-12-13).** Each `ConstraintDefinition` now declares an additive, OPTIONAL `paramKeys` member, and a shared `unknownParamKey(identity, params)` (`src/Core/Descriptor.ts`) refuses any params key the definition does not declare — enforced at the two untrusted read paths: `constraintFromJSON` (throws `TypeError`) and the snapshot reader (`src/Projections/contractDiff.ts`, `bad(...)`), so `contractSnapshot(json)` now rejects `{constraint: 'integer', params: {inclusiv: true}}` by name. `paramKeys` is optional, so a custom `defineConstraint()` that omits it keeps the prior "its params are its own business" behaviour — no public-API break; all 41 built-in definitions declare it. Deliberately scoped to the descriptor's own-params level and to the read paths (NOT `createDescriptor`'s factory path, which is compile-time key-typed) for a small blast radius — a nested serialized descriptor carried inside a param value is checked when it is itself rehydrated via `constraintFromJSON`. Regression tests in `test/snapshot-members.test.ts` (fail-before/pass-after verified). Full gate green (152 suites / 3,419 tests, lint 0 errors); merged to master, unreleased.
 
 ### FIX050-11 — `adorn/test` inherited a constructor band through a parameterless constructor of the class's own
 **Kind:** bug (regression of DEC-138 S1) · **Found:** final 0.5.0 re-review · **Status:** FIXED (FIX3-050, DEC-138)
@@ -166,7 +168,7 @@ sets (which is why `rules.test.ts` passed). The shipped plugin is unaffected: a 
 
 ### FIX050-13 — A template literal nested in `${...}` misleads the class-source scanner
 
-Status: OPEN (found by the 0.5.0 re-review of FIX3; not a release blocker).
+Status: FIXED on master (2026-12-13, commit `d7e2c64`; unreleased, ships in 0.7). Found by the 0.5.0 re-review of FIX3 (not a release blocker).
 `readClassBody` and `classBodyStart` (`src/Adapters/legacy/FieldDecoratorFactory.ts`) skip a template literal by
 scanning to the next backtick, so a template nested inside `${...}` returns its text to code. A brace or quote
 there can make `declaresOwnConstructor` read a parameterless constructor as absent, and the fuzzer then plans
@@ -174,6 +176,8 @@ from the ancestor band and reports a false construction postcondition. Example: 
 `` `${this.b > 1 ? `}` : ''}` `` ahead of `constructor() { super(10) }`. A quote inside a nested template leaves
 the body unclosed; the run then declines, but its reason says the source "is not class syntax", which is wrong.
 Root fix: track `${...}` nesting inside templates, as `parseParameters` (`src/Core/common.ts`) already does.
+
+**Resolved (2026-12-13).** Both scanners now reuse the `${...}`-aware `skipQuoted` from `src/Core/common.ts` (exported for the purpose — the discipline `parseParameters` already uses), handling its `-1`/unterminated return exactly as the old scan-to-end did. Regression tests in `addons/test/construction-fuzzing.test.ts` cover both failure modes (nested `}`, nested quote), fail-before/pass-after verified. Known remaining limit, deliberately out of scope: the scanners still do not recognise regular-expression literals (tracked as FIX050-5) — a regex holding a brace or quote can still mislead them; untouched and still accurately noted in their JSDoc. Full gate green; merged to master, unreleased.
 
 ### REL-1 — OpenSSF MAL-2025-14109 lists `adorn@0.1.0` and `0.1.1` as malicious; LPM Firewall blocks them
 
