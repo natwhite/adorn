@@ -521,7 +521,10 @@ function decodeWith(json: Json, bag: ((id: string) => unknown) | undefined): unk
             case '$number':
                 return Number(body === '-0' ? -0 : body);
             case '$bigint':
-                return BigInt(body as string);
+                // A body that is not a decimal-integer string cannot build a bigint (`BigInt('x')` throws); return it
+                // as written rather than throw (FIX050-14). The verifier marks such a value opaque, so its band is
+                // `unknown`, never held.
+                return typeof body === 'string' && /^-?\d+$/.test(body) ? BigInt(body) : json;
             case '$date':
                 return new Date(body === 'invalid' ? NaN : (body as string));
             case '$map':
@@ -534,13 +537,20 @@ function decodeWith(json: Json, bag: ((id: string) => unknown) | undefined): unk
             case '$set':
                 return Array.isArray(body) ? new Set((body as Json[]).map(decode)) : json;
             case '$bytes':
-                return new Uint8Array(Buffer.from(body as string, 'base64'));
+                // A non-string body cannot build bytes (`Buffer.from(5, 'base64')` throws); return it as written rather
+                // than throw (FIX050-14). A `$bytes` value is opaque to the verifier regardless, so its band is unknown.
+                return typeof body === 'string' ? new Uint8Array(Buffer.from(body, 'base64')) : json;
             case '$bag':
                 return bag ? bag(String(body)) : json;
             case '$object':
-                return Object.fromEntries(
-                    Object.entries(body as object).map(([k, v]) => [k, decode(v as Json)]),
-                );
+                // A body that is not a plain object cannot rebuild the object (`Object.entries(null)` throws); return
+                // it as written rather than throw (FIX050-14). The verifier marks such a value opaque, so its band is
+                // `unknown`, never held.
+                return body !== null && typeof body === 'object' && !Array.isArray(body)
+                    ? Object.fromEntries(
+                          Object.entries(body as object).map(([k, v]) => [k, decode(v as Json)]),
+                      )
+                    : json;
         }
         return json;
     }

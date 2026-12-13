@@ -29,6 +29,7 @@ import {
     callsOfRecord,
     contractDigest,
     createVerifier,
+    decode,
     snapshotDigest,
     startRecording,
     stepsOfModule,
@@ -495,6 +496,132 @@ describe('FIX050-14: a malformed lossless body is unknown, not a throw', () => {
         expect(by.requires.verdict).toBe('held');
         expect(by.ensures.verdict).toBe('held');
         expect(v.faults).toEqual([]);
+    });
+
+    // FIX050-14 follow-up: close the whole throw class. Every lossless tag in `decode` that could throw on a forged
+    // body ($map, $set, $bigint, $bytes, $object) now returns the body as written and is marked opaque by `opaqueIn`.
+    it('decode never throws on an ill-formed lossless body, and returns it as written', () => {
+        const illFormed: Json[] = [
+            {$map: 'x'},
+            {$set: 7},
+            {$bigint: 'x'},
+            {$bigint: 123},
+            {$bigint: {}},
+            {$bytes: 123},
+            {$object: null},
+            {$object: 5},
+            {$object: [1, 2]},
+        ];
+        for (const body of illFormed) {
+            expect(() => decode(body)).not.toThrow();
+            expect(decode(body)).toEqual(body); // no partial value the verifier could mistake for the real one
+        }
+    });
+
+    const doubleBig = contract(
+        {
+            params: [Defined()],
+            requires: [(n: bigint) => typeof n === 'bigint'],
+            ensures: [(r: bigint, n: bigint) => r === n + n],
+            effects: [],
+        },
+        function doubleBig(n: bigint): bigint {
+            return n + n;
+        },
+    );
+
+    it('a malformed $bigint is unknown, not a throw; a well-formed one verifies normally', () => {
+        const verifier = createVerifier({doubleBig});
+        const bad: Json[] = [{$bigint: 'x'}, {$bigint: 123}, {$bigint: {}}];
+        for (const value of bad) {
+            const call: RecordedCall = {
+                step: 'doubleBig',
+                args: [value],
+                outcome: {kind: 'return', value: {$bigint: '0'}},
+                uses: [],
+            };
+            expect(() => verifier.verify(call)).not.toThrow();
+            const by = Object.fromEntries(verifier.verify(call).bands.map(b => [b.band, b]));
+            expect(by.params.verdict).toBe('unknown');
+            expect(by.params.partly).toMatch(/does not decode/);
+            expect(by.requires.verdict).toBe('unknown');
+            expect(by.ensures.verdict).toBe('unknown');
+        }
+        const ok = verifier.verify({
+            step: 'doubleBig',
+            args: [{$bigint: '21'}],
+            outcome: {kind: 'return', value: {$bigint: '42'}},
+            uses: [],
+        });
+        const by = Object.fromEntries(ok.bands.map(b => [b.band, b]));
+        expect(by.params.verdict).toBe('held');
+        expect(by.requires.verdict).toBe('held');
+        expect(by.ensures.verdict).toBe('held');
+        expect(ok.faults).toEqual([]);
+    });
+
+    const readA = contract(
+        {
+            params: [Defined()],
+            requires: [(o: {a: number}) => typeof o.a === 'number'],
+            ensures: [(r: number, o: {a: number}) => r === o.a],
+            effects: [],
+        },
+        function readA(o: {a: number}): number {
+            return o.a;
+        },
+    );
+
+    it('a malformed $object is unknown, not a throw; a well-formed one verifies normally', () => {
+        const verifier = createVerifier({readA});
+        const bad: Json[] = [{$object: null}, {$object: 5}, {$object: [1, 2]}];
+        for (const value of bad) {
+            const call: RecordedCall = {
+                step: 'readA',
+                args: [value],
+                outcome: {kind: 'return', value: 0},
+                uses: [],
+            };
+            expect(() => verifier.verify(call)).not.toThrow();
+            const by = Object.fromEntries(verifier.verify(call).bands.map(b => [b.band, b]));
+            expect(by.params.verdict).toBe('unknown');
+            expect(by.params.partly).toMatch(/does not decode/);
+            expect(by.requires.verdict).toBe('unknown');
+            expect(by.ensures.verdict).toBe('unknown');
+        }
+        const ok = verifier.verify({
+            step: 'readA',
+            args: [{$object: {a: 7}}],
+            outcome: {kind: 'return', value: 7},
+            uses: [],
+        });
+        const by = Object.fromEntries(ok.bands.map(b => [b.band, b]));
+        expect(by.params.verdict).toBe('held');
+        expect(by.requires.verdict).toBe('held');
+        expect(by.ensures.verdict).toBe('held');
+        expect(ok.faults).toEqual([]);
+    });
+
+    const bytesLen = contract({params: [Defined()], effects: []}, function bytesLen(b: Uint8Array): number {
+        return b.length;
+    });
+
+    it('a malformed $bytes does not throw; a well-formed one still decodes ($bytes is opaque by design)', () => {
+        const verifier = createVerifier({bytesLen});
+        // A $bytes value is opaque whether or not its body is well-formed; the fix is only that decode no longer
+        // throws on a non-string body.
+        const values: Json[] = [{$bytes: 123}, {$bytes: 'AAEC'}];
+        for (const value of values) {
+            const call: RecordedCall = {
+                step: 'bytesLen',
+                args: [value],
+                outcome: {kind: 'return', value: 3},
+                uses: [],
+            };
+            expect(() => verifier.verify(call)).not.toThrow();
+            expect(verifier.verify(call).bands.find(b => b.band === 'params')!.verdict).toBe('unknown');
+        }
+        expect(decode({$bytes: 'AAEC'})).toEqual(new Uint8Array([0, 1, 2]));
     });
 });
 

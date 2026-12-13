@@ -157,12 +157,12 @@ function opaqueIn(json: Json, at = '$'): string | undefined {
         if (tag === '$object') {
             if (keys.includes('symbols')) return `${at} has members keyed by a symbol, which do not decode`;
             const body = json.$object;
-            return body && typeof body === 'object' && !Array.isArray(body)
+            return body !== null && typeof body === 'object' && !Array.isArray(body)
                 ? Object.entries(body).reduce<string | undefined>(
                       (why, [k, v]) => why ?? opaqueIn(v, `${at}.${k}`),
                       undefined,
                   )
-                : undefined;
+                : `${at} is written as $object, whose body is not a plain object, so it does not decode to the value judged`;
         }
         if (tag === '$map' || tag === '$set') {
             // The body `decode` requires: an array, and for `$map` an array of `[key, value]` pairs. A body of any
@@ -175,6 +175,14 @@ function opaqueIn(json: Json, at = '$'): string | undefined {
             if (tag === '$map' && body.some(entry => !Array.isArray(entry)))
                 return `${at} is written as $map, whose body is not an array of [key, value] pairs, so it does not decode to the value judged`;
             return opaqueIn(body, at);
+        }
+        if (tag === '$bigint') {
+            // The body `decode` requires: a decimal-integer string (`BigInt('x')` throws otherwise). Any other shape is
+            // ill-formed — it does not decode to what was judged — so mark it opaque (FIX050-14).
+            const body = json.$bigint;
+            return typeof body === 'string' && /^-?\d+$/.test(body)
+                ? undefined
+                : `${at} is written as $bigint, whose body is not a decimal-integer string, so it does not decode to the value judged`;
         }
         return undefined;
     }
