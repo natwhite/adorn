@@ -232,8 +232,13 @@ function parameterSegments(source: string): string[] | undefined {
     return undefined;
 }
 
-/** The index of the quote closing the string or template literal opened at `start`, or -1. */
-function skipQuoted(source: string, start: number, quote: string): number {
+/**
+ * The index of the quote closing the string or template literal opened at `start`, or -1. For a template
+ * literal it tracks `${...}` nesting, so a brace, quote or nested template inside a substitution does not end
+ * the scan early — the discipline the class-source scanners in `Adapters/legacy/FieldDecoratorFactory.ts`
+ * reuse (FIX050-13).
+ */
+export function skipQuoted(source: string, start: number, quote: string): number {
     for (let i = start + 1; i < source.length; i++) {
         const c = source[i];
         if (c === '\\') {

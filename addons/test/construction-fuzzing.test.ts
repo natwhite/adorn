@@ -514,4 +514,20 @@ describe('declaresOwnConstructor (DEC-138)', () => {
         ).toBeUndefined();
         expect(declaresOwnConstructor(Map)).toBeUndefined();
     });
+
+    // FIX050-13: a template literal nested inside a `${...}` substitution must not mislead the class-body
+    // scanner. The old scanner skipped a template by running to the next backtick, so a nested template
+    // returned its own text (a `}` or a quote) to the scanner — a `}` closed the method body early and made
+    // the real `constructor()` read as absent, and a quote left the body unclosed so the run declined.
+    it.each([
+        // A nested template whose content is a `}`; the real `constructor() { super(10) }` is its own.
+        [
+            "class A extends Object { m() { return `${this.b > 1 ? `}` : ''}`; } constructor() { super(10); } }",
+            true,
+        ],
+        // A nested template holding a quote, which used to leave the body unclosed → a wrong decline.
+        ["class A extends Object { m() { return `${x ? `'` : ''}`; } constructor() { super(10); } }", true],
+    ])('a template nested in ${...} does not mislead the scanner: %s -> %s', (source, expected) => {
+        expect(declaresOwnConstructor(classOf(source))).toBe(expected);
+    });
 });

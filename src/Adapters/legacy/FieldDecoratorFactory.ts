@@ -140,7 +140,7 @@
 
 import {askToWrite, askedOnApply} from '../../Core/callRecorder';
 import {ConstraintDescriptor} from '../../Core/Descriptor';
-import {DecoratorFactory} from '../../Core/common';
+import {DecoratorFactory, skipQuoted} from '../../Core/common';
 import {
     constructionWrapperOf,
     FieldContract,
@@ -674,8 +674,11 @@ function readClassBody(source: string): {text: string; blocks: number[]; closed:
             continue;
         }
         if (ch === '"' || ch === "'" || ch === '`') {
-            let j = i + 1;
-            while (j < source.length && source[j] !== ch) j += source[j] === '\\' ? 2 : 1;
+            // Skip the whole literal, tracking `${...}` nesting for a template (FIX050-13): a brace, a quote
+            // or a nested template inside a substitution must not be read back as code. An unterminated
+            // literal (`skipQuoted` returns -1) leaves the body unclosed, exactly as before.
+            const j = skipQuoted(source, i, ch);
+            if (j < 0) break;
             if (depth === 1)
                 out += ch !== '`' && source.slice(i + 1, j) === 'constructor' ? 'constructor' : ch + ch;
             i = j;
@@ -725,8 +728,10 @@ function classBodyStart(source: string): number {
             continue;
         }
         if (ch === '"' || ch === "'" || ch === '`') {
-            let j = i + 1;
-            while (j < source.length && source[j] !== ch) j += source[j] === '\\' ? 2 : 1;
+            // Skip the whole literal, tracking `${...}` nesting for a template (FIX050-13). An unterminated
+            // literal means there is no body to find, so give up as the old scan-to-end did.
+            const j = skipQuoted(source, i, ch);
+            if (j < 0) return -1;
             i = j;
             continue;
         }
