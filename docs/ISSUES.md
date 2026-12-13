@@ -200,7 +200,7 @@ Next: file a false-positive correction with ossf/malicious-packages.
 
 ### FIX050-14 — The out-of-process verifier can throw on a malformed record instead of returning `unknown`
 
-**Kind:** robustness / fail-safe · **Found:** 0.6.0 release review, 2026-12-13 · **Status:** OPEN (non-blocking; deferred, candidate for 0.7)
+**Kind:** robustness / fail-safe · **Found:** 0.6.0 release review, 2026-12-13 · **Status:** FIXED on master (2026-12-13, commits `34eefe3` + `ca5143a`; unreleased, ships in 0.7)
 
 A record whose framing, sequence and counts are valid (so `readRecord` accepts it) but whose call `args` carry an
 ill-shaped lossless body — e.g. `{"$map":"x"}`, where `$map` must decode from an array — makes the verifier throw
@@ -215,3 +215,16 @@ out-of-process verifier, so no current consumer needs the fix.
 
 Candidate fix: treat an ill-shaped lossless body (a `$map`/`$set` whose body is not the shape `decode` expects) as
 opaque → `unknown`, the way a genuinely opaque value already forces `unknown`, rather than letting `decode` throw.
+
+**Resolved (2026-12-13).** Took the candidate fix and extended it to the whole `decode` throw class, not just the
+reported `$map`/`$set` vector. Each throw-capable tag now guards its body shape in `decode` (`addons/record/encode.ts`)
+and returns the raw JSON as written instead of throwing, while `opaqueIn` (`addons/record/verify.ts`) flags the same
+ill-shaped body opaque so the band it feeds is `unknown`, never held — the two shape checks are kept identical per tag,
+so a malformed body can neither throw nor false-pass. Hardened: `$map`, `$set` (`34eefe3`); `$bigint`, `$bytes`,
+`$object` (`ca5143a`). A full audit of every other `decode` tag (`$undefined`, `$number`, `$date`, `$bag`, and the
+`$symbol`/`$function`/`$promise`/`$instance`/`$unreadable`/… tags that fall through to `return json`) confirmed none
+can throw on any JSON body, so the class is genuinely closed. The `$object` branch of `opaqueIn` also tightened
+(`body && …` → `body !== null && …`), which closes a latent false-pass (`{"$object":0}` previously decoded to `{}` and
+was judged; now opaque). Regression tests in `addons/record/verify.test.ts` cover each hardened tag (malformed →
+`unknown`, no throw; well-formed → still decodes and holds). Full gate green: typecheck, build, 152 suites / 3,412
+tests, lint (0 errors), lint:contracts. Merged to master (not a partial fix); unreleased.
