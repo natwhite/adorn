@@ -79,6 +79,14 @@ export type {
     SequenceCommandReport,
 } from './sequence';
 
+// `fuzzSequenceOf` (DEC-192) — the free-function twin of `fuzzSequence`: a sequence tester for a set of
+// `contract()`-wrapped free functions whose state is an argument (`statePosition`), not a receiver. It reuses the
+// exact oracle, generation/shrink and report machinery; the class `fuzzSequence` path is unchanged. Add-on-only,
+// fast-check-gated — ZERO new root exports (DEC-019). Returns the shared `SequenceResult`, so `formatSequenceReport`
+// renders it too. `fuzzSequenceOfAsync` is the async twin.
+export {fuzzSequenceOf, fuzzSequenceOfAsync} from './sequence-of';
+export type {SequenceOfOptions, SequenceCommandSpec, SequenceCommandInput} from './sequence-of';
+
 // The boundary report — a condition of shipping, not a nicety (§3). `formatSequenceReport` renders a
 // sequence result (its command set + coverage, and on a finding the shrunk enabled sequence).
 export {formatFuzzReport, formatSequenceReport} from './report';

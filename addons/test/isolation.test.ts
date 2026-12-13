@@ -74,6 +74,9 @@ describe('the runtime export surface is unchanged by the add-on', () => {
             // The stateful call-sequence tester (DEC-090) — also add-on-only, never on the root surface.
             'fuzzSequence',
             'fuzzSequenceAsync',
+            // The free-function sequence tester (DEC-192) — add-on-only, never on the root surface.
+            'fuzzSequenceOf',
+            'fuzzSequenceOfAsync',
             'formatFuzzReport',
             'formatSequenceReport',
             'arbitraryForConstraint',
