@@ -13,7 +13,7 @@ on **`adorn/introspection`**. Each subpath also exports the TypeScript types for
 
 The same registry read feeds every projection:
 
-- **Docs:** `documentClass` · `documentContracts` → `renderMarkdown` · `generateMarkdown`.
+- **Docs:** `documentClass` · `documentContracts` · `documentFunction` → `renderMarkdown` · `generateMarkdown` · `renderFunctionsMarkdown`.
 - **JSON Schema (draft 2020-12), descriptive:** `schemaForClass` · `schemaForContracts` → `serializeSchema` ·
   `generateSchema`. Degradation always goes toward the *weaker* true statement — an over-claiming schema is worse
   than none.

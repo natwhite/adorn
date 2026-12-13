@@ -20,12 +20,15 @@ projections with no decorators and no compiler flags.
   `ArrayOf`, `Dictionary`, `Shape`) the failing key on `path` and the inner rule that refused there on
   `rejectedBy` (absent when no single rule refused, such as a missing required field).
 - **`contract(spec, fn)`** — the functional twin of `@Contract` / `@Requires` / `@Ensures` / `@Returns` /
-  `@Observe`: wrap a plain function with `{params, requires, ensures, returns, observe}` from descriptors, no
+  `@Observe`: wrap a plain function with `{params, requires, ensures, returns, observe, effects}` from descriptors, no
   class or decoration point. It runs the *same* precondition/postcondition oracles the decorators do (no drift),
   settles an async result before the return band, and — with `observe` set — emits `completed` / `violation`
-  events to the installed sink. A zero-class codebase can adopt the enforcement layer whole. A `requires` or
+  events to the installed sink (the `observe` option also carries span `attributes` and exposes the step's declared
+  effect handles, DEC-187). A zero-class codebase can adopt the enforcement layer whole. A `requires` or
   `ensures` entry may be a closure or a [relation](#relational-clauses-as-values), a clause written as data.
-  `params` is the function's **signature** (see [below](#the-signature)).
+  `params` is the function's **signature** (see [below](#the-signature)). The `effects` option declares the step's
+  effect capabilities — the frame rule (DEC-139), enforced per call through a `capabilities({...})` bag passed as a
+  direct argument, so `contract.checked` may return `band: 'effects'`; see [the frame rule](add-ons.md#adorneffects--the-frame-rule).
 - **`contract.checked(spec, fn)`** — the non-throwing twin: each call returns a `ContractVerdict` — the per-call
   outcome *as data* (`{ok, value}` on success; `{ok:false, band, index, id?, facts, value?, message}` for a
   contract failure; `{ok:false, band:'body', error}` for a thrown body) — with no global state (never the

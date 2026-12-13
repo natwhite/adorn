@@ -3,7 +3,7 @@
 [← README](../README.md) · [Decorators & contracts](decorators.md) · [Schemas & projections](schemas.md) · [Functional API](functional-api.md) · [Observability & privacy](observability.md)
 
 The add-ons ship in the package as **opt-in subpath exports**: built into `dist`, reachable as `adorn/otel`,
-`adorn/test`, `adorn/eslint` and `adorn/effects`, but importing the package root (`require('adorn')`) never pulls them — the core
+`adorn/test`, `adorn/eslint`, `adorn/effects` and `adorn/record`, but importing the package root (`require('adorn')`) never pulls them — the core
 runtime dependency stays `tslib` alone, asserted by the isolation tests. Each declares its heavy dependencies as
 **optional peers** you install only when you use that entry point.
 
@@ -302,6 +302,12 @@ redaction, which this add-on does not do.
   `Order`, `RecordGap`. A use the record cannot answer stops the run there; what it did not reach is unexamined, never
   missing. Strict mode (the default) reports the first divergence, lenient all. `partlyCompared` lists matched entries
   whose snapshots hold a class instance, found equal only as far as a snapshot reads. `startReplay` is the same in parts.
+- **The out-of-process verifier** (DEC-168, DEC-169): `createVerifier`, `verifyRecord`, `callsOfRecord` and
+  `snapshotDigest` read a `/2` record and re-judge each call's claimed verdicts, using the band evaluator
+  `adorn/introspection` exposes (`loadStep`, `judgeBands`, `stepsOfModule`) — adorn owns the evaluator and the codec,
+  the other process owns the format. `callAgain` re-runs a world-free step on a recorded call's arguments; `freezePlain`
+  and `rawTargetOf` are exported for a runner that freezes and re-calls as record mode does; `remoteRun({isolate:
+  true})` shares no object between an `effects: []` step and its caller.
 
 ```ts
 import {recordRun, replay} from 'adorn/record';

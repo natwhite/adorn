@@ -8,6 +8,24 @@ All notable changes to this project are documented here. The format is based on
 
 ### Added
 
+- **`files.readsRoot: false` and `programs.env`** (DEC-188, DEC-189): a files capability may leave its root unread (it
+  resolves and scopes paths without reading the root), and a program may start with an explicit environment instead of
+  inheriting the host's.
+- **The functional `observe` option carries span `attributes` and exposes the declared effect handles** (DEC-187): an
+  observation names the span's attributes and the effect handles the step declared.
+- **The function and method fuzzers report every case** (DEC-171, DEC-184, DEC-186): `onCase` on `fuzzMethod` and its
+  kin; `plainObjects` makes plain objects on request; `arbitraries` takes a caller's arbitrary per position — so a
+  verifier can judge the fuzz again.
+- **Re-running a recorded call, and isolation** (DEC-177 to DEC-183): `callAgain` re-runs a world-free step on a
+  recorded call's arguments; `freezePlain` and `rawTargetOf` are exported (freeze a plain value as record mode does;
+  the function a `contract()` wrapper wraps); the call-recorder seam gains `handIn`/`handOut`; `remoteRun({isolate:
+  true})` shares no object between an `effects: []` step and its caller, deciding the hand-over once at settle and
+  refusing to let an isolated call write adorn's module state.
+- **The out-of-process verifier's record format `/2`** (DEC-168, DEC-170 to DEC-173, DEC-176): what a verifier in
+  another process needs to judge a call again — the record freezes a call's plain arguments on entry and its plain
+  result before the bands that run after the body, says whether its `contract()` function is an export of the steps'
+  module, and carries each fuzz case. The boundary: adorn owns the evaluator and the codec, Hence owns the process and
+  the format.
 - **The out-of-process verifier's evaluator** (DEC-169, for Hence DEC-469): `adorn/introspection` exports `loadStep`,
   `judgeBands` and `stepsOfModule`, which judge every band of a recorded call again by the band evaluator `contract()`
   runs (`src/Functional/bands.ts`); `adorn/record` exports `createVerifier`, `verifyRecord`, `callsOfRecord` and
@@ -66,6 +84,22 @@ All notable changes to this project are documented here. The format is based on
 
 ### Changed
 
+- **The effects lint closes more ambient channels** (DEC-153 to DEC-156, DEC-158, DEC-175, DEC-185). `no-ambient-effect`
+  now reads the clock and chance through `Intl.DateTimeFormat`, `Temporal.Now`, `Date`'s function members, events,
+  performance entries, `File`, Web Crypto, `URL.createObjectURL`, `AbortSignal.timeout`, `Buffer.allocUnsafe`,
+  `navigator`, `WeakRef`, `FinalizationRegistry`, the message channels and the compression streams; `no-escape-hatch`
+  reports a module named by a URL and CommonJS's `module` other than `module.exports`; `no-module-state` sees a
+  module-level collection changed in place, and a module collection handed on.
+- **The settings lock withholds adorn's own clock, and freezes more** (DEC-157, DEC-159, DEC-160, DEC-162): adorn's own
+  timing reads a clock captured when adorn loads, and once the settings are locked that clock is withheld from the code
+  adorn runs; a `contract()` wrapper's metadata is kept in a private store, frozen through; the diagnostics setters are
+  under the settings lock.
+- **Record and replay correctness** (DEC-161, DEC-163 to DEC-167, DEC-174): a record bag's members are frozen and the
+  host checks an effects band's uses; a record faults a value its bands checked that a clause then changed, and a
+  snapshot runs no code; a descriptor is known by where it came from and a spec is read once; a call's outcome is
+  classified once and reported once; a clause that changes what no snapshot reads is seen, or its band is marked partly
+  established; an effects band claiming fewer uses than its call made, or left open while another call made a world use,
+  is a fault or only partly established.
 - **`adorn/record`** (DEC-148, DEC-149): the format is `hence.adorn-record/1`, and `/0` is refused. `absent` names
   its list `notOffered`. `recordRun` opens `out` exclusively before the run and refuses a file already there or under
   a bag's root (`RecordRefused`); a failure to write the record throws (the `warn` option is gone). Snapshots read own

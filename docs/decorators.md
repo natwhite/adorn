@@ -507,6 +507,9 @@ runs — a fuzzer checking them checks exactly what enforcement enforces, with n
 measures duration, including async and Observable-like returns (`setTimingSink(fn)` routes it). `Observe()` opens
 an observation span over the observation seam carrying a declared `SpanKind`.
 
+`@Effects([...])` declares a method's effect capabilities — the frame rule (DEC-139), enforced per call through a
+`capabilities({...})` bag passed as a direct argument; see [the frame rule](add-ons.md#adorneffects--the-frame-rule).
+
 `@Sensitive` / `@Telemetry` and the safe-by-default redaction runtime are covered in
 [Observability & privacy](observability.md).
 

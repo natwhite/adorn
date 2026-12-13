@@ -5,9 +5,10 @@
 > documentation, tests, observability, and an LLM tool schema are all **derived from that one declaration**, so
 > those artifacts can't drift from each other by construction, not by discipline.
 
-**MIT · TypeScript · pre-1.0.** The core has a single runtime dependency (`tslib`). Three opt-in add-ons —
-`adorn/otel` (OpenTelemetry), `adorn/test` (property-based testing) and `adorn/eslint` (build-time contract lint) —
-sit behind optional peer dependencies, so the package root stays `tslib`-only.
+**MIT · TypeScript · pre-1.0.** The core has a single runtime dependency (`tslib`). Five opt-in add-ons —
+`adorn/otel` (OpenTelemetry), `adorn/test` (property-based testing) and `adorn/eslint` (build-time contract lint)
+sit behind optional peer dependencies, while `adorn/effects` (the frame rule's Node side) and `adorn/record` (run
+record and replay) have no dependency — so the package root stays `tslib`-only.
 
 ```bash
 npm install adorn
@@ -166,13 +167,14 @@ it uses and a bundler can tree-shake the rest. Each subpath also exports the Typ
 | --- | --- |
 | `adorn` | Decorators; the descriptor factories + the `Contracts` facade; `contract` / `contract.checked`; `Verify` / `Enforce`; `defineConstraint`; and the configuration setters (`setViolationPolicy`, `setObservationSink`, …). |
 | `adorn/schema` | The projections — `toolSchemaForMethod`, `toolSchemaFrom`, `schemaForClass`, and the docs generators. |
-| `adorn/introspection` | The registry reads (`getContractsForClass`, `getEffective*`), the shared evaluators, `normalise` / `sameNormalForm` for comparing relational clauses, and `contractDiff` / `contractSnapshot` / `fragmentImplies` for breaking-change checks between two versions of a contract. |
-| `adorn/observe` | Observation plumbing — `getObservationSink`, `nextCallId`, `settle`, `violationFromCheck`, `numericBoundOf`, and the `ObservationSink` model. |
+| `adorn/introspection` | The registry reads (`getContractsForClass`, `getEffective*`), the shared evaluators (incl. `loadStep` / `judgeBands` / `stepsOfModule`, the band evaluator an out-of-process verifier re-runs), `normalise` / `sameNormalForm` for comparing relational clauses, and `contractDiff` / `contractSnapshot` / `fragmentImplies` for breaking-change checks between two versions of a contract. |
+| `adorn/observe` | Observation plumbing — `getObservationSink`, `nextCallId`, `settle`, `violationFromCheck`, `numericBoundOf`, the `ObservationSink` model, the call-recorder seam (`setCallRecorder`) and `lockSettings`. |
 | `adorn/privacy` | The telemetry / privacy-review projection — `telemetryForClass`, `generateTelemetryReport`. |
 | `adorn/otel` | An OpenTelemetry `ObservationSink` (optional peer `@opentelemetry/api`). |
 | `adorn/test` | Property-based testing from descriptors (optional peer `fast-check`). |
-| `adorn/eslint` | A typed typescript-eslint plugin with `recommended`, `strict` and `boundary(globs)` presets (optional peers `@typescript-eslint/utils`, `eslint`). |
+| `adorn/eslint` | A typed typescript-eslint plugin with `recommended`, `strict`, `boundary(globs)` and `configs.effects` (the frame rule's static half, ADN0511–ADN0517) presets, plus `effectsFiles(globs)` (optional peers `@typescript-eslint/utils`, `eslint`). |
 | `adorn/effects` | The frame rule's Node side (DEC-139): `nodeCapabilities` (files, clocks, random sources, environment, network, a log writer, programs, shared memory) for steps declaring `effects`. No dependency. |
+| `adorn/record` | A run's diagnostic record and its replay (DEC-145): `recordRun` / `replay`, out-of-process `remoteRun` / `serveRemote`, and the out-of-process verifier (`createVerifier` / `verifyRecord`). No dependency. |
 | `adorn/package.json` | The package manifest, so a consumer can record the installed version (`require('adorn/package.json').version`). |
 
 ## Documentation
@@ -217,10 +219,10 @@ public surface is pinned by a test, and the suite is green.
 - Dates, timestamps and durations compared as instants and lengths (`TimeContracts`), and literal-text and
   named-format string descriptors.
 
-**On the roadmap** — a TC39 standard-decorators adapter (`adorn/standard`) beside the legacy one, consumer-facing
-JSDoc carried into `dist`, and string-format fuzzing arbitraries. A few known limitations (minification degrades the
-parameter names read from source, so a name that keys anything is declared with `@Name`; closures are enforced but unprojectable; constructor-parameter decorators are not yet
-supported) are documented in [Decorators & contracts](docs/decorators.md#known-limitations).
+**On the roadmap** — a TC39 standard-decorators adapter (`adorn/standard`) beside the legacy one, and consumer-facing
+JSDoc carried into `dist`. A few known limitations (minification degrades the
+parameter names read from source, so a name that keys anything is declared with `@Name`; closures are enforced but
+unprojectable) are documented in [Decorators & contracts](docs/decorators.md#known-limitations).
 
 ## Contributing / build from source
 

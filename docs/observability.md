@@ -20,6 +20,10 @@ facts as a declared numeric bound ([below](#reading-a-numeric-bound-refusal)). T
 > Installing a sink stays on the root (`setObservationSink` is a configuration verb, like `setViolationPolicy`);
 > *reading* or *constructing* observation data lives on `adorn/observe`.
 
+`adorn/observe` also holds the call-recorder seam (`setCallRecorder`) and `lockSettings` (a trusted bootstrap that
+freezes the settings), both covered in [Add-ons](add-ons.md). The functional `observe` option carries span
+`attributes` and exposes the step's declared effect handles (DEC-187).
+
 ### Emitting without decorators
 
 The stream isn't decorator-only — a functional codebase (no classes to `@Observe`) emits point events straight to
