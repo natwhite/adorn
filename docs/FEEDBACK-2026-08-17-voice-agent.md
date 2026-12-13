@@ -1660,6 +1660,8 @@ failure its own header promises to avoid, now confirmed from outside.
 
 ## L23 — one `gapFill` for all positions, so a function taking a fixture cannot be fuzzed
 
+**Shipped (2026-12-13).** Per-position generators now exist two ways: `fuzzFunction` took a per-position `arbitraries` array as of DEC-186 (2026-12-11), and the new free-function sequence driver `fuzzSequenceOf` (DEC-192) takes per-command `SequenceCommandSpec.arbitraries` plus a `start()`-fed state position. A fixture-taking position is fed its own arbitrary (or the `start` factory) instead of the single `gapFill`.
+
 **Severity: a false positive on the dominant shape in this codebase**, and the same shape as L22 —
 the driver calls the function wrongly and attributes the consequence to the function.
 
@@ -1714,6 +1716,8 @@ works. Against `TESTING-EXTENSIONS.md`'s plan to seed the stateful-sequence driv
 consumer the driver cannot start.
 
 ## L24 — the stateful-sequence bet is receiver-shaped, and neither current consumer has a receiver
+
+**Shipped (2026-12-13).** `fuzzSequenceOf` (DEC-192) reaches the free-function shape: a command set of `contract()`-wrapped functions, a `start()` factory for the state, and `statePosition` (default 0) naming the state argument; enabledness is declared with the new functional `enabledWhen` and evaluated through the SAME `evaluateEnabledness` as `@EnabledWhen`. It reuses the existing oracle/gen/shrink/report wholesale; the class `fuzzSequence` path is unchanged. State evolves by in-place mutation (the receiver model).
 
 **This section replaces a wrong one.** It first read _"the interesting properties are relational, that
 is `fc.commands` territory, and we do not think adorn should build it — just say the absence is
