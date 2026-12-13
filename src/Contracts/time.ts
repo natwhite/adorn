@@ -276,6 +276,7 @@ function describeBounded(type: TimeType) {
 export const dateConstraint = defineConstraint<TimeBoundsParams, string>({
     kind: 'string',
     constraint: 'time.date',
+    paramKeys: ['min', 'max'],
     derive: deriveBounded('date'),
     describe: describeBounded('date'),
     schema: () => ({type: 'string', format: 'date'}),
@@ -288,6 +289,7 @@ export const dateConstraint = defineConstraint<TimeBoundsParams, string>({
 export const timestampConstraint = defineConstraint<TimeBoundsParams, string>({
     kind: 'string',
     constraint: 'time.timestamp',
+    paramKeys: ['min', 'max'],
     derive: deriveBounded('timestamp'),
     describe: describeBounded('timestamp'),
     schema: () => ({type: 'string', format: 'date-time'}),
@@ -302,6 +304,7 @@ export const timestampConstraint = defineConstraint<TimeBoundsParams, string>({
 export const durationConstraint = defineConstraint<TimeBoundsParams, string>({
     kind: 'string',
     constraint: 'time.duration',
+    paramKeys: ['min', 'max'],
     derive: deriveBounded('duration'),
     describe: describeBounded('duration'),
     schema: () => ({type: 'string', pattern: DURATION_SOURCE}),
@@ -395,6 +398,7 @@ const HOLDS: Readonly<Record<TimeCompareOp, (a: number, b: number) => boolean>> 
 export const timeCompareRelation = defineConstraint<TimeCompareParams>({
     kind: 'generic',
     constraint: 'relation.time',
+    paramKeys: ['type', 'op', 'left', 'right'],
     derive: ({type, op, left, right}) => {
         const read = readerFor(type, 'relation.time');
         if (!Object.prototype.hasOwnProperty.call(HOLDS, op)) {

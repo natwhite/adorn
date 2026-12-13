@@ -36,6 +36,7 @@ const isNullable = (params: Readonly<NullableParams>): Predicate => {
 export const nullableConstraint = defineConstraint<NullableParams>({
     kind: 'generic',
     constraint: 'nullable',
+    paramKeys: ['item'],
     derive: isNullable,
     // Transparent (DEC-060): adds NO segment of its own — `Nullable(Dictionary(...))` points straight inside.
     locate: params => {

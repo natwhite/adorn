@@ -69,6 +69,7 @@ const isDictionary = (params: Readonly<DictionaryParams>): Predicate => {
 export const dictionaryConstraint = defineConstraint<DictionaryParams>({
     kind: 'generic',
     constraint: 'dictionary',
+    paramKeys: ['value'],
     derive: isDictionary,
     // First failing KEY (DEC-060): re-walks in the same order as `isDictionary`'s `every`, delegating into
     // the value descriptor so a dict of shapes yields a deep path (`["slotInput", "when"]`).
@@ -282,6 +283,7 @@ const isFields = (params: Readonly<FieldsParams>): Predicate => {
 export const fieldsConstraint = defineConstraint<FieldsParams>({
     kind: 'generic',
     constraint: 'fields',
+    paramKeys: ['fields', 'extra'],
     derive: isFields,
     // First failing FIELD (DEC-060), optional-aware, carrying the innermost `expected` (round-4 §2.2).
     locate: params => {

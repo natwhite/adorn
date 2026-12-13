@@ -522,6 +522,7 @@ const isNamedFormat = (params: Readonly<FormatParams>): Predicate => {
 export const minLengthConstraint = defineConstraint<MinLengthParams, string>({
     kind: 'string',
     constraint: 'minLength',
+    paramKeys: ['minLength'],
     derive: atLeastLength,
     // Inclusive, as the check is (`minLength(3)` accepts `'abc'`), and worded as `maxLength` below is. The 0.4.0
     // wording, "greater than", said the opposite of the boundary the predicate draws (DEC-137).
@@ -532,6 +533,7 @@ export const minLengthConstraint = defineConstraint<MinLengthParams, string>({
 export const maxLengthConstraint = defineConstraint<MaxLengthParams, string>({
     kind: 'string',
     constraint: 'maxLength',
+    paramKeys: ['maxLength'],
     derive: atMostLength,
     describe: params => `a string of length less than or equal to ${params.maxLength}`,
     schema: params => ({type: 'string', maxLength: params.maxLength}),
@@ -552,6 +554,7 @@ export const maxLengthConstraint = defineConstraint<MaxLengthParams, string>({
 export const notEmptyConstraint = defineConstraint<MinLengthParams, string>({
     kind: 'string',
     constraint: 'notEmpty',
+    paramKeys: ['minLength'],
     derive: atLeastLength,
     describe: () => 'a non-empty string',
     schema: params => ({type: 'string', minLength: params.minLength}),
@@ -566,6 +569,7 @@ export const notEmptyConstraint = defineConstraint<MinLengthParams, string>({
 export const stringConstraint = defineConstraint<JsonObject, string>({
     kind: 'string',
     constraint: 'string',
+    paramKeys: [],
     derive: () => (value: unknown) => typeof value === 'string',
     describe: () => 'a string',
     schema: () => ({type: 'string'}),
@@ -574,6 +578,7 @@ export const stringConstraint = defineConstraint<JsonObject, string>({
 export const matchesConstraint = defineConstraint<PatternParams, string>({
     kind: 'string',
     constraint: 'matches',
+    paramKeys: ['pattern'],
     derive: matchesPattern,
     describe: params => `a string matching /${params.pattern.source}/${params.pattern.flags}`,
     /**
@@ -596,6 +601,7 @@ export const matchesConstraint = defineConstraint<PatternParams, string>({
 export const emailConstraint = defineConstraint<PatternParams, string>({
     kind: 'string',
     constraint: 'email',
+    paramKeys: ['pattern'],
     derive: matchesPattern,
     describe: () => 'an email address',
     /**
@@ -622,6 +628,7 @@ export const emailConstraint = defineConstraint<PatternParams, string>({
 export const startsWithConstraint = defineConstraint<StartsWithParams, string>({
     kind: 'string',
     constraint: 'startsWith',
+    paramKeys: ['prefix'],
     derive: startsWithText,
     describe: params => `a string starting with ${JSON.stringify(params.prefix)}`,
     schema: params => literalSchema(params.prefix, '^', ''),
@@ -631,6 +638,7 @@ export const startsWithConstraint = defineConstraint<StartsWithParams, string>({
 export const endsWithConstraint = defineConstraint<EndsWithParams, string>({
     kind: 'string',
     constraint: 'endsWith',
+    paramKeys: ['suffix'],
     derive: endsWithText,
     describe: params => `a string ending with ${JSON.stringify(params.suffix)}`,
     schema: params => literalSchema(params.suffix, '', '$'),
@@ -640,6 +648,7 @@ export const endsWithConstraint = defineConstraint<EndsWithParams, string>({
 export const containsConstraint = defineConstraint<ContainsParams, string>({
     kind: 'string',
     constraint: 'contains',
+    paramKeys: ['part'],
     derive: containsText,
     describe: params => `a string containing ${JSON.stringify(params.part)}`,
     schema: params => literalSchema(params.part, '', ''),
@@ -652,6 +661,7 @@ export const containsConstraint = defineConstraint<ContainsParams, string>({
 export const formatConstraint = defineConstraint<FormatParams, string>({
     kind: 'string',
     constraint: 'format',
+    paramKeys: ['format'],
     derive: isNamedFormat,
     // `derive` has already refused an unknown name, so these lookups always find one.
     describe: params => namedFormat(params).describe,
@@ -661,6 +671,7 @@ export const formatConstraint = defineConstraint<FormatParams, string>({
 export const urlConstraint = defineConstraint<UrlParams, string>({
     kind: 'string',
     constraint: 'url',
+    paramKeys: ['protocols'],
     derive: isUrl,
     describe: params => `a URL using ${params.protocols.map(stripColon).join(' or ')}`,
     /**
@@ -680,6 +691,7 @@ export const urlConstraint = defineConstraint<UrlParams, string>({
 export const uuidConstraint = defineConstraint<JsonObject, string>({
     kind: 'string',
     constraint: 'uuid',
+    paramKeys: [],
     derive: () => isUuid,
     describe: () => 'a UUID',
     schema: () => ({type: 'string', format: 'uuid'}),
@@ -692,6 +704,7 @@ export const uuidConstraint = defineConstraint<JsonObject, string>({
 export const dateTimeConstraint = defineConstraint<JsonObject, string>({
     kind: 'string',
     constraint: 'dateTime',
+    paramKeys: [],
     derive: () => isRfc3339DateTime,
     describe: () => 'an RFC 3339 date-time',
     schema: () => ({type: 'string', format: 'date-time'}),
@@ -701,6 +714,7 @@ export const dateTimeConstraint = defineConstraint<JsonObject, string>({
 export const ipv4Constraint = defineConstraint<JsonObject, string>({
     kind: 'string',
     constraint: 'ipv4',
+    paramKeys: [],
     derive: () => isIpv4,
     describe: () => 'an IPv4 address',
     schema: () => ({type: 'string', format: 'ipv4'}),

@@ -20,6 +20,7 @@ import {defineConstraint, JsonObject} from '../Core/Descriptor';
 export const definedConstraint = defineConstraint<JsonObject, NonNullable<unknown> | null>({
     kind: 'generic',
     constraint: 'defined',
+    paramKeys: [],
     derive: () => (value: unknown) => value !== undefined,
     describe: () => 'any value except undefined',
     // Exact over JSON instances: every JSON value is defined.
@@ -34,6 +35,7 @@ export function Defined() {
 export const functionConstraint = defineConstraint<JsonObject, (...args: never[]) => unknown>({
     kind: 'generic',
     constraint: 'function',
+    paramKeys: [],
     derive: () => (value: unknown) => typeof value === 'function',
     describe: () => 'a function',
     // Exact over JSON instances: no JSON value is a function, so the fragment accepts none.

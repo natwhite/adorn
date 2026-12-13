@@ -79,6 +79,7 @@ const isOneOf =
 export const oneOfConstraint = defineConstraint<OneOfParams>({
     kind: 'generic',
     constraint: 'oneOf',
+    paramKeys: ['values'],
     derive: isOneOf,
     // JSON-rendered members so the prose is unambiguous about type: `one of "celsius", "fahrenheit"`
     // for strings, `one of 1, 2, 3` for numbers — a quoted string is never confused with a number.
@@ -192,6 +193,7 @@ export interface ConstParams extends JsonObject {
 export const constConstraint = defineConstraint<ConstParams>({
     kind: 'generic',
     constraint: 'const',
+    paramKeys: ['value'],
     derive:
         (params: Readonly<ConstParams>): Predicate =>
         (value: unknown) =>

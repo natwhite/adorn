@@ -7,8 +7,10 @@
 import 'reflect-metadata';
 import {
     Between,
+    constraintFromJSON,
     Contract,
     contract,
+    defineConstraint,
     Ensures,
     Name,
     NumberContracts as N,
@@ -138,5 +140,63 @@ describe('unknown members are refused (DEC-136)', () => {
     it('contractDiff reads a stored side through the same strict reader', () => {
         const live = contractSnapshot(Account.prototype, 'deposit');
         expect(() => contractDiff({...base(), extra: 1} as never, live)).toThrow(/unknown member 'extra'/);
+    });
+});
+
+describe("a serialized descriptor's params members are checked against the definition (FIX050-10)", () => {
+    // A stored snapshot carrying an integer param, as parsed JSON the strict reader re-reads.
+    const withInteger = () =>
+        JSON.parse(
+            JSON.stringify(contractSnapshot(contract({params: [N.Integer()]}, (x: number) => x))),
+        ) as Record<string, any>;
+
+    it('round-trips a well-formed built-in descriptor unchanged', () => {
+        const snap = withInteger();
+        expect(() => contractSnapshot(snap)).not.toThrow();
+        expect(contractSnapshot(snap)).toEqual(snap);
+    });
+
+    it('refuses a params member the constraint does not declare, in a params stack', () => {
+        const snap = withInteger();
+        // `integer` takes no params; `{inclusiv: true}` is a misspelling that used to be accepted as it stood.
+        snap.params[0].stack[0].params.inclusiv = true;
+        expect(() => contractSnapshot(snap)).toThrow(
+            /params\[0\]\.stack\[0\]\.params: unknown member 'inclusiv'/,
+        );
+    });
+
+    it('refuses an undeclared params member on a bounded constraint too', () => {
+        const snap = JSON.parse(
+            JSON.stringify(contractSnapshot(contract({params: [N.Between(0, 10)]}, (x: number) => x))),
+        ) as Record<string, any>;
+        snap.params[0].stack[0].params.step = 2; // `between` declares min/max only
+        expect(() => contractSnapshot(snap)).toThrow(
+            /params\[0\]\.stack\[0\]\.params: unknown member 'step'/,
+        );
+    });
+
+    it('constraintFromJSON refuses an undeclared params member on rehydration', () => {
+        expect(() =>
+            constraintFromJSON({kind: 'number', constraint: 'integer', params: {inclusiv: true}} as never),
+        ).toThrow(/inclusiv/);
+        // A well-formed one still rehydrates.
+        expect(() => constraintFromJSON({kind: 'number', constraint: 'integer', params: {}})).not.toThrow();
+    });
+
+    it('leaves a custom constraint that declares no paramKeys unchecked (its params are its own business)', () => {
+        const loose = defineConstraint({
+            kind: 'generic',
+            constraint: 'fix050-10:loose',
+            derive: () => () => true,
+            describe: () => 'anything',
+        });
+        expect(loose).toBeDefined();
+        expect(() =>
+            constraintFromJSON({
+                kind: 'generic',
+                constraint: 'fix050-10:loose',
+                params: {anything: 1},
+            } as never),
+        ).not.toThrow();
     });
 });

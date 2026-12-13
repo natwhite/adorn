@@ -116,6 +116,7 @@ export const arrayOfConstraint = defineConstraint<ArrayOfParams>({
     // `{type: 'array'}` keyword carries the type the descriptor kind does not.
     kind: 'generic',
     constraint: 'arrayOf',
+    paramKeys: ['item', 'minItems', 'maxItems'],
     derive: isArrayOf,
     // First failing INDEX (DEC-060): container/length failures return `undefined` (→ root) BEFORE the
     // element loop, matching `isArrayOf`'s short-circuit; then the same left-to-right element order.

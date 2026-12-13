@@ -250,6 +250,7 @@ const numeric = (fragment: JsonObject): JsonObject => {
 export const minConstraint = defineConstraint<MinParams, number>({
     kind: 'number',
     constraint: 'min',
+    paramKeys: ['min'],
     derive: atLeast,
     describe: params => `a number greater than or equal to ${params.min}`,
     schema: params => numeric({minimum: params.min}),
@@ -258,6 +259,7 @@ export const minConstraint = defineConstraint<MinParams, number>({
 export const maxConstraint = defineConstraint<MaxParams, number>({
     kind: 'number',
     constraint: 'max',
+    paramKeys: ['max'],
     derive: atMost,
     describe: params => `a number less than or equal to ${params.max}`,
     schema: params => numeric({maximum: params.max}),
@@ -266,6 +268,7 @@ export const maxConstraint = defineConstraint<MaxParams, number>({
 export const greaterThanConstraint = defineConstraint<ExclusiveMinParams, number>({
     kind: 'number',
     constraint: 'greaterThan',
+    paramKeys: ['exclusiveMin'],
     derive: above,
     describe: params => `a number greater than ${params.exclusiveMin}`,
     schema: params => numeric({exclusiveMinimum: params.exclusiveMin}),
@@ -274,6 +277,7 @@ export const greaterThanConstraint = defineConstraint<ExclusiveMinParams, number
 export const lessThanConstraint = defineConstraint<ExclusiveMaxParams, number>({
     kind: 'number',
     constraint: 'lessThan',
+    paramKeys: ['exclusiveMax'],
     derive: below,
     describe: params => `a number less than ${params.exclusiveMax}`,
     schema: params => numeric({exclusiveMaximum: params.exclusiveMax}),
@@ -282,6 +286,7 @@ export const lessThanConstraint = defineConstraint<ExclusiveMaxParams, number>({
 export const betweenConstraint = defineConstraint<RangeParams, number>({
     kind: 'number',
     constraint: 'between',
+    paramKeys: ['min', 'max'],
     derive: within,
     describe: params => `a number between ${params.min} and ${params.max} (inclusive)`,
     schema: params => numeric({minimum: params.min, maximum: params.max}),
@@ -300,6 +305,7 @@ export const betweenConstraint = defineConstraint<RangeParams, number>({
 export const integerConstraint = defineConstraint<JsonObject, number>({
     kind: 'number',
     constraint: 'integer',
+    paramKeys: [],
     derive: whole,
     describe: () => 'an integer',
     // The one fragment that narrows rather than annotates: `integer` *is* a JSON Schema type.
@@ -309,6 +315,7 @@ export const integerConstraint = defineConstraint<JsonObject, number>({
 export const finiteConstraint = defineConstraint<JsonObject, number>({
     kind: 'number',
     constraint: 'finite',
+    paramKeys: [],
     derive: finite,
     describe: () => 'a finite number',
     // A type fragment, truthful because `finite` type-guards (like `integer`): the schema's `number`
@@ -319,6 +326,7 @@ export const finiteConstraint = defineConstraint<JsonObject, number>({
 export const multipleOfConstraint = defineConstraint<MultipleOfParams, number>({
     kind: 'number',
     constraint: 'multipleOf',
+    paramKeys: ['multipleOf'],
     derive: multipleOf,
     describe: params => `a multiple of ${params.multipleOf}`,
     schema: params => numeric({multipleOf: params.multipleOf}),

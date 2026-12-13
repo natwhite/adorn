@@ -152,6 +152,7 @@ const HOLDS: Readonly<Record<CompareOp, (a: unknown, b: unknown) => boolean>> = 
 export const compareRelation = defineConstraint<CompareParams>({
     kind: 'generic',
     constraint: 'relation.compare',
+    paramKeys: ['op', 'left', 'right'],
     // `op` is checked by an own-property lookup, at construction and at rehydration: an inherited name
     // (`constructor`, `toString`) would otherwise be called as the comparison and its truthy result make the
     // clause always hold, and an unknown one would throw on every call (RELEASE-REVIEW finding 4).
@@ -197,6 +198,7 @@ export interface SatisfiesParams extends JsonObject {
 export const satisfiesRelation = defineConstraint<SatisfiesParams>({
     kind: 'generic',
     constraint: 'relation.satisfies',
+    paramKeys: ['operand', 'descriptor'],
     derive: ({operand, descriptor}) => {
         const predicate = constraintFromJSON(descriptor).predicate;
         return bindings => predicate(evaluate(operand, bindings));
@@ -247,6 +249,7 @@ const predicates = (clauses: ReadonlyArray<SerializedConstraint>): Predicate[] =
 export const allRelation = defineConstraint<ClausesParams>({
     kind: 'generic',
     constraint: 'relation.all',
+    paramKeys: ['clauses'],
     derive: ({clauses}) => {
         const each = predicates(clauses);
         return bindings => each.every(p => p(bindings));
@@ -257,6 +260,7 @@ export const allRelation = defineConstraint<ClausesParams>({
 export const anyRelation = defineConstraint<ClausesParams>({
     kind: 'generic',
     constraint: 'relation.any',
+    paramKeys: ['clauses'],
     derive: ({clauses}) => {
         const each = predicates(clauses);
         return bindings => each.some(p => p(bindings));
@@ -267,6 +271,7 @@ export const anyRelation = defineConstraint<ClausesParams>({
 export const notRelation = defineConstraint<NotParams>({
     kind: 'generic',
     constraint: 'relation.not',
+    paramKeys: ['clause'],
     derive: ({clause}) => {
         const inner = constraintFromJSON(clause).predicate;
         return bindings => !inner(bindings);
@@ -277,6 +282,7 @@ export const notRelation = defineConstraint<NotParams>({
 export const impliesRelation = defineConstraint<ImpliesParams>({
     kind: 'generic',
     constraint: 'relation.implies',
+    paramKeys: ['if', 'then'],
     derive: params => {
         const antecedent = constraintFromJSON(params.if).predicate;
         const consequent = constraintFromJSON(params.then).predicate;

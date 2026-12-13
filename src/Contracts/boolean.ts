@@ -18,6 +18,7 @@ import {defineConstraint, JsonObject} from '../Core/Descriptor';
 export const booleanConstraint = defineConstraint<JsonObject, boolean>({
     kind: 'generic',
     constraint: 'boolean',
+    paramKeys: [],
     derive: () => (value: unknown) => typeof value === 'boolean',
     describe: () => 'a boolean',
     schema: () => ({type: 'boolean'}),

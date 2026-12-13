@@ -287,6 +287,18 @@ export interface ConstraintDefinition<P extends ConstraintParams = ConstraintPar
     readonly kind: ConstraintKind;
     /** Must be unique across the process; used as the rehydration key. */
     readonly constraint: string;
+    /**
+     * The `params` keys this constraint reads, declared so an untrusted serialised descriptor can be
+     * refused when it carries a key the definition does not define (FIX050-10). Checked at rehydration
+     * ({@link constraintFromJSON}) and by the snapshot reader, so a stored
+     * `{constraint: 'integer', params: {inclusiv: true}}` is rejected rather than kept as a key that means
+     * nothing. A constraint with no params declares `[]`. **Optional**: a definition that omits it keeps
+     * the earlier behaviour — its params are its own business and are not key-checked — so custom
+     * constraints built with {@link defineConstraint} are unaffected until they opt in. It lists only the
+     * keys at the descriptor's own params level; a nested serialised descriptor carried in a param value
+     * (e.g. a compositional `item`) is checked when it is itself rehydrated.
+     */
+    readonly paramKeys?: readonly string[];
     /** Produce the enforcement predicate from the params. The anti-drift mechanism. */
     readonly derive: (params: Readonly<P>) => Predicate;
     /** Produce the human expectation phrase from the params. */
@@ -383,6 +395,25 @@ export function getConstraintIdentities(): string[] {
 }
 
 /**
+ * The first key in `params` that the constraint `identity` does not declare in its `paramKeys`, or
+ * `undefined` when every key is declared (FIX050-10). Also `undefined` — so the caller accepts as before —
+ * when the definition declares no `paramKeys` (its params are its own business), when `params` is not a
+ * plain object, or when no definition for `identity` is registered in this copy (an unknown identity is
+ * handled elsewhere, e.g. {@link constraintFromJSON}). Used to refuse an untrusted serialised descriptor
+ * whose params carry a misspelt or stale key that would otherwise be kept as data meaning nothing.
+ */
+export function unknownParamKey(identity: string, params: unknown): string | undefined {
+    const definition = definitions.get(identity);
+    if (!definition || !definition.paramKeys) return undefined;
+    if (params === null || typeof params !== 'object' || Array.isArray(params)) return undefined;
+    const allowed = new Set<string>(definition.paramKeys);
+    for (const key of Object.keys(params as object)) {
+        if (!allowed.has(key)) return key;
+    }
+    return undefined;
+}
+
+/**
  * Built-in identities a past release stored and this one no longer defines, each with the fix to name when
  * stored JSON still carries it (an unknown identity's generic message would send the reader to an import).
  */
@@ -415,6 +446,13 @@ export function constraintFromJSON<P extends ConstraintParams = ConstraintParams
         throw new Error(
             `constraintFromJSON: unknown constraint identity '${serialized.constraint}'. ` +
                 'The module defining it must be imported before its descriptors can be rehydrated.',
+        );
+    }
+    const unknownKey = unknownParamKey(serialized.constraint, serialized.params);
+    if (unknownKey !== undefined) {
+        throw new TypeError(
+            `constraintFromJSON: constraint '${serialized.constraint}' has no param '${unknownKey}'. ` +
+                'A serialised descriptor may carry only the params its constraint declares (FIX050-10).',
         );
     }
     return createDescriptor(definition as ConstraintDefinition<P>, serialized.params);

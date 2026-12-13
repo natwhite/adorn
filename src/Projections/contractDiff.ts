@@ -63,6 +63,7 @@ import {
     ConstraintParams,
     constraintFromJSON,
     SerializedConstraint,
+    unknownParamKey,
 } from '../Core/Descriptor';
 import {
     candidates,
@@ -432,10 +433,17 @@ function validated(v: ContractSnapshot): ContractSnapshot {
             if (!members.has(member)) bad(`${where}unknown member '${member}'`);
         }
     };
-    // A serialized descriptor is read at its own level: `kind`, `constraint`, `params`. What `params` may hold is the
-    // constraint definition's business, which the registry does not describe, so it is not checked here.
+    // A serialized descriptor is read at its own level: `kind`, `constraint`, `params`. Its params members are
+    // checked against the keys the constraint's definition declares (FIX050-10): a definition that declares
+    // `paramKeys` refuses a key it does not define, so a misspelt or stale params key is rejected rather than kept
+    // as data meaning nothing. A definition that declares no `paramKeys` (a custom constraint) is left unchecked.
     const knownSerialized = (list: ReadonlyArray<unknown>, where: string) =>
-        list.forEach((d, i) => known(d as object, SERIALIZED_MEMBERS, `${where}[${i}]: `));
+        list.forEach((d, i) => {
+            known(d as object, SERIALIZED_MEMBERS, `${where}[${i}]: `);
+            const {constraint, params} = d as SerializedConstraint;
+            const unknownKey = unknownParamKey(constraint, params);
+            if (unknownKey !== undefined) bad(`${where}[${i}].params: unknown member '${unknownKey}'`);
+        });
     known(v, SNAPSHOT_MEMBERS, '');
     if (v.kind !== undefined && v.kind !== 'constructor') bad('kind');
     if (typeof v.arity !== 'number' || !Number.isInteger(v.arity) || v.arity < 0) bad('arity');
