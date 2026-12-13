@@ -16,7 +16,14 @@
 
 import type {EffectCapability} from '../../index';
 
-/** The `schema` a `hence.contract/0` file carries. */
+/**
+ * The `schema` a `hence.contract/0` file carries.
+ *
+ * @deprecated Moving out of adorn (DEC-190). adorn should not carry a reader of one named consumer's private
+ * file format on its public surface; the dependency belongs the other way — Hence translates `hence.contract/0`
+ * into adorn's general effect descriptors (its DENO-REALIZE path already generates adorn step declarations).
+ * Kept as a deprecation for now; to be removed once Hence confirms nothing still imports it.
+ */
 export const HENCE_CONTRACT_SCHEMA = 'hence.contract/0';
 
 /** The members a `hence.contract/0` capability may carry (Hence `docs/contract-format.md` §4). */
@@ -75,6 +82,10 @@ function nameSet(
 /**
  * The effect capabilities of a parsed `hence.contract/0` file, in its order. Throws when the value is not such a
  * file, or a capability lacks `id`, `world`, `access` or `scope`, or carries a member the format does not define.
+ *
+ * @deprecated Moving out of adorn (DEC-190) — see {@link HENCE_CONTRACT_SCHEMA}. Reading a specific consumer's
+ * file format is an adapter concern, not part of adorn's general surface; Hence owns the translation of its
+ * contract files into adorn's effect descriptors. Deprecated now, to be removed once Hence confirms no imports.
  */
 export function henceContractEffects(file: unknown): ReadonlyArray<EffectCapability> {
     const bad = (what: string): never => {
