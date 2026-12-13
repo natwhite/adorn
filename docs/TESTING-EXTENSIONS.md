@@ -216,3 +216,41 @@ structured-output) — demand-backed and on the README north star; revisit after
 - **Evidence-gated, not built ahead of demand:** `old()`, the constructor wrapper, and `fragmentImplies`
   were each gated on a concrete need (all three now built: DEC-092, DEC-127..130, DEC-112). The "no partial fixes" principle governs the *design* of each piece,
   not a mandate to ship all pieces at once.
+
+## Free-function sequences — `fuzzSequenceOf` + functional `enabledWhen` (DEC-192, SHIPPED)
+
+`fuzzSequence` (DEC-090) is receiver-shaped: its alphabet is a class's instance methods, its start state is a
+`subject()` instance, and `@EnabledWhen` reads the receiver (`self`). Both real adorn consumers have **no
+receiver** — their state is an explicit argument (`(store, args) => Promise<WriteResult>`, a fresh fixture per
+case). DEC-192 reaches that shape without a second engine. **The class path is the `statePosition: 'this'` case
+of one idea; the class `fuzzSequence` path is unchanged.**
+
+**Functional `enabledWhen` — a general runtime primitive.** `ContractSpec` gains an optional
+`enabledWhen?: ReadonlyArray<(self, ...args) => boolean | {predicate, description?}>` — the functional twin of
+the `@EnabledWhen` decorator, normalised to the **same** `EnablednessGuard` shape and wired through the **same**
+`evaluateEnabledness` oracle (no drift, DEC-006/DEC-089). The installed `contract()` wrapper evaluates it LAST in
+the pre-call gate (after `params`/`requires`), with `self` = the call's receiver (`this`): a guard that cleanly
+returns `false` throws a caller-blamed `"Not enabled:"` error routed through the violation policy (`'warn'`/a
+handler can proceed), and a guard that **throws** propagates unchanged as an author defect — byte-for-byte a
+disabled method call. (The verdict twin `contract.checked` does not consult `enabledWhen`; enabledness is an
+enforcement/fuzzing concern, not a per-call verdict band.) The guard count surfaces on the function's
+`contractSnapshot` as `enabledWhen`, parity with the method path.
+
+**`fuzzSequenceOf(commands, {start, statePosition?, …})`.** A NEW `adorn/test` entry (and `fuzzSequenceOfAsync`),
+beside the class `fuzzSequence`. `commands` is a set of `contract()`-wrapped free functions (or
+`{fn, arbitraries?}`); `start()` makes a fresh state per sequence; `statePosition` (default `0`) names the state
+argument. Each enabled step splices the current state at `statePosition` and runs the **raw** target through the
+exact `oracleOutcomeSync`/`Async` body the method path uses (both postcondition bands checked independently,
+DEC-034); enabledness is `evaluateEnabledness(guards, state, nonStateArgs)` — the state handed where the evaluator
+expects `self`. Clean-false = skip, guard-throw = `enabledness-guard-throw` finding, enabled break = the reused
+oracle's finding; fast-check generates (`fc.record`/`fc.array`) and shrinks the sequence, and `formatSequenceReport`
+renders the shared `SequenceResult`. State evolves by **in-place mutation** (as a method mutates its receiver). A
+functional `requires` is **not** a generation-time gate here (it is `(...fullArgs)` and may read the not-yet-built
+state) — arg-shape constraints live in `params` slots, state-reading in `enabledWhen`, resolved at run time.
+
+**Per-position generators (L23).** The state position is fed the `start` factory; every other position is
+generated from its own `params` slot, or from a caller-supplied per-position arbitrary
+(`{fn, arbitraries}`) — the sequence twin of `fuzzFunction`'s `arbitraries` (DEC-186), for a value a contract
+cannot describe (a capability bag typed `Defined()`). `fuzzFunction` already took per-position `arbitraries`
+(DEC-186), so L23 for the single-call fuzzer was in place; DEC-192 brings the same expressiveness to the sequence
+alphabet.

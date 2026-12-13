@@ -37,6 +37,28 @@ inherited through), and declines when the source cannot say. A class adorn canno
 `@Contract()` wrapper, an uncontracted constructor with parameters, or one it inherits) still needs a `subject`, and a
 given `subject` always wins.
 
+**Free-function sequences — `fuzzSequenceOf` (DEC-192).** When the state is not a receiver but an **argument** — a
+zero-class consumer whose write is `(store, args) => WriteResult` — drive it with `fuzzSequenceOf(commands,
+{start, statePosition?})` (and `fuzzSequenceOfAsync`). `commands` is a set of [`contract()`](functional-api.md)
+functions (or `{fn, arbitraries}`); `start()` makes a fresh state per sequence; `statePosition` (default `0`)
+names the argument that carries the evolving state. Each enabled step splices the current state at that position
+and runs the function, checking its `ensures`/`returns` survive every transition — the exact oracle, generation,
+shrink and report machinery `fuzzSequence` uses, so the class path is unchanged and there is no second engine.
+Enabledness comes from the new functional `enabledWhen` (below): the state is handed where the evaluator expects
+`self`, so a not-enabled call is skipped (never a false positive) and a throwing guard is an
+`enabledness-guard-throw` finding — identical to the class path. The state evolves by in-place mutation, as a
+method mutates its receiver. **Per-position generators:** the state position is fed `start`, every other position
+its own `params` slot or a caller arbitrary (`{fn, arbitraries}`, the sequence twin of `fuzzFunction`'s
+`arbitraries`, for a value a contract cannot type).
+
+**Functional `enabledWhen`.** A `contract()` spec may carry `enabledWhen: [(self, ...args) => boolean]` (or
+`{predicate, description?}`) — the functional twin of the [`@EnabledWhen`](decorators.md#contracts-pre--and-postconditions)
+method decorator, wired through the same `evaluateEnabledness` oracle (no drift). It is a **general runtime
+primitive**: the installed wrapper evaluates it last in the pre-call gate with `self` = the call's receiver
+(`this`), so a disabled free-function call behaves exactly as a disabled method call (a clean `false` is a
+caller-blamed "Not enabled" routed through the violation policy; a guard that throws propagates unchanged). The
+guard count shows on the function's `contractSnapshot` as `enabledWhen`.
+
 **Implication premises.** An `Implies(p, q)` clause holds whenever `p` does not, so a run that never makes `p`
 true never checks `q`. For every `Implies` in a relational `@Requires`/`@Ensures` (or `contract({requires,
 ensures})`), the result's `premises` says on how many cases the evaluation reached the implication (`evaluated`)
