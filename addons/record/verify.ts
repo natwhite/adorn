@@ -164,7 +164,18 @@ function opaqueIn(json: Json, at = '$'): string | undefined {
                   )
                 : undefined;
         }
-        if (tag === '$map' || tag === '$set') return opaqueIn(json[tag], at);
+        if (tag === '$map' || tag === '$set') {
+            // The body `decode` requires: an array, and for `$map` an array of `[key, value]` pairs. A body of any
+            // other shape (e.g. `{"$map":"x"}`) is ill-formed — `decode` cannot build the map or set from it — so the
+            // value does not decode to what was judged. Mark it opaque, exactly as an unreadable value is, so its band
+            // is `unknown` rather than throwing out of the verifier (FIX050-14).
+            const body = json[tag];
+            if (!Array.isArray(body))
+                return `${at} is written as ${tag}, whose body is not an array, so it does not decode to the value judged`;
+            if (tag === '$map' && body.some(entry => !Array.isArray(entry)))
+                return `${at} is written as $map, whose body is not an array of [key, value] pairs, so it does not decode to the value judged`;
+            return opaqueIn(body, at);
+        }
         return undefined;
     }
     for (const [k, v] of Object.entries(json)) {

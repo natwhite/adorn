@@ -411,6 +411,93 @@ describe('what the verifier is given and how it judges', () => {
         expect(s.bands.find(b => b.band === 'ensures')!.partly).toBeUndefined();
     });
 });
+describe('FIX050-14: a malformed lossless body is unknown, not a throw', () => {
+    // A record whose framing/sequence/counts are valid (so `readRecord` accepts it), but whose call args carry an
+    // ill-shaped lossless body — a `$map` or `$set` whose body is not the array (of pairs) that `decode` requires —
+    // used to make `decode` throw out of `judgeBands`, and so out of `Verifier.verify`/`verifyRecord`, unhandled. It
+    // must now decode to an opaque stand-in and leave the value's bands `unknown`, never held.
+    const sumMap = contract(
+        {
+            params: [Defined()],
+            requires: [(m: Map<string, number>) => m.size >= 0],
+            ensures: [(r: number, m: Map<string, number>) => r >= 0],
+            effects: [],
+        },
+        function sumMap(m: Map<string, number>): number {
+            let total = 0;
+            for (const v of m.values()) total += v;
+            return total;
+        },
+    );
+
+    const malformed: Json[] = [
+        {$map: 'x'}, // the report's case: a $map body that is not an array at all
+        {$set: 7}, // a $set body that is not an array
+        {$map: [['a', 1], 'not-a-pair']}, // a $map array whose entry is not a [key, value] pair
+        {$map: [[{$map: 'y'}, 1]]}, // a well-formed pair holding a malformed $map inside
+    ];
+
+    it('leaves the value-reading bands unknown and does not throw', () => {
+        const verifier = createVerifier({sumMap});
+        for (const value of malformed) {
+            const call: RecordedCall = {
+                step: 'sumMap',
+                args: [value],
+                outcome: {kind: 'return', value: 0},
+                uses: [],
+            };
+            expect(() => verifier.verify(call)).not.toThrow();
+            const by = Object.fromEntries(verifier.verify(call).bands.map(b => [b.band, b]));
+            expect(by.params.verdict).toBe('unknown');
+            expect(by.params.partly).toMatch(/does not decode/);
+            expect(by.requires.verdict).toBe('unknown');
+            expect(by.ensures.verdict).toBe('unknown');
+        }
+    });
+
+    it('verifyRecord does not throw on a well-framed record carrying a malformed body', () => {
+        const verifier = createVerifier({sumMap});
+        const entries: RecordEntry[] = [
+            {
+                seq: 0,
+                kind: 'call',
+                call: 0,
+                parent: null,
+                step: 'sumMap',
+                contract: contractDigest(sumMap),
+                args: [{$map: 'x'}],
+            },
+            {seq: 1, kind: 'return', call: 0, value: 0},
+        ];
+        expect(() => verifyRecord(verifier, entries)).not.toThrow();
+        const out = verifyRecord(verifier, entries);
+        expect(out).toHaveLength(1);
+        expect(out[0].contract).toBe('matches');
+        expect(out[0].bands.find(b => b.band === 'params')!.verdict).toBe('unknown');
+    });
+
+    it('a well-formed $map still decodes and verifies normally', () => {
+        const v = createVerifier({sumMap}).verify({
+            step: 'sumMap',
+            args: [
+                {
+                    $map: [
+                        ['a', 1],
+                        ['b', 2],
+                    ],
+                },
+            ],
+            outcome: {kind: 'return', value: 3},
+            uses: [],
+        });
+        const by = Object.fromEntries(v.bands.map(b => [b.band, b]));
+        expect(by.params.verdict).toBe('held');
+        expect(by.requires.verdict).toBe('held');
+        expect(by.ensures.verdict).toBe('held');
+        expect(v.faults).toEqual([]);
+    });
+});
+
 describe("the child's claims compared", () => {
     const verifier = () => createVerifier({scale});
     const base: RecordedCall = {step: 'scale', args: [7], outcome: {kind: 'return', value: -1}, uses: []};

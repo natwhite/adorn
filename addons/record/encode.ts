@@ -525,9 +525,14 @@ function decodeWith(json: Json, bag: ((id: string) => unknown) | undefined): unk
             case '$date':
                 return new Date(body === 'invalid' ? NaN : (body as string));
             case '$map':
-                return new Map((body as Json[][]).map(([k, v]) => [decode(k), decode(v)]));
+                // An ill-formed body (not an array of `[key, value]` pairs) cannot build a map; return it as written,
+                // as an unknown tag is, rather than throw (FIX050-14). The verifier marks such a value opaque, so the
+                // band that read it is `unknown`, never held.
+                return Array.isArray(body) && body.every(entry => Array.isArray(entry))
+                    ? new Map((body as Json[][]).map(([k, v]) => [decode(k), decode(v)]))
+                    : json;
             case '$set':
-                return new Set((body as Json[]).map(decode));
+                return Array.isArray(body) ? new Set((body as Json[]).map(decode)) : json;
             case '$bytes':
                 return new Uint8Array(Buffer.from(body as string, 'base64'));
             case '$bag':
