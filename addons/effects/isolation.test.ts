@@ -47,7 +47,7 @@ describe('adorn/effects stays out of core (DEC-044, DEC-139)', () => {
     });
 
     it('the add-on is not re-exported from the root index', () => {
-        for (const name of ['nodeCapabilities', 'henceContractEffects', 'HENCE_CONTRACT_SCHEMA']) {
+        for (const name of ['nodeCapabilities']) {
             expect(adorn).not.toHaveProperty(name);
         }
     });

@@ -3,9 +3,6 @@ node_modules/
 coverage/
 package-lock.json
 
-# Copied byte for byte from Hence (test/vectors/PROVENANCE.md); their SHA-256 is checked, so they are never reformatted.
-test/vectors/hence/
-
 # Throwaway feasibility-spike code — see docs/sensitive-flow-spike.md. Excluded from the
 # build (tsconfig) and the linter (eslint.config.mjs) for the same reason.
 spike/

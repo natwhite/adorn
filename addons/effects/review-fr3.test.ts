@@ -12,7 +12,7 @@ import * as os from 'os';
 import * as path from 'path';
 import {Contracts, Effects, capabilities, contract} from '../../index';
 import type {Capabilities, EffectCapability} from '../../index';
-import {henceContractEffects, nodeCapabilities} from './index';
+import {nodeCapabilities} from './index';
 import {resetConfiguration} from '../../src/Core/Configuration';
 
 const one = [Contracts.defined()];
@@ -461,34 +461,6 @@ describe('network, environment, hence files, lazy results', () => {
             environment: {namesIgnoreCase: true, get: () => undefined, set: () => undefined},
         });
         expect(get(folding)).toMatchObject({ok: true});
-    });
-
-    it('F8: henceContractEffects refuses a read capability that gives write (kind-disagrees-access) (repro 17)', () => {
-        const file = (cap: Record<string, unknown>) => ({schema: 'hence.contract/0', capabilities: [cap]});
-        const cap = {id: 'notes', world: 'files', access: ['write'], scope: {paths: ['results/**']}};
-        expect(() => henceContractEffects(file({...cap, kind: 'read', order: 'multiset'}))).toThrow(
-            /kind-disagrees-access/,
-        );
-        expect(() => henceContractEffects(file({...cap, order: 'multiset'}))).toThrow(/has no kind/);
-        expect(() => henceContractEffects(file({...cap, kind: 'irreversible'}))).toThrow(/has no order/);
-        expect(() => henceContractEffects(file({...cap, kind: 'gone', order: 'multiset'}))).toThrow(
-            /kind is not one of/,
-        );
-        expect(() => henceContractEffects(file({...cap, kind: 'irreversible', order: 'any'}))).toThrow(
-            /order is not one of/,
-        );
-        expect(
-            henceContractEffects(
-                file({
-                    ...cap,
-                    access: ['read', 'send'],
-                    world: 'network',
-                    scope: {hosts: ['h']},
-                    kind: 'read',
-                    order: 'multiset',
-                }),
-            ),
-        ).toHaveLength(1);
     });
 
     it('F11 (decided): a declared read made while iterating a generator after the step settled is refused (repro 18)', () => {

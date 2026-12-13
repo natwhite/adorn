@@ -8,7 +8,6 @@ import {Contracts, Effects, capabilities, contract, setValueDisclosure, setViola
 import type {Capabilities, EffectCapability} from '../index';
 import {resetConfiguration} from '../src/Core/Configuration';
 import {resetValueDisclosure} from '../src/Core/redaction';
-import {henceContractEffects} from '../addons/effects';
 
 const one = [Contracts.defined()];
 
@@ -492,15 +491,5 @@ describe('device and component are refused at declaration: not enforced (DEC-143
             }
             return Step;
         }).toThrow(text);
-    });
-
-    it('a Hence contract that declares one is read, and refused when it is declared', () => {
-        const file = {
-            schema: 'hence.contract/0',
-            capabilities: [{id: 'printer', ...DEVICE, kind: 'irreversible', order: 'sequence'}],
-        };
-        const effects = henceContractEffects(file);
-        expect(effects).toHaveLength(1);
-        expect(() => contract({params: one, effects}, () => 1)).toThrow(/not-enforced/);
     });
 });

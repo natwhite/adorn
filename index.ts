@@ -107,8 +107,7 @@ export type {ObserveOptions} from './src/MethodDecorators/Observe';
 // `@Effects([...])` / `contract({effects})` declare a step's effect capabilities ({world, access, scope} — adorn's
 // own effect vocabulary); `capabilities({...})` makes the bag a step reaches the world through. Each use of a
 // bag argument is checked against the declaration; a use outside it fails the `effects` band, blamed on the callee.
-// Node implementations of the capabilities live in the `adorn/effects` add-on. (A reader of Hence's `hence.contract/0`
-// file format also ships there, but it is deprecated and moving to the Hence side — DEC-190.)
+// Node implementations of the capabilities live in the `adorn/effects` add-on.
 import {Effects} from './src/MethodDecorators/Effects';
 import {capabilities} from './src/Core/effects';
 export type {

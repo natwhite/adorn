@@ -39,15 +39,14 @@ All notable changes to this project are documented here. The format is based on
   installed recorder gets each `contract()` call's arguments, every band's verdict, each effects violation and one
   terminal outcome; the frame marks its own probes of a raw bag. The observation sink is unchanged.
 - **The frame rule** (DEC-139). `contract({effects: [{world, access, scope}]})` and `@Effects([...])` declare a
-  step's effect capabilities in Hence's `hence.contract/0` vocabulary; `capabilities({...})` makes the bag a step
+  step's effect capabilities ({world, access, scope}, adorn's own effect vocabulary); `capabilities({...})` makes the bag a step
   reaches the world through (files, clock, randomness, environment, network, observability). Each use of a bag
   argument is checked when it happens: a use outside the declared set fails the new `effects` verdict band, blamed on
   the callee, with writes semantics (a write then restore fails; `write` does not give `create`). A use left pending
   when the call settles fails; a refusal the step catches still fails the call. The band runs at every trust level;
   `'warn'` or a suppressing handler lets a use go ahead, logged, and `contract.checked` still fails. `effects: []`
   declares no effects; an absent `effects` states nothing. Root exports 74 to 76.
-- **`adorn/effects`** (DEC-139): `nodeCapabilities` (file scopes matched on resolved real paths under a root) and
-  `henceContractEffects`, a reader of a `hence.contract/0` file's capabilities. No dependency.
+- **`adorn/effects`** (DEC-139): `nodeCapabilities` (file scopes matched on resolved real paths under a root). No dependency.
 - **`effects` in the snapshot and the diff** (DEC-139). `adorn.contract/1` gains an optional `effects` member, read
   strictly; `contractDiff` gains the `'effects'` band (a widened access is `breaking`).
 - **Effects vectors** (`test/vectors/effects.json`), run through `contract.checked`, `contract()` and `@Effects`.
@@ -79,14 +78,10 @@ All notable changes to this project are documented here. The format is based on
   (`FileWriteMode`: `nodeCapabilities` creates with `wx`, writes with `r+`); the Node files capability refuses a write
   through a hard link and, on Windows, a path naming an alternate data stream; the Node network capability does not
   follow redirects (`NetworkResponse.location`). IPv6 hosts match with or without brackets and port; on Windows,
-  environment names match without case (`EnvironmentCapability.namesIgnoreCase`). `henceContractEffects` requires
-  `kind` and `order` and refuses a `read` capability that gives a changing access (`kind-disagrees-access`).
+  environment names match without case (`EnvironmentCapability.namesIgnoreCase`).
 - **A `device` or `component` capability is refused at declaration** (DEC-143, `not-enforced`): adorn has no
   capability for either world, and a declaration of one read as enforced. Before, both were accepted and nothing
   checked them.
-- **`henceContractEffects` reads `operations` and `things`** (DEC-144, from Hence DEC-174 and DEC-171): a Hence
-  contract whose capability states the operations its step uses, or the world things it reaches, was refused
-  (`has the member 'operations'`). Both are now checked as Hence's reader checks their shape, and dropped.
 - **`person` is scoped by `people`** (DEC-144, from Hence DEC-168). **Breaking** for `PersonCapability`:
   `send(person, message)` and `receive(person)` name the person, the place judged against the `people` scope; a
   violation's place is redacted as other places are. Before, the world had no places and a Hence contract with a

@@ -202,15 +202,15 @@ required to consume them.
 ## `adorn/effects` — the frame rule
 
 A step may change, and read outside its inputs, only the world its contract declares (DEC-139). The core declares and
-enforces the set: `contract({effects})` or `@Effects([...])`, each capability `{world, access, scope}` in the
-vocabulary of Hence's `hence.contract/0` file (`files`, `clock`, `randomness`, `environment`, `network`,
+enforces the set: `contract({effects})` or `@Effects([...])`, each capability `{world, access, scope}` in adorn's
+own effect vocabulary (`files`, `clock`, `randomness`, `environment`, `network`,
 `observability`, ...; `read`, `write`, `create`, `delete`, `send`, `receive`; `{paths: ['results/**']}` or
 `{unscoped: '<why>'}`). A step reaches the world through a capability bag its caller passes as a direct argument;
 each use is checked against the declaration, and a use outside it fails the `effects` band, blamed on the callee. A
 bag (or one of its members) found anywhere else in the call (inside an options object, an array or a Map, or in a
 field of `this`, such as a constructor-injected `this.caps`) cannot be guarded, so the call fails the `effects` band
 before it runs (`unguardedCapability`, DEC-142): pass the bag as its own argument.
-This add-on supplies the Node capabilities and a reader of a Hence contract file. It has no dependency.
+This add-on supplies the Node capabilities. It has no dependency.
 
 ```ts
 import {Contracts, contract} from 'adorn';
@@ -248,16 +248,6 @@ save(nodeCapabilities({files: {root: process.cwd()}})); // passes
   trust level: production mode and `disableGuardEnforcement()` do not strip it.
 - **Declaring.** `effects: []` claims the step has no effects. An absent `effects` states nothing: nothing is
   checked, and the snapshot (`adorn.contract/1`, which gains an `effects` member) does not claim the set is empty.
-- **A Hence contract.** `henceContractEffects(JSON.parse(text))` reads the capabilities of a `hence.contract/0`
-  file, so `contract({params, effects: henceContractEffects(file)}, step)` enforces the worlds, access and scopes
-  Hence states, as narrowed above (an `unscoped` files capability stays under the root). It refuses what Hence's own
-  reader refuses about a capability's `kind` and `order`: an unknown value, or a `read` that gives `write`,
-  `create`, `delete` or `run` (`kind-disagrees-access`). It reads and drops `operations` (the effect's operations the
-  step uses through the binding, Hence DEC-174) and `things` (the world things the binding reaches, Hence DEC-171),
-  refusing either when it is not a non-empty sorted set of names, and `operations` naming one its effect does not
-  offer or stated with no effect (DEC-144). When `operations` is stated, Hence has narrowed `access` to what those
-  operations need, and `access` is what is enforced: the operation names themselves are not (a `rows` read gives
-  `get` and `query` alike).
 - **The other worlds** (DEC-143). The bag also has `rows` (`get`, `query`, `put`, `remove`; the place is the table,
   and a `put` with no mode is judged as both `create` and `write`), `service` (`request`, judged by host as the
   network is), `messages` (`send`, `receive` on a channel), `secrets` (`read` by name), `programs` (`run` an
