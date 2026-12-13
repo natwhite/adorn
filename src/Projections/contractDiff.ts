@@ -283,6 +283,7 @@ function snapshotFromMeta(meta: ContractMeta): ContractSnapshot {
         requires,
         ...(meta.returns.length ? {returns: meta.returns.map(d => d.toJSON())} : {}),
         ensures,
+        ...(meta.guards.length ? {enabledWhen: meta.guards.length} : {}),
         ...(meta.effects ? {effects: effectsToJSON(meta.effects)} : {}),
     };
     return freezeDeep(snapshot);

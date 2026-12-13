@@ -71,7 +71,8 @@ import {
     relationalPrecondition,
 } from '../Core/relations';
 import {applyViolationPolicy, DEFAULT_TRUST, type ViolationSite} from '../Core/Configuration';
-import type {Precondition, Postcondition} from '../Core/ContractRegistry';
+import type {Precondition, Postcondition, EnablednessGuard} from '../Core/ContractRegistry';
+import {evaluateEnabledness, enablednessMessage} from '../Core/Enabledness';
 import {settle, Settlement} from '../Core/settle';
 import {withDuration} from '../Core/clock';
 import {ExtraArgs, passedCount, resolveExtraArgs} from '../Core/signature';
@@ -91,6 +92,7 @@ import {
     Observation,
     ObservationCall,
     ViolationFacts,
+    RETURN_INDEX,
     SpanKind,
 } from '../Core/Observation';
 import {askToWrite, getCallRecorder, type BandOutcome, type CallOutcome} from '../Core/callRecorder';
@@ -237,6 +239,26 @@ export interface ContractSpec {
      * Runs at every trust level.
      */
     readonly effects?: ReadonlyArray<EffectCapability>;
+    /**
+     * State-reading enabledness guards — the functional twin of the `@EnabledWhen` method decorator (DEC-089,
+     * DEC-192). Each is a predicate `(self, ...args) => boolean` that gates *enabledness*: it returns `true`
+     * when the call is enabled in the current state. It is wired through the SAME {@link evaluateEnabledness}
+     * oracle the method decorator and the stateful-sequence driver use, so method, functional and fuzzer
+     * enabledness cannot drift (DEC-006/DEC-089). An entry is a bare predicate, or `{predicate, description?}`
+     * where `description` is the human phrase shown in the "Not enabled" message.
+     *
+     * At the installed wrapper, `self` is the call's receiver (`this`), exactly as the method decorator binds it
+     * — so a disabled free-function call behaves exactly as a disabled method call: a guard that cleanly returns
+     * `false` throws a caller-blamed `"Not enabled:"` error routed through the violation policy (`'warn'`/a handler
+     * can suppress it and let the call proceed), while a guard that THROWS propagates unchanged as an author defect
+     * (the deliberate divergence from `@Requires`). `fuzzSequenceOf` (`adorn/test`) binds `self` to the evolving
+     * state argument instead — the `statePosition: 'this'` symmetry of DEC-192. Evaluated LAST in the pre-call gate
+     * (after `params`/`requires`), on already-validated arguments; not consulted by `contract.checked` (DEC-192).
+     */
+    readonly enabledWhen?: ReadonlyArray<
+        | ((self: any, ...args: any[]) => boolean)
+        | {readonly predicate: (self: any, ...args: any[]) => boolean; readonly description?: string}
+    >;
 }
 
 /**
@@ -317,6 +339,11 @@ export interface ContractMeta {
     readonly pres: ReadonlyArray<Precondition>;
     /** The `ensures` band, normalised to {@link Postcondition}s (the same the wrapper enforces). */
     readonly posts: ReadonlyArray<Postcondition>;
+    /**
+     * The `enabledWhen` band, normalised to {@link EnablednessGuard}s (DEC-192) — the same guards the wrapper
+     * evaluates and that `fuzzSequenceOf` reads off a `contract()` function to decide which commands are enabled.
+     */
+    readonly guards: ReadonlyArray<EnablednessGuard>;
     /** The signature's slots, normalised (DEC-118): what the params band enforces. */
     readonly slots: ReadonlyArray<Slot>;
     /** The signature's length and what a call past it gets (DEC-115). */
@@ -419,6 +446,7 @@ function composeMeta(outer: ContractMeta, inner: ContractMeta): ContractMeta {
         target: inner.target,
         pres: [...outer.pres, ...inner.pres],
         posts: [...inner.posts, ...outer.posts],
+        guards: [...outer.guards, ...inner.guards],
         slots: Object.freeze(slots),
         signature,
         returns: [...inner.returns, ...outer.returns],
@@ -464,6 +492,7 @@ function freezeMeta(meta: ContractMeta): ContractMeta {
         ...meta,
         pres: clauses(meta.pres),
         posts: clauses(meta.posts),
+        guards: clauses(meta.guards),
         slots: Object.freeze([...meta.slots]),
         signature: Object.freeze({...meta.signature}),
         returns: Object.freeze([...meta.returns]),
@@ -528,7 +557,7 @@ function readSpec(spec: ContractSpec, where: string): ContractSpec {
         );
     const list = <T>(v: ReadonlyArray<T> | undefined): ReadonlyArray<T> | undefined =>
         Array.isArray(v) ? Object.freeze(Array.from(v as ReadonlyArray<T>)) : v;
-    const {params, extraArgs, requires, ensures, returns, observe, effects} = spec;
+    const {params, extraArgs, requires, ensures, returns, observe, effects, enabledWhen} = spec;
     const read: {-readonly [K in keyof ContractSpec]: ContractSpec[K]} = {};
     if (params !== undefined) read.params = params;
     if (extraArgs !== undefined) read.extraArgs = extraArgs;
@@ -537,6 +566,7 @@ function readSpec(spec: ContractSpec, where: string): ContractSpec {
     if (returns !== undefined) read.returns = returns;
     if (observe !== undefined) read.observe = observe;
     if (effects !== undefined) read.effects = effects;
+    if (enabledWhen !== undefined) read.enabledWhen = list(enabledWhen);
     return Object.freeze(read);
 }
 
@@ -560,12 +590,14 @@ function metaOf(spec: ContractSpec, fn: AnyFn | undefined, where: string): Contr
     const read = readSpec(spec, where);
     const pres = (read.requires || []).map(toPrecondition);
     const posts = (read.ensures || []).map(toPostcondition);
+    const guards = (read.enabledWhen || []).map(e => toGuard(e, where));
     const {slots, max, extraArgs, effects} = declare(read, fn, where, pres, posts);
     return {
         spec,
         target: fn ?? (() => undefined),
         pres,
         posts,
+        guards,
         slots,
         signature: {max, extraArgs},
         returns: returnsOf(read.returns, where),
@@ -618,6 +650,28 @@ const toPostcondition = (entry: NonNullable<ContractSpec['ensures']>[number]): P
         description: entry.description,
         id: entry.id,
         ...(capture ? {capture} : {}),
+    };
+};
+
+/**
+ * Normalise one `enabledWhen` entry (DEC-192) to an {@link EnablednessGuard} — a bare `(self, ...args) => boolean`
+ * predicate, or `{predicate, description?}`. The `band: 'enabledness'` tag makes it the SAME stored shape the
+ * `@EnabledWhen` decorator records, so {@link evaluateEnabledness} (and the sequence driver) read one kind of guard.
+ */
+const toGuard = (
+    entry: NonNullable<ContractSpec['enabledWhen']>[number],
+    where: string,
+): EnablednessGuard => {
+    if (typeof entry === 'function') return {predicate: entry, band: 'enabledness'};
+    if (entry === null || typeof entry !== 'object' || typeof entry.predicate !== 'function') {
+        throw new TypeError(
+            `${where}: enabledWhen expects a (self, ...args) => boolean predicate or {predicate, description?}`,
+        );
+    }
+    return {
+        predicate: entry.predicate,
+        ...(entry.description !== undefined ? {description: entry.description} : {}),
+        band: 'enabledness',
     };
 };
 
@@ -1103,7 +1157,7 @@ function contractImpl<F extends AnyFn>(spec: ContractSpec, fn: F): F {
     askToWrite('contract');
     // The bands the wrapper enforces are the frozen lists its meta holds (DEC-160): one set of objects, out of reach.
     const own = freezeMeta(declareOwn(spec, fn));
-    const {pres, posts, slots, returns, effects} = own;
+    const {pres, posts, guards, slots, returns, effects} = own;
     const {max, extraArgs} = own.signature;
     const observe = spec.observe;
     const observation = observe ? makeObservation(observe, fn, spec.effects) : undefined;
@@ -1278,6 +1332,35 @@ function contractImpl<F extends AnyFn>(spec: ContractSpec, fn: F): F {
                         emitViolation(f.facts);
                         // Policy-routed (DEC-080): `'warn'`/a handler falls through into the call below.
                         applyViolationPolicy(new Error(f.message), callerSite);
+                    }
+                }
+
+                // 2b. `enabledWhen` state guards (DEC-192) — the functional twin of `@EnabledWhen`, run LAST in the
+                //     pre-call gate (after per-position and `requires`) on already-validated args, through the SAME
+                //     `evaluateEnabledness` oracle the method decorator and the sequence driver use (no drift,
+                //     DEC-006/DEC-089). `self` is the call's receiver (`this`), exactly as the method binds it.
+                if (guards.length) {
+                    const verdict = evaluateEnabledness(guards, self, args);
+                    if (!verdict.ok) {
+                        if (verdict.error !== undefined) {
+                            // The guard threw — an author defect. Surface it unchanged (like the method path): do NOT
+                            // rewrite blame, do NOT route through the violation policy, do NOT suppress under `'warn'`.
+                            throw verdict.error;
+                        }
+                        // A clean `false`: the call is legitimately not enabled in this state → caller-blamed
+                        // "Not enabled", emitted to the sink (low-fidelity `_OTHER`, like `@Requires`) and routed
+                        // through the policy so `'warn'`/a handler can proceed into the body.
+                        const error = new Error(enablednessMessage(siteOwner, siteMember, verdict.failed));
+                        emitViolation({
+                            constraint: '_OTHER',
+                            kind: 'generic',
+                            params: {},
+                            expectation: verdict.failed.description || '',
+                            parameterIndex: RETURN_INDEX,
+                            trust: callerSite.trust,
+                            blame: 'caller',
+                        });
+                        applyViolationPolicy(error, callerSite);
                     }
                 }
 
