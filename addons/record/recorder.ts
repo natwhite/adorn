@@ -1,5 +1,5 @@
 /**
- * The run recorder (Hence DEC-405): one run's record, format `hence.adorn-record/0`.
+ * The run recorder (Hence DEC-405): one run's record, format `hence.adorn-record/2`.
  *
  * A record is JSON Lines, one entry per line, each `{seq, kind, ...}`; `seq` counts from 0 with no gap. The first entry
  * is the `header`, the second `absent`, the last `summary`. There is no wall time and no duration anywhere in it.

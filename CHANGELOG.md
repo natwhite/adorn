@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [0.6.0] — 2026-12-13
+
 ### Added
 
 - **`files.readsRoot: false` and `programs.env`** (DEC-188, DEC-189): a files capability may leave its root unread (it
@@ -48,7 +50,7 @@ All notable changes to this project are documented here. The format is based on
 - **`DifferentContract`** (DEC-149): each `call` entry carries a digest of its step's `contractSnapshot`, and a replay
   reports a call that ran under another contract. `partlyCompared` lists matches of class instances.
 - **`adorn/record`** (DEC-145 to DEC-147, for Hence's Adorn arm): `recordRun` (a trusted bootstrap that pins the
-  enforcement mode and policy, records a run and writes `hence.adorn-record/0` after it), `createRecorder`,
+  enforcement mode and policy, records a run and writes `hence.adorn-record/2` after it), `createRecorder`,
   `recordingCapabilities` (records every use of files, clock, randomness, environment and observability; refuses other
   members) and `replay` (answers from the record, matches calls under their parents, reports `ExtraRequest`,
   `MissingRequest`, `DifferentRequest`, `DifferentEffect`, `Order` and `RecordGap`). Values are in the clear: synthetic
@@ -100,7 +102,7 @@ All notable changes to this project are documented here. The format is based on
   classified once and reported once; a clause that changes what no snapshot reads is seen, or its band is marked partly
   established; an effects band claiming fewer uses than its call made, or left open while another call made a world use,
   is a fault or only partly established.
-- **`adorn/record`** (DEC-148, DEC-149): the format is `hence.adorn-record/1`, and `/0` is refused. `absent` names
+- **`adorn/record`** (DEC-148, DEC-149): the format is `hence.adorn-record/2`, and `/0` and `/1` are refused. `absent` names
   its list `notOffered`. `recordRun` opens `out` exclusively before the run and refuses a file already there or under
   a bag's root (`RecordRefused`); a failure to write the record throws (the `warn` option is gone). Snapshots read own
   members by descriptor: symbol keys kept, accessors never run, a class instance marked `opaque`.

@@ -575,7 +575,7 @@ function asHostUse(
 }
 
 /**
- * The calls a record holds (format `hence.adorn-record/1`, its framing not checked here: `readRecord` checks it), each
+ * The calls a record holds (format `hence.adorn-record/2`, its framing not checked here: `readRecord` checks it), each
  * with its arguments, its outcome, the host's uses under it, and the child's claimed verdicts.
  */
 export function callsOfRecord(entries: ReadonlyArray<RecordEntry>): RecordedCall[] {

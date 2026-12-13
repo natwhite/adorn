@@ -2,7 +2,7 @@
  * `adorn/record` — a run's record and its replay (Hence DEC-404 to DEC-406).
  *
  * - {@link createRecorder}: a run recorder for the core's call recorder seam (`setCallRecorder` in `adorn/observe`),
- *   writing `hence.adorn-record/0`: every `contract()` call with its arguments, every band's verdict, each effects
+ *   writing `hence.adorn-record/2`: every `contract()` call with its arguments, every band's verdict, each effects
  *   violation, each call's outcome, and every use of a recording bag.
  * - {@link recordingCapabilities}: a capability bag that records every use of the bag it wraps.
  * - {@link replay}: run code again with bags that answer from a record, and compare the new entries with it.
