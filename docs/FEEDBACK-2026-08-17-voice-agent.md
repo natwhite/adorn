@@ -1608,3 +1608,174 @@ from arity**, never discovered. `FuzzFunctionOptions.gapFill` now says so.
 Green-twice in-band (76 suites / 1298 tests), `dist` rebuilt. Applying `contract()` in the test rather
 than on the live `openai.ts` path — turning a shape-tolerance question into a test finding instead of a
 mid-call throw — is the right call, and running the raw target is what keeps that option open.
+
+---
+
+# Round 8 — 2026-09-22, the async write layer meets the fuzzer
+
+**Context for the adorn author.** This consumer converted its whole tool layer from synchronous to
+`Promise`-returning on 2026-09-21, because the fixture store behind it is about to become stored
+procedures on MS SQL Server and Node has no synchronous network I/O. Seven write functions, the
+retry and idempotency helpers above them, and the dispatcher above those. That made `adorn/test`'s
+async twins newly relevant, and this round is what running them found.
+
+## L22 — verified fixed, and the workaround is now just style
+
+Probed 2026-09-22 against the installed build:
+
+```
+raw fn:               length=1  name="takesOne"
+contract() wrapper:   length=1  name="takesOne"     <- arity preserved
+fuzzFunction(wrapper, {numRuns: 20})  ->  passed=true  positions=1  runs=20  finding=none
+```
+
+That is fix (1) of the three Round 7 proposed — the wrapper carries the wrapped function's `length`
+the way it already carried its `name` — and it is the one we argued was cheapest and most generally
+useful. The false `unexpected-throw` at `numRuns: 1` no longer reproduces.
+
+`payload.test.ts` keeps `params: [null]`, but its comment has been rewritten: it is explicitness
+now, not a workaround, and the paragraph that described the bug says so rather than continuing to
+describe a mechanism that is gone. **A workaround kept without its reason becomes cargo**, and this
+ledger is the only thing that would have told the next reader which it was.
+
+## `fuzzFunctionAsync` works, and the decline message is right
+
+The four-valued outcome this repo's writes return (`committed | rejected | unavailable | unknown`)
+expresses cleanly as an `@Ensures` closure, and the async twin checks it:
+
+```
+fuzzFunctionAsync(contractedWrite, {numRuns: 60})
+  -> passed=true  oracle=postcondition  runs=60
+     oraclesChecked=["@Ensures: always one of the four write outcomes"]
+
+fuzzFunction(contractedWrite, {numRuns: 5})
+  -> declined=true
+     reason="function returns a thenable — it is async; use fuzzFunctionAsync() to await and
+             check the settled value"
+```
+
+Both halves of that are worth saying. The async entry did the right thing, and **the sync entry
+declined loudly instead of checking the Promise object as though it were the answer** — which is the
+failure its own header promises to avoid, now confirmed from outside.
+
+## L23 — one `gapFill` for all positions, so a function taking a fixture cannot be fuzzed
+
+**Severity: a false positive on the dominant shape in this codebase**, and the same shape as L22 —
+the driver calls the function wrongly and attributes the consequence to the function.
+
+Every write in this repo is `(store, args)`. The store is a mutable fixture that **must be fresh per
+case**, or case N depends on case N-1. `FuzzFunctionOptions` has `gapFill`, a single `Arbitrary` for
+every unconstrained position, and no per-position equivalent:
+
+```
+params: [null, null], gapFill: fc.anything()
+  -> passed=false  runs=1  positions=2  finding=unexpected-throw  message="no store"
+
+gapFill: [storeArb, argsArb]        (an array, on the chance it was accepted)
+  -> throws: "Invalid parameter encountered at index 0: expecting an Arbitrary"
+```
+
+`FuzzOptions` has exactly the right concept for a class — `subject`, _"a factory for a fresh receiver
+instance, called once per generated case so state never leaks between runs"_, and **required** for an
+instance method rather than guessed. `FuzzFunctionOptions` drops it, and the documented reason is
+that a free function has "nothing to construct a receiver for". That is true of the _receiver_ and
+false of the general case: a zero-class consumer passes its world in as an argument, which is exactly
+what `contract()` exists to support. The concept survives the move to free functions; only the name
+`subject` does not.
+
+**Three candidate fixes, cheapest first, and they are independent.**
+
+1. **Let `gapFill` be an array as well as a single arbitrary**, positionally matched, shorter arrays
+   falling back to the single/default for the remainder. The smallest change, and it reads naturally
+   beside `params`, which is already positional.
+2. **Let a `params` entry carry an arbitrary, not only a constraint descriptor.** `null` already means
+   "nothing to say about this position"; an arbitrary means "this position, generated this way". This
+   is the most expressive of the three and keeps one list to read instead of two.
+3. **Decline when a position is filled by a generator the target immediately rejects.** Weaker, and
+   probably not worth it on its own — but the honest-decline floor is the right home for "position 0
+   threw on every one of the first N cases; it may need its own generator".
+
+**The workaround, which is fine and which we are using in the probe:** wrap to one argument and close
+over the fixture.
+
+```
+const oneArg = contract({params: [null], ensures: [...]}, async args => confirmish(makeStore(), args));
+fuzzFunctionAsync(oneArg, {numRuns: 25})
+  -> passed=true  runs=25  stores built=25  oracle=postcondition
+```
+
+Twenty-five runs, twenty-five fresh stores, postcondition oracle. So this is **not blocking** — but
+it costs a closure per function under test, the closure is where a fixture-leak bug would hide, and
+the thing it hides is the thing `subject` was designed to guarantee.
+
+**Read this together with `L24`.** On its own this is a convenience: one option, a workaround that
+works. Against `TESTING-EXTENSIONS.md`'s plan to seed the stateful-sequence driver _"from the existing
+`subject` factory"_, it stops being a convenience — a free-function consumer with no `subject` is a
+consumer the driver cannot start.
+
+## L24 — the stateful-sequence bet is receiver-shaped, and neither current consumer has a receiver
+
+**This section replaces a wrong one.** It first read _"the interesting properties are relational, that
+is `fc.commands` territory, and we do not think adorn should build it — just say the absence is
+deliberate."_ Then we read `docs/TESTING-EXTENSIONS.md` (plan of record, 2026-09-21) and `@EnabledWhen`
+shipping the same week. adorn **is** building it, deliberately, as its flagship bet. Withdrawn.
+
+What replaces it is sharper, and it is the same shape as `L19`.
+
+The properties this repo wants from its write layer are across calls, not within one:
+
+- the same idempotency key twice yields the same result **and the same end state**;
+- a rejected batch moves nothing (all-or-none);
+- `unknown` and `unavailable` are never cached, so a retry genuinely re-runs.
+
+Those are exactly the stateful-sequence properties the plan is for. **As designed, the driver will
+not reach them here**, and the reason is structural rather than incidental:
+
+- start-state is to come _"from the **existing `subject` factory** first"_ — and `fuzzFunction` has no
+  `subject`. That is `L23`, one section up, which now reads less like a convenience and more like the
+  thing that decides whether the driver reaches a free-function consumer at all.
+- `@EnabledWhen((self, ...args) => boolean)` reads a **receiver**. Every write here is
+  `(store, args) => Promise<WriteResult>`. There is no `self`; the state is **argument 0**, explicit and
+  passed in, which is what a codebase with zero classes and zero decorators looks like.
+
+**The plan's own adversarial review already found this and routed past it**: _"no current consumer has
+a stateful object with invariants; both live at the LLM tool boundary."_ Both consumers. That finding
+is treated as a demand question — build for the capability anyway — and we think it is also a **design**
+question, because it says where the state actually lives in the code that exists. Ours is not absent;
+it is in a parameter.
+
+**The cheap generalisation, and we think it is genuinely cheap.** A sequence driver needs three things:
+a way to make a start state, a way to read enabledness against it, and a way to apply a command to it.
+For a class those are `subject`, `self`, and the method. For a free function over explicit state they
+are a factory, argument 0, and the function. If the driver is written against _"a factory plus a
+positional state argument"_ with the receiver case as the `position: 'this'` instance, one driver
+serves both consumers and the DbC completion lands on the code that exists today rather than on the
+code a future consumer might write. `@EnabledWhen` would need the state passed where the function
+takes it, which is the same widening.
+
+**What we are not asking for.** Not a second driver, not a functional-only API, and not a reversal of
+the bet — the bet looks right to us and `old()` being gated on evidence is the right call. One
+parameterisation of _where the state is_, decided before the driver is written rather than after.
+
+**Addendum, and it makes the ask smaller than the section above implies.** Written after reading your
+working tree on 2026-09-22 — `addons/test/oracle.ts`, uncommitted, so discount this if it moves.
+`OracleContext` is being exported with `makeCall: (args: unknown[]) => CallResult`, which is
+**target-agnostic already**: the oracle does not know or care whether a receiver exists. The
+receiver-shaping is entirely in the layer above it — `subject`, and `@EnabledWhen`'s `self`. So a
+free-function sequence driver needs no new oracle and no second engine; it needs `makeCall` to close
+over a fixture and apply it at the declared position, and `evaluateEnabledness` to be handed that
+same value where the guard expects `self`. The `'enabledness-guard-throw'` finding type appearing in
+the same diff is the part we would want either way.
+
+**Our stake, stated honestly so it can be discounted.** We would use this. `withIdempotency`'s replay
+invariance — _same key, same result, same end state_ — is the property `DEC-047`'s whole database plan
+rests on, and it is a sequence property over a store. Today we would write it in bare `fc.commands` and
+lose the "oracle checked is the oracle enforced" guarantee that made `payload.test.ts` worth having.
+
+## What we adopted this round
+
+The comment correction in `payload.test.ts`, and nothing else yet. Adoption of the async oracle over
+the write layer is real but gated on a judgement of our own rather than on adorn: fuzzing runs the
+**real** function, `adorn/test` says so in its own warnings, and those writes are about to be pointed
+at a practice's database. The rule that falls out is ours to write down, not adorn's — fuzz the pure
+readers and the fixture-backed writes, never a build wired to a live store.

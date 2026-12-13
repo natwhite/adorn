@@ -174,3 +174,44 @@ from the ancestor band and reports a false construction postcondition. Example: 
 `` `${this.b > 1 ? `}` : ''}` `` ahead of `constructor() { super(10) }`. A quote inside a nested template leaves
 the body unclosed; the run then declines, but its reason says the source "is not class syntax", which is wrong.
 Root fix: track `${...}` nesting inside templates, as `parseParameters` (`src/Core/common.ts`) already does.
+
+### REL-1 — OpenSSF MAL-2025-14109 lists `adorn@0.1.0` and `0.1.1` as malicious; LPM Firewall blocks them
+
+**Kind:** release / supply chain · **Found:** 2026-12-05 · **Status:** OPEN (evidence gathered, correction not filed)
+
+[MAL-2025-14109](https://osv.dev/vulnerability/MAL-2025-14109) (CWE-506) lists 0.1.0 and 0.1.1. Both entries came
+from Amazon Inspector (IN-MAL-2026-022327 and IN-MAL-2026-022325) and were imported 2026-10-29. Inspector's own text
+says it observed no concerning install-time or import-time behavior. The record says it was published 2025-08-14,
+before 0.1.0 existed (2026-10-22). The npm name has carried a `0.0.1-security` placeholder since 2019, so it
+probably had an earlier malicious owner. That history, not our code, is the likely reason for the listing
+(inference).
+Evidence the registry tarballs are ours and unmodified:
+- The advisory's 0.1.0 indicator (sha512 `dzMURzEk…OhFcg==`, sha1 `687bf58e…a469`) equals the registry integrity.
+- Both versions were published by GitHub Actions Trusted Publishing. Their `gitHead` values equal tags `v0.1.0`
+  (`96edc89`) and `v0.1.1` (`a84c1f0`). `npm audit signatures` verifies the registry signatures and the provenance
+  attestation for each.
+- A clean build at each tag (`npm ci`, `npm run build`, `npm pack`) gives the same 152 files, byte for byte, as the
+  registry tarball.
+- The tarballs have no install lifecycle script. `prepare` runs only for git installs, and `scripts/` isn't shipped.
+
+Inspector's sha256 values (`2d216a47…`, `e599d9e6…`) don't match the tarball sha256 (`538e582f…`, `fee4ecba…`). They
+may hash something other than the tarball.
+Next: file a false-positive correction with ossf/malicious-packages.
+
+### FIX050-14 — The out-of-process verifier can throw on a malformed record instead of returning `unknown`
+
+**Kind:** robustness / fail-safe · **Found:** 0.6.0 release review, 2026-12-13 · **Status:** OPEN (non-blocking; deferred, candidate for 0.7)
+
+A record whose framing, sequence and counts are valid (so `readRecord` accepts it) but whose call `args` carry an
+ill-shaped lossless body — e.g. `{"$map":"x"}`, where `$map` must decode from an array — makes the verifier throw
+rather than return a verdict. `opaqueIn` (`addons/record/verify.ts`) treats `$map`/`$set` as lossless/decodable, and
+`decode` (`addons/record/encode.ts`) does `new Map((body).map(...))` with no shape check, so `fresh()` → `decode`
+throws out of `judgeBands`, and out of `Verifier.verify` / `verifyRecord`, unhandled.
+
+**Fail-safe, not a soundness hole:** it throws, it never makes a bad call pass; and it sits inside the documented
+trust model — records come from the trusted recorder, and `readRecord` validates only framing (by its own doc).
+Found by the 0.6.0 release review and reported there as non-blocking. Hence confirmed its new kernel does not use the
+out-of-process verifier, so no current consumer needs the fix.
+
+Candidate fix: treat an ill-shaped lossless body (a `$map`/`$set` whose body is not the shape `decode` expects) as
+opaque → `unknown`, the way a genuinely opaque value already forces `unknown`, rather than letting `decode` throw.
